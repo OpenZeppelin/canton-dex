@@ -1,10 +1,24 @@
-import type { SnapSwapPreparation, SwapRequest, SwapTerms } from '@canton-dex/shared';
+import type {
+  PoolSummary,
+  SnapPreparation,
+  SnapSwapPreparation,
+  SwapListQuery,
+  SwapRecoveryQuery,
+  SwapRequest,
+  SwapRequestPage,
+  SwapTerms,
+} from '@canton-dex/shared';
 import { toSwapSettlementId } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
 import type { Db } from '../platform/database.js';
+import { HttpError } from '../platform/errors.js';
+import { toIsoInstant } from '../platform/helpers.js';
+
+const PAGE_SIZE = 25;
 
 /** PostgreSQL's bytea escape format keeps Daml Text, including NUL, in text and JSONB columns. */
 const encodeText = (text: string) => text.replaceAll('\\', '\\\\').replaceAll('\0', '\\000');
+const decodeText = (text: string) => text.replace(/\\(\\|000)/g, (escaped) => (escaped === '\\\\' ? '\\' : '\0'));
 
 export type SwapIntentKey = { partyId: string; grantCid: string; requestId: string };
 type CommittedSwapRequest = Omit<SwapRequest, 'inputReturned' | 'outputReleased'> & {
@@ -56,6 +70,103 @@ export function saveSwapHistoryPage(
     `.execute(trx);
     if (numAffectedRows) await save(trx);
   });
+}
+
+export function findOwnSwapLeg(db: Db, partyId: string, { inputAllocation, leg }: SwapRecoveryQuery) {
+  return db
+    .selectFrom('swap_requests')
+    .select([
+      'trader_party as partyId',
+      `${leg}_allocation as cid`,
+      `${leg}_withdrawal_update_id as withdrawalUpdateId`,
+      `${leg}_recovery_preparation as preparation`,
+      sql<string>`terms->>'settlementDeadline'`.as('settlementDeadline'),
+    ])
+    .where('trader_party', '=', partyId)
+    .where('input_allocation', '=', inputAllocation)
+    .executeTakeFirst();
+}
+
+/** Concurrent prepares for a leg receive the same signable hash until its record time expires. */
+export function saveRecoveryPreparation(
+  db: Db,
+  partyId: string,
+  { inputAllocation, leg }: SwapRecoveryQuery,
+  preparation: SnapPreparation,
+) {
+  const prior = sql.ref(`${leg}_recovery_preparation`);
+  return db
+    .updateTable('swap_requests')
+    .where('trader_party', '=', partyId)
+    .where('input_allocation', '=', inputAllocation)
+    .where(`${leg}_withdrawal_update_id`, 'is', null)
+    .set({
+      [`${leg}_recovery_preparation`]: sql`case when (${prior}->>'expiresAt')::timestamptz > clock_timestamp()
+      then ${prior} else ${JSON.stringify(preparation)}::jsonb end`,
+    })
+    .returning(sql<SnapPreparation>`${prior}`.as('preparation'))
+    .executeTakeFirst();
+}
+
+/** The scope's pairs, newest ledger position first, filtered by a case-insensitive literal search. */
+export async function loadSwapRequestPage(
+  db: Db,
+  scope: { partyId: string } | { pools: readonly PoolSummary[] },
+  { cursor, search }: SwapListQuery,
+): Promise<SwapRequestPage> {
+  const visible =
+    'pools' in scope
+      ? sql<boolean>`pool_id = any(${scope.pools.map(({ poolId }) => poolId)}::text[])`
+      : sql<boolean>`trader_party = ${scope.partyId}`;
+  let requests = db.selectFrom('swap_requests').where(visible);
+  const term = search?.trim();
+  if (term) {
+    const lower = term.toLowerCase();
+    const pools = 'pools' in scope ? scope.pools : [];
+    const poolIds = pools.filter(({ name }) => name.toLowerCase().includes(lower)).map(({ poolId }) => poolId);
+    requests = requests.where((eb) =>
+      eb.or([
+        sql<boolean>`strpos(lower(pool_id), ${lower}) > 0`,
+        sql<boolean>`position(convert_to(lower(${term}::text), 'UTF8') in decode(lower(swap_id), 'escape')) > 0`,
+        ...(pools.length ? [sql<boolean>`strpos(lower(trader_party), ${lower}) > 0`] : []),
+        ...(poolIds.length ? [eb('pool_id', 'in', poolIds)] : []),
+      ]),
+    );
+  }
+  if (cursor) {
+    const boundary = await requests
+      .select(['ledger_offset', 'node_id'])
+      .where('input_allocation', '=', cursor)
+      .executeTakeFirst();
+    if (!boundary) throw new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
+    requests = requests.where(
+      sql<boolean>`(ledger_offset, node_id) < (${boundary.ledger_offset}, ${boundary.node_id})`,
+    );
+  }
+  const rows = await requests
+    .select([
+      'input_allocation as inputAllocation',
+      'output_allocation as outputAllocation',
+      'trader_party as partyId',
+      'pool_id as poolId',
+      'grant_id as grantCid',
+      'swap_id as swapId',
+      'terms',
+      'created_at as createdAt',
+      sql<boolean>`input_withdrawal_update_id IS NOT NULL`.as('inputReturned'),
+      sql<boolean>`output_withdrawal_update_id IS NOT NULL`.as('outputReleased'),
+    ])
+    .orderBy('ledger_offset', 'desc')
+    .orderBy('node_id', 'desc')
+    .limit(PAGE_SIZE + 1)
+    .execute();
+  const items = rows.slice(0, PAGE_SIZE).map((row) => ({
+    ...row,
+    swapId: decodeText(row.swapId),
+    terms: { ...row.terms, requestId: decodeText(row.terms.requestId) },
+    createdAt: toIsoInstant(row.createdAt),
+  }));
+  return { items, nextCursor: rows.length > PAGE_SIZE ? (items.at(-1)?.inputAllocation ?? null) : null };
 }
 
 export function selectCommittedSwap(db: Db, { partyId, grantCid, requestId }: SwapIntentKey) {

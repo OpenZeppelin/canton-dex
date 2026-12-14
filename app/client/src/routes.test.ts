@@ -14,6 +14,7 @@ import {
   createClientAnswering,
   createClientWith,
   createJsonResponse,
+  snapRecovery,
 } from './test-support.js';
 
 const onboarding: Onboarding = {
@@ -169,12 +170,37 @@ it('sends only the grant and the settlement deadline when checking a swap', asyn
 it.each<[string, (swaps: DexClient['swaps']) => Promise<unknown>, object]>([
   ['another pool', (s) => s.loadSwapAuthorization(id), { poolId: 'other' }],
   [
+    'another command',
+    (s) => s.submitSwapRecovery(snapRecovery, { signature: 'signed' }),
+    { requestId, outcome: 'confirmed' },
+  ],
+  [
     'an unknown status',
     (s) => s.reconcileSwapRequest(id, { grantCid: 'grant' }),
     { requestId: id, outcome: 'submitted' },
   ],
+  ['another leg', (s) => s.loadSwapRecovery(id, 'input'), { inputAllocation: id, leg: 'output', reportedAtMs: 1 }],
+  ['no venue clock', (s) => s.listOwnSwapRequests(), { items: [], nextCursor: null }],
 ])('rejects a swap response with %s', async (_, call, response) => {
   await expect(call(createClientWith(response).client.swaps)).rejects.toMatchObject({ kind: 'response' });
+});
+
+it('addresses recovery by allocation and leg, and checks the receipt against its command ID', async () => {
+  const prepared = { ...snapRecovery, inputAllocation: id };
+  const receipt = { requestId: prepared.commandId, outcome: 'confirmed' };
+  const { client, calls } = createClientAnswering(({ url }) =>
+    createJsonResponse(200, url.endsWith('/prepare') ? prepared : receipt),
+  );
+  const recovery = await client.swaps.prepareSwapRecovery(id, 'input');
+  await expect(client.swaps.submitSwapRecovery(recovery, { signature: 'signed' })).resolves.toEqual(receipt);
+  expect(calls[1]?.url).toContain(`/recovery/submit?inputAllocation=${encodedId}&leg=input`);
+});
+
+it('encodes an opaque recovery ID and correlates the allocation to its leg', async () => {
+  const recovery = { inputAllocation: id, leg: 'output', reportedAtMs: 1 };
+  const { client, calls } = createClientWith(recovery);
+  await expect(client.swaps.loadSwapRecovery(id, 'output')).resolves.toEqual(recovery);
+  expect(calls[0]?.url).toContain(`/recovery?inputAllocation=${encodedId}&leg=output`);
 });
 
 describe('withdrawal requests', () => {

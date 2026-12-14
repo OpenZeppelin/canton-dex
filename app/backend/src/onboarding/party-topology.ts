@@ -1,4 +1,3 @@
-import type { PartyTopology } from '@canton-dex/shared';
 import {
   isRegistrationOf,
   TopologyMismatch,
@@ -25,13 +24,10 @@ export function throwTopologyError(error: unknown): never {
   throw error;
 }
 
-/** Rejects an invalid preparation signature before the application reserves the party. */
-export function verifyTopologySignature(
-  party: Pick<PartyTopology, 'publicKey' | 'multiHash'>,
-  signature: string,
-): void {
+/** Rejects a signature that is not the key's signature over the hash, before anything reaches Canton. */
+export function verifySignedHash(publicKey: string, hash: string, signature: string): void {
   try {
-    verifyWalletSignature(party.publicKey, party.multiHash, signature);
+    verifyWalletSignature(publicKey, hash, signature);
   } catch (error) {
     throwTopologyError(error);
   }

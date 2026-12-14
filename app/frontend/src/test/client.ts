@@ -49,9 +49,14 @@ export function createClientForTest() {
     swaps: {
       loadSwapSnapshot: vi.fn<DexClient['swaps']['loadSwapSnapshot']>().mockRejectedValue(unexpected),
       loadSwapAuthorization: vi.fn<DexClient['swaps']['loadSwapAuthorization']>().mockRejectedValue(unexpected),
+      listOwnSwapRequests: vi.fn<DexClient['swaps']['listOwnSwapRequests']>().mockRejectedValue(unexpected),
       reconcileSwapRequest: vi.fn<DexClient['swaps']['reconcileSwapRequest']>().mockRejectedValue(unexpected),
+      listSwapRequests: vi.fn<DexClient['swaps']['listSwapRequests']>().mockRejectedValue(unexpected),
+      loadSwapRecovery: vi.fn<DexClient['swaps']['loadSwapRecovery']>().mockRejectedValue(unexpected),
       prepareSnapSwap: vi.fn<DexClient['swaps']['prepareSnapSwap']>().mockRejectedValue(unexpected),
       submitSnapSwap: vi.fn<DexClient['swaps']['submitSnapSwap']>().mockRejectedValue(unexpected),
+      prepareSwapRecovery: vi.fn<DexClient['swaps']['prepareSwapRecovery']>().mockRejectedValue(unexpected),
+      submitSwapRecovery: vi.fn<DexClient['swaps']['submitSwapRecovery']>().mockRejectedValue(unexpected),
     },
     depositRequests: {
       quoteDeposit: vi.fn<DexClient['depositRequests']['quoteDeposit']>().mockRejectedValue(unexpected),

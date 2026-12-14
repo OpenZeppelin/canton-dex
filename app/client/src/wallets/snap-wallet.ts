@@ -5,6 +5,8 @@ import {
   type FaucetPreparation,
   type PartyTopology,
   type SnapSwapPreparation,
+  type SwapRecoveryPreparation,
+  type SwapRequest,
   type SwapSnapPrepare,
   type TokenAmount,
   type WithdrawalPreparation,
@@ -173,6 +175,13 @@ export interface SnapWallet {
     onBeforeSignature?: () => void,
     getVenueTimeMs?: () => number,
   ): Promise<{ signature: string; fingerprint: string }>;
+  signSwapRecovery(
+    preparation: SwapRecoveryPreparation,
+    reviewed: SwapRequest,
+    leg: SwapRecoveryPreparation['leg'],
+    partyId: string,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
   signDeposit(
     preparation: DepositPreparation,
     reviewed: DepositQuote,
@@ -256,7 +265,7 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     operation: string,
     recipient: string,
     verification: Promise<{ hash: Uint8Array; amounts: TokenAmount[] }>,
-    kind: 'claim' | 'deposit' | 'withdrawal' | 'swap',
+    kind: 'claim' | 'deposit' | 'withdrawal' | 'swap' | 'swap recovery',
     onBeforeSignature?: () => void,
   ) {
     const { hash, amounts } = await verification.catch((cause: unknown) => {
@@ -316,6 +325,13 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       const { minimums } = await verification.catch(() => ({ minimums: [] }));
       const operation = `Swap (receive at least ${formatAmounts(minimums)} by ${reviewed.terms.settlementDeadline})`;
       return signVerifiedAmounts(keyIndex, operation, reviewed.poolId, verification, 'swap', onBeforeSignature);
+    },
+
+    async signSwapRecovery(preparation, reviewed, leg, partyId, keyIndex) {
+      const { verifyPreparedSwapRecovery } = await import('@canton-dex/shared/prepared-request');
+      const verification = verifyPreparedSwapRecovery(preparation, reviewed, leg, partyId);
+      const operation = leg === 'input' ? 'Withdraw swap input' : 'Release swap receipt permission';
+      return signVerifiedAmounts(keyIndex, operation, partyId, verification, 'swap recovery');
     },
 
     async signWithdrawal(preparation, reviewed, partyId, keyIndex) {

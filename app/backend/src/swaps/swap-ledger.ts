@@ -1,18 +1,18 @@
 import * as api from '@canton-dex/shared';
+import { getSingleProtocolSigningKey } from '@canton-dex/shared/topology';
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { loadDarManifest, requireNamedPackage } from '../canton/dar.js';
 import {
   createCachedLoader,
-  getLedgerErrorStatus,
   isContractEventsNotFound,
   ledgerTimeToleranceMs,
   signingWindowMs,
   toDisclosedContract,
+  toLedgerRejection,
 } from '../canton/helpers.js';
-import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
-import { createLedgerForCaller, findActiveContractEvent, type Command } from '../canton/ledger.js';
-import { verifyWalletSignature } from '../canton/party-topology.js';
+import { findActiveContractEvent } from '../canton/ledger.js';
+import { computeSigningIdentity } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
 import {
   getFactoryCids,
@@ -20,10 +20,10 @@ import {
   type RequestPool,
   type SigningParty,
 } from '../liquidity-requests/request-ledger.js';
-import { throwTopologyError } from '../onboarding/party-topology.js';
-import { contractDarPath, ledgerApiUrl } from '../platform/config.js';
+import { loadEffectiveParty, verifySignedHash } from '../onboarding/party-topology.js';
+import { contractDarPath } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
-import { loadSynchronizerId, operatorLedger } from '../venue/pools.js';
+import { loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 
 export const maximumTtlMissingMessage = 'The allocation factory has no usable maximum TTL';
 
@@ -75,29 +75,6 @@ export async function loadSwapSigningInputs(party: SigningParty, pool: RequestPo
   return { command, poolId: pool.pool.contractId, ...range };
 }
 
-type SwapCommand = Pick<api.LiquidityWalletCommand, 'partyId' | 'synchronizerId' | 'disclosedContracts'>;
-
-export async function prepareSwapSubmission(
-  trader: Caller,
-  { partyId, synchronizerId, disclosedContracts }: SwapCommand,
-  exercise: Command,
-  commandId: string,
-  deadlineMs = Infinity,
-) {
-  const ledger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
-  const expiresAt = new Date(Math.min(Date.now() + signingWindowMs, deadlineMs)).toISOString();
-  const snap = await prepareSubmission(
-    ledger,
-    synchronizerId,
-    { partyId },
-    [exercise],
-    disclosedContracts,
-    expiresAt,
-    commandId,
-  );
-  return { ...snap, expiresAt };
-}
-
 export async function prepareSwap(
   trader: Caller,
   command: api.LiquidityWalletCommand,
@@ -110,32 +87,40 @@ export async function prepareSwap(
   if (!inputHoldingCid)
     throw new HttpError(409, `This swap needs one available holding of at least ${terms.amountIn} ${instrument.id}`);
   const exercise = api.createSwapExercise(command, terms, inputHoldingCid);
-  const deadline = Date.parse(terms.settlementDeadline);
-  const snap = await prepareSwapSubmission(trader, command, exercise, terms.requestId, deadline);
+  const snap = await requestLedger.prepareSnapRequest(trader, command, exercise, terms);
   return { inputHoldingCid, snap };
 }
 
-export function isSwapRecordTimePast(deadline: string) {
-  return requestLedger.isRecordTimePast(deadline).catch(() => false);
+/** A verified party keeps its exit after pool access or onboarding approval is revoked. */
+export async function loadRecoverySigner(partyId: string) {
+  const mapping = await loadEffectiveParty(partyId, await loadSynchronizerId()).catch((cause: unknown) => {
+    throw new HttpError(503, 'The venue cannot verify the allocation owner’s active signing key', undefined, { cause });
+  });
+  const key = mapping && getSingleProtocolSigningKey(mapping);
+  if (!key) throw new HttpError(409, 'The allocation owner has no single active protocol signing key');
+  const publicKey = Buffer.from(key).toString('base64');
+  return { partyId, publicKey, fingerprint: (await computeSigningIdentity(publicKey)).fingerprint };
 }
 
-export function verifySwapSignature(publicKey: string, hash: string, signature: string) {
-  try {
-    verifyWalletSignature(publicKey, hash, signature);
-  } catch (error) {
-    throwTopologyError(error);
-  }
+export async function findRecoveryAllocation(cid: string, disclose: boolean, knownDvv?: string) {
+  const dvv = knownDvv ?? (await operatorLedger.loadPrimaryParty().then(loadVenueDvv));
+  if (!dvv) throw new HttpError(503, 'The venue cannot read the allocation');
+  return findActiveContractEvent(operatorLedger.api, cid, dvv, disclose).catch((cause: unknown) => {
+    if (!isContractEventsNotFound(cause)) throw cause;
+    return undefined;
+  });
 }
 
-/** A lost reply is inconclusive. Even a rejection must be reconciled with the history before it reaches the trader. */
+/**
+ * Verifies the Snap signature and executes the transaction once. A lost reply is inconclusive, so only an explicit
+ * rejection comes back, and it must be reconciled with the history before it reaches the trader.
+ */
 export async function executeSignedSwap(
   trader: Caller,
   signer: Pick<api.PartyTopology, 'partyId' | 'publicKey'>,
   snap: api.SnapPreparation,
   signature: string,
 ) {
-  const ledger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
-  return executeSubmission(ledger, signer, snap.preparedTransaction, signature).catch((cause: unknown) =>
-    getLedgerErrorStatus(cause) === 'INVALID_ARGUMENT' ? { cause } : undefined,
-  );
+  verifySignedHash(signer.publicKey, snap.hash, signature);
+  return requestLedger.executeRequest(trader, signer, snap.preparedTransaction, signature).catch(toLedgerRejection);
 }

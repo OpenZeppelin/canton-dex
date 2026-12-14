@@ -49,17 +49,8 @@ function mockPage(begin: number, end: number, updates: object[], prunedOffset = 
 describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
   const app = useOnboardingApp();
   const scan = (fresh = false) => reconcileSwapRequests(app.db, fresh);
-  const list = () =>
-    app.db
-      .selectFrom('swap_requests')
-      .select([
-        'input_allocation as inputAllocation',
-        sql<boolean>`input_withdrawal_update_id is not null`.as('inputReturned'),
-        sql<boolean>`output_withdrawal_update_id is not null`.as('outputReleased'),
-      ])
-      .orderBy('ledger_offset', 'desc')
-      .orderBy('node_id', 'desc')
-      .execute();
+  const list = async (search = '') =>
+    (await store.loadSwapRequestPage(app.db, { partyId: 'trader' }, { search })).items;
 
   beforeEach(async () => {
     await sql`TRUNCATE swap_history_cursors, swap_requests`.execute(app.db);
@@ -90,10 +81,12 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
       ]),
     ]);
     await scan();
-    expect(await list()).toEqual([
-      { inputAllocation: 'second-input', inputReturned: false, outputReleased: false },
-      { inputAllocation: 'first-input', inputReturned: false, outputReleased: true },
+    const pair = { terms: external, swapId: toSwapSettlementId(external), inputReturned: false };
+    expect(await list('ÁRBOL😀')).toMatchObject([
+      { ...pair, inputAllocation: 'second-input', outputReleased: false },
+      { ...pair, inputAllocation: 'first-input', outputReleased: true },
     ]);
+    expect(await list('😀\\000')).toEqual([]);
   });
 
   it('shares the current scan but waits for a new ledger end after a record-time check', async () => {

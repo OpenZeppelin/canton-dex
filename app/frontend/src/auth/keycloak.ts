@@ -1,4 +1,5 @@
 import Keycloak, { type KeycloakServerConfig } from 'keycloak-js';
+import { accountActivityHash } from '../app/helpers';
 
 /** Who the identity provider says is signed in. Roles never come from here. */
 export type AuthState =
@@ -21,6 +22,31 @@ export interface AuthAdapter {
 
 /** A token that expires sooner than this is refreshed before it is used. */
 const MIN_TOKEN_VALIDITY_SECONDS = 30;
+
+/**
+ * The session check leaves the page and returns to the bare redirect URI, so a reload of the Account activity loses its
+ * fragment. Only this flag crosses the round trip: never a fragment, a code or a token.
+ */
+const RESTORE_ACTIVITY_KEY = 'restore-account-activity';
+
+function rememberAccountActivity() {
+  try {
+    if (window.location.hash === accountActivityHash) sessionStorage.setItem(RESTORE_ACTIVITY_KEY, 'true');
+  } catch {
+    // Blocked storage only opens Account without its activity.
+  }
+}
+
+/** Opens the Account activity again once Keycloak has removed its callback parameters from the URL. */
+function restoreAccountActivity() {
+  try {
+    if (sessionStorage.getItem(RESTORE_ACTIVITY_KEY) === null) return;
+    sessionStorage.removeItem(RESTORE_ACTIVITY_KEY);
+    if (window.location.hash === '') window.history.replaceState(window.history.state, '', accountActivityHash);
+  } catch {
+    // Blocked storage only opens Account without its activity.
+  }
+}
 
 export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
   const keycloak = new Keycloak(config);
@@ -56,15 +82,20 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
           keycloak.clearToken();
         });
       };
+      rememberAccountActivity();
       // The app has no silent-check page, so the login iframe is off.
-      keycloak
-        .init({ onLoad: 'check-sso', pkceMethod: 'S256', checkLoginIframe: false, redirectUri })
-        .then(publishSession, (cause: unknown) => {
+      keycloak.init({ onLoad: 'check-sso', pkceMethod: 'S256', checkLoginIframe: false, redirectUri }).then(
+        () => {
+          restoreAccountActivity();
+          publishSession();
+        },
+        (cause: unknown) => {
           publish({
             status: 'failed',
             error: new Error('Could not connect to the sign-in service. Please try again.', { cause }),
           });
-        });
+        },
+      );
     },
     subscribe(onChange) {
       listeners.add(onChange);
@@ -73,7 +104,10 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
       };
     },
     getSnapshot: () => state,
-    login: () => keycloak.login({ redirectUri }),
+    login() {
+      rememberAccountActivity();
+      return keycloak.login({ redirectUri });
+    },
     register: () => keycloak.register({ redirectUri }),
     logout: () => keycloak.logout({ redirectUri }),
     async loadAccessToken() {

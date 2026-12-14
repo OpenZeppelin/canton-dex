@@ -67,7 +67,7 @@ export async function createApp({
   registerOnboardingRoutes(app, { db, parties, ledger, loadOperatorPools, log: app.log });
   registerFaucetRoutes(app, { db, ledger: faucet });
   registerPositionRoutes(app, { db, ledger: faucet, listTraderPools });
-  registerSwapRoutes(app, db);
+  registerSwapRoutes(app, { db, loadOperatorPools });
   registerWithdrawalRoutes(app, { db, loadOperatorPools, listTraderPools });
   return app;
 }
