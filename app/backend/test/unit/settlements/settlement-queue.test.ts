@@ -266,6 +266,39 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['comes due for a retry', true],
+    ['is recorded', false],
+  ])(
+    'fills a deferred place only after the selected requests when an older one %s meanwhile',
+    async (_label, isRecorded) => {
+      const older = await seedRequestOfKind('deposit', isRecorded);
+      if (isRecorded)
+        await app.db
+          .updateTable('deposit_requests')
+          .set({ deferral_reason: 'BelowMinPayout', deferred_until: sql<string>`now() + interval '1 hour'` })
+          .where('id', '=', older)
+          .execute();
+      const deferred = await seedRequestOfKind('deposit');
+      const later = await seedRequestOfKind('deposit');
+      skipInDryRun('deposit', deferred);
+      const deferRequests = depositSettlementStore.deferRequests.bind(depositSettlementStore);
+      const becomesDue = vi
+        .spyOn(depositSettlementStore, 'deferRequests')
+        .mockImplementationOnce(async (db, skipped) => {
+          const result = await deferRequests(db, skipped);
+          await (isRecorded ? markRetryDue('deposit', older) : saveRecordedRequest(app.db, 'deposit', older, recorded));
+          return result;
+        });
+
+      // Appended after `later`, the older request would reload first and the committed attempt would no longer match.
+      expect(await settleNext('deposit')).toEqual([later]);
+      becomesDue.mockRestore();
+      expect(await settleNext('deposit')).toEqual([older]);
+      expect(onError).not.toHaveBeenCalled();
+    },
+  );
+
   it('opens no attempt when the dry run defers every request, and lets the other kind settle first', async () => {
     const deposit = await seedRequestOfKind('deposit');
     const withdrawal = await seedRequestOfKind('withdrawal');
