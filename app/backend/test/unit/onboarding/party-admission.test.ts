@@ -7,6 +7,7 @@ import { admitParty } from '../../../src/onboarding/party-admission.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
 import * as manifests from '../../../src/venue/packages.js';
 import * as venue from '../../../src/venue/pools.js';
+import { synchronizerId } from '../../../src/platform/config.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -16,8 +17,7 @@ afterEach(() => {
 const { CONFIRMATION, OBSERVATION, SUBMISSION } = v30.Enums_ParticipantPermission;
 const createHost = (participantUid: string, permission = CONFIRMATION) => ({ participantUid, permission });
 const trader = 'trader::test';
-const synchronizerId = 'venue-sync';
-const check = () => admitParty(trader, 'operator', synchronizerId, ['approved']);
+const check = () => admitParty(trader, 'operator', ['approved']);
 const dexId = 'dex';
 const registryId = 'registry';
 const dependencyId = 'registry-dependency';
@@ -53,7 +53,7 @@ it('keeps a party hosted only at the venue on the local path', async () => {
     v30.PartyToParticipant.create({ participants: [createHost('venue')], threshold: 1 }),
   );
   await expect(check()).resolves.toBe('venue');
-  expect(lookup).toHaveBeenCalledWith(trader, synchronizerId);
+  expect(lookup).toHaveBeenCalledWith(trader);
   expect(catalogue).not.toHaveBeenCalled();
 });
 

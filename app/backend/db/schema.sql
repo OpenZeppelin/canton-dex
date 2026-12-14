@@ -157,7 +157,6 @@ CREATE TABLE IF NOT EXISTS swap_requests (
     update_id TEXT NOT NULL,
     ledger_offset BIGINT NOT NULL CHECK (ledger_offset > 0),
     node_id INTEGER NOT NULL CHECK (node_id >= 0),
-    synchronizer_id TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     input_withdrawal_update_id TEXT,
     output_withdrawal_update_id TEXT,

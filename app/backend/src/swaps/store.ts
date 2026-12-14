@@ -9,7 +9,6 @@ type CommittedSwapRequest = Omit<SwapRequest, 'inputReturned' | 'outputReleased'
   updateId: string;
   ledgerOffset: number;
   nodeId: number;
-  synchronizerId: string;
 };
 
 /** Saves a pair once. */
@@ -18,9 +17,9 @@ export async function insertSwapRequest(db: Db, swap: CommittedSwapRequest) {
   const storedTerms = JSON.stringify({ ...terms, requestId: encodeText(terms.requestId) });
   await sql`
     INSERT INTO swap_requests (input_allocation, output_allocation, trader_party, pool_id, grant_id, terms, swap_id,
-      update_id, ledger_offset, node_id, synchronizer_id, created_at)
+      update_id, ledger_offset, node_id, created_at)
     VALUES (${input}, ${output}, ${partyId}, ${swap.poolId}, ${swap.grantCid}, ${storedTerms}, ${encodeText(swap.swapId)},
-      ${swap.updateId}, ${swap.ledgerOffset}, ${swap.nodeId}, ${swap.synchronizerId}, ${swap.createdAt})
+      ${swap.updateId}, ${swap.ledgerOffset}, ${swap.nodeId}, ${swap.createdAt})
     ON CONFLICT (update_id, node_id) DO NOTHING
   `.execute(db);
 }

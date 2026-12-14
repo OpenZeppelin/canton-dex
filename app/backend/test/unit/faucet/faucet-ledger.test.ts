@@ -5,6 +5,7 @@ import type { Contract, LedgerApi, Transaction } from '../../../src/canton/ledge
 import * as packageManifest from '../../../src/faucet/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
+import { synchronizerId } from '../../../src/platform/config.js';
 import { faucetTemplates } from '../../faucet-fixture.js';
 import { createContract } from '../../ledger-fixture.js';
 import { createRegistration, createWalletKey } from '../../topology-fixture.js';
@@ -246,7 +247,7 @@ describe('claiming as the trader', () => {
         disclosedContracts: [
           { templateId: faucetTemplates.rules.id, contractId: 'rules', createdEventBlob: 'rules-blob' },
         ],
-        synchronizerId: topology.synchronizerId,
+        synchronizerId,
         packageIdSelectionPreference: [],
         hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
         maxRecordTime: '2026-11-27T10:00:45.000Z',

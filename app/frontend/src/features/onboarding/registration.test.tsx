@@ -78,7 +78,6 @@ describe('preparing the party', () => {
     expect(loadPublicKey).toHaveBeenCalledExactlyOnceWith(7);
     expect(prepare).toHaveBeenCalledExactlyOnceWith(approved.id, { publicKey: signer.publicKey });
     expect(screen.getByText(preparedParty.partyId)).toBeDefined();
-    expect(screen.getByText('venue-network')).toBeDefined();
     expect(screen.getByText('venue-node')).toBeDefined();
     expect(screen.getByRole('button', { name: signButton })).toBeDefined();
     expect(signTopology).not.toHaveBeenCalled();

@@ -79,6 +79,7 @@ export function useOnboardingApp() {
   };
   const ledger = {
     pingTemplateId: onboardingLedger.pingTemplateId,
+    synchronizerId: onboardingLedger.synchronizerId,
     isReviewTransferred: vi.fn<OnboardingLedger['isReviewTransferred']>(),
     loadPingContext: vi.fn<OnboardingLedger['loadPingContext']>(),
     admitParty: vi.fn<OnboardingLedger['admitParty']>(),
@@ -88,6 +89,7 @@ export function useOnboardingApp() {
     recover: vi.fn<OnboardingLedger['recover']>(),
   };
   const faucet = {
+    synchronizerId: onboardingLedger.synchronizerId,
     loadFaucet: vi.fn<FaucetLedger['loadFaucet']>(),
     issueGrant: vi.fn<FaucetLedger['issueGrant']>(),
     prepareClaim: vi.fn<FaucetLedger['prepareClaim']>(),
@@ -154,7 +156,7 @@ export function useOnboardingApp() {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
     ledger.isReviewTransferred.mockResolvedValue(true);
-    ledger.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
+    ledger.admitParty.mockResolvedValue('venue');
     loadOperatorPools.mockResolvedValue(createDelegated(['operator-pool']));
     listTraderPools.mockResolvedValue([]);
     parties.enableUser.mockResolvedValue(undefined);
@@ -212,7 +214,6 @@ export function useOnboardingApp() {
       multiHash: challenge.toString('base64'),
       publicKeyFingerprint: 'signing-key',
       participantId: 'participant',
-      synchronizerId: 'sync',
       topologyTransactions: ['dG9wb2xvZ3k='],
     });
     const route = `/v1/onboardings/${id}/party`;

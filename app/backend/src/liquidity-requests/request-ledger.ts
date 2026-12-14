@@ -21,7 +21,7 @@ import {
   type Transaction,
 } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
-import { ledgerApiUrl } from '../platform/config.js';
+import { ledgerApiUrl, synchronizerId } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
@@ -31,7 +31,7 @@ export const createHoldingMissing = (kind: LiquidityRequestKind, amount: string,
   new HttpError(409, `This ${kind} needs one available holding of at least ${amount} ${instrumentId}`);
 
 /** The trader's verified party, with the key that signs for a Snap wallet. */
-export type SigningParty = Pick<PartyTopology, 'partyId' | 'synchronizerId'> &
+export type SigningParty = Pick<PartyTopology, 'partyId'> &
   ({ wallet: 'snap'; publicKey: string } | { wallet: 'cip103' });
 
 /** Reads the grant, pool, configuration and reserves from the same snapshot with the DVV's rights. */
@@ -122,7 +122,7 @@ async function loadRequestCommand(party: SigningParty, pool: RequestPool): Promi
   );
   return {
     partyId: party.partyId,
-    synchronizerId: party.synchronizerId,
+    synchronizerId,
     grantTemplateId: pool.grant.templateId,
     grantContractId: pool.grant.contractId,
     disclosedContracts: [...[pool.grant, pool.pool, pool.config].map(toDisclosedContract), ...factories],
@@ -155,7 +155,15 @@ async function prepareSnapRequest(
 ) {
   const api = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
   const expiresAt = new Date(Math.min(Date.now() + signingWindowMs, Date.parse(settlementDeadline))).toISOString();
-  const snap = await prepareSubmission(api, party, [exercise], command.disclosedContracts, expiresAt, requestId);
+  const snap = await prepareSubmission(
+    api,
+    synchronizerId,
+    party,
+    [exercise],
+    command.disclosedContracts,
+    expiresAt,
+    requestId,
+  );
   return { ...snap, expiresAt };
 }
 
@@ -237,6 +245,5 @@ export const requestLedger = {
     prepared: string,
     signature: string,
   ) => executeSubmission(createLedgerForCaller(ledgerApiUrl, trader.accessToken), party, prepared, signature),
-  isRecordTimePast: (synchronizerId: string, deadline: string) =>
-    isRecordTimePast(operatorLedger.api, synchronizerId, deadline),
+  isRecordTimePast: (deadline: string) => isRecordTimePast(operatorLedger.api, synchronizerId, deadline),
 };

@@ -83,15 +83,8 @@ const createExpiredChallengeError = () =>
   new HttpError(409, 'The link request expired. Link the party again.', 'PARTY_CHALLENGE_EXPIRED');
 
 function toPublicChallenge(
-  {
-    partyId,
-    operator,
-    synchronizerId,
-    nonce,
-    expiresAt,
-    preparationId,
-  }: NonNullable<ReturnType<typeof store.parseChallenge>>,
-  templateId: string,
+  { partyId, operator, nonce, expiresAt, preparationId }: NonNullable<ReturnType<typeof store.parseChallenge>>,
+  { pingTemplateId: templateId, synchronizerId }: OnboardingLedger,
 ): PartyChallenge {
   return { partyId, operator, synchronizerId, templateId, challenge: nonce, expiresAt, preparationId };
 }
@@ -125,7 +118,7 @@ export async function challengeParty(
   if (prior?.partyId === partyId && !isPreparationExpired(prior.expiresAt)) {
     try {
       await admitOrReopenReview(services, row, prior, review.approvedPoolIds);
-      return toPublicChallenge(prior, ledger.pingTemplateId);
+      return toPublicChallenge(prior, ledger);
     } catch (error) {
       if (!(error instanceof HttpError) || error.code !== 'PARTY_CHALLENGE_REPLACED') throw error;
     }
@@ -147,13 +140,12 @@ export async function challengeParty(
     );
   }
   const proof = { ...context, partyId };
-  const { synchronizerId } = await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
-  const saved =
-    (await store.savePartyProof(db, row, { path: 'linked', proof: { ...proof, synchronizerId } })) ?? (await reload());
+  await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
+  const saved = (await store.savePartyProof(db, row, { path: 'linked', proof })) ?? (await reload());
   const winner = store.parseChallenge(saved);
   if (saved.party_status !== 'PREPARED' || winner?.partyId !== partyId || isPreparationExpired(winner.expiresAt))
     throw createReplacedChallengeError();
-  return toPublicChallenge(winner, ledger.pingTemplateId);
+  return toPublicChallenge(winner, ledger);
 }
 
 export async function confirmPartyChallenge(
@@ -181,7 +173,7 @@ export async function confirmPartyChallenge(
       if (isPreparationExpired(proof.expiresAt)) throw createExpiredChallengeError();
       throw new HttpError(409, 'Waiting for Canton to confirm the transaction.', 'PARTY_PROOF_PENDING');
     }
-    const { hosting } = await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
+    const hosting = await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
     verified = (await store.markPartyVerified(db, row, hosting === 'remote')) ?? (await reload());
     if (verified.party_status !== 'CONFIRMED' || verified.preparation_id !== preparationId)
       throw createReplacedChallengeError();
@@ -201,7 +193,7 @@ export async function discardPartyChallenge(
     (await store.discardPartyChallenge(db, accountId, id, preparationId)) ??
     (await store.selectOwnOnboarding(db, accountId, id).executeTakeFirstOrThrow(NotFound));
   const proof = row.party_status === 'PREPARED' && store.parseChallenge(row);
-  return store.toOnboarding(row, proof ? toPublicChallenge(proof, ledger.pingTemplateId) : null);
+  return store.toOnboarding(row, proof ? toPublicChallenge(proof, ledger) : null);
 }
 
 export async function retryIssuance(
@@ -382,7 +374,7 @@ export async function loadOwnOnboarding(
   if (!row && id !== undefined) throw new NotFound();
   if (row?.party_status === 'PREPARED') {
     const proof = store.parseChallenge(row);
-    if (proof) return store.toOnboarding(row, toPublicChallenge(proof, services.ledger.pingTemplateId));
+    if (proof) return store.toOnboarding(row, toPublicChallenge(proof, services.ledger));
   }
   return row ? reconcileOnboarding(services, trader, row) : null;
 }

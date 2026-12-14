@@ -108,9 +108,7 @@ export function parseChallenge(row: OnboardingRow) {
   if (
     !preparationId ||
     !expiresAt ||
-    ![proof.partyId, proof.operator, proof.synchronizerId].every(
-      (value) => typeof value === 'string' && value.trim().length > 0,
-    ) ||
+    ![proof.partyId, proof.operator].every((value) => typeof value === 'string' && value.trim().length > 0) ||
     !Number.isSafeInteger(proof.beginOffset) ||
     proof.beginOffset < 0
   )

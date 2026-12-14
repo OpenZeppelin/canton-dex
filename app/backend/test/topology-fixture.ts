@@ -105,7 +105,6 @@ export async function createRegistration(key: WalletKey, options: RegistrationOp
     publicKeyFingerprint: key.fingerprint,
     topologyTransactions: [Buffer.from(bytes).toString('base64')],
     multiHash: await offline.utils.hash.topologyTransaction([bytes]),
-    synchronizerId: 'global-domain::1220bb',
   };
   return { topology, mapping, host };
 }

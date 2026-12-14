@@ -8,9 +8,8 @@ import { findOrCreateAccount } from '../backend/src/iam/store.js';
 import { onboardingLedger } from '../backend/src/onboarding/onboarding-ledger.js';
 import * as store from '../backend/src/onboarding/store.js';
 import { retryIssuance } from '../backend/src/onboarding/workflow.js';
-import { dexIdentityProviderId, keycloakIssuer, requireEnv } from '../backend/src/platform/config.js';
+import { dexIdentityProviderId, keycloakIssuer, requireEnv, synchronizerId } from '../backend/src/platform/config.js';
 import type { Db } from '../backend/src/platform/database.js';
-import { loadVenueSynchronizer } from '../backend/src/venue/pools.js';
 import { ensureDemoLogin, type keycloakAdmin } from './identities.js';
 
 interface DemoUsers {
@@ -22,7 +21,7 @@ interface DemoUsers {
   grantSeederRights: (parties: string[]) => Promise<void>;
 }
 
-async function ensureDemoParty(administrator: Ledger, synchronizerId: string, partyHint: string, subject: string) {
+async function ensureDemoParty(administrator: Ledger, partyHint: string, subject: string) {
   const namespace = (await loadParticipantId(administrator.api)).split('::').at(-1);
   if (!namespace) throw new Error('Missing participant namespace');
   const partyId = `${partyHint}::${namespace}`;
@@ -51,8 +50,7 @@ async function linkDemoParty(
   subject: string,
   partyHint: string,
 ) {
-  const synchronizerId = await loadVenueSynchronizer(operator);
-  const partyId = await ensureDemoParty(administrator, synchronizerId, partyHint, subject);
+  const partyId = await ensureDemoParty(administrator, partyHint, subject);
   await ensureDexLedgerUser(administrator.api, subject, {
     primaryParty: partyId,
     rights: [{ kind: { CanActAs: { value: { party: partyId } } } }],
@@ -61,7 +59,7 @@ async function linkDemoParty(
   const { beginOffset } = await onboardingLedger.loadPingContext();
   const pending = await store.savePartyProof(db, onboarding, {
     path: 'linked',
-    proof: { partyId, operator, synchronizerId, beginOffset },
+    proof: { partyId, operator, beginOffset },
   });
   const proof = pending && store.parseChallenge(pending);
   if (!pending || !proof) throw new Error(`Missing demo party proof for ${partyHint}`);

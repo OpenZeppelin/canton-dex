@@ -35,7 +35,6 @@ interface AccountsTable {
 export interface StoredPartyChallenge {
   partyId: string;
   operator: string;
-  synchronizerId: string;
   beginOffset: number;
 }
 
@@ -171,7 +170,6 @@ export interface SwapRequestsTable {
   update_id: string;
   ledger_offset: string;
   node_id: number;
-  synchronizer_id: string;
   created_at: string;
   input_withdrawal_update_id: Nullable<string>;
   output_withdrawal_update_id: Nullable<string>;

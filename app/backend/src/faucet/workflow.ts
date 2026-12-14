@@ -55,8 +55,8 @@ async function requireVerifiedParty(db: Db, trader: Caller) {
 }
 
 /**
- * Returns the party the DEX registered for the trader, with the wallet key and the synchronizer its
- * topology was signed for. A wallet-linked party has none: its wallet prepares and submits the claim.
+ * Returns the party the DEX registered for the trader, with the wallet key that signs for it. A wallet-linked
+ * party has none: its wallet prepares and submits the claim.
  */
 async function requireRegisteredParty(db: Db, trader: Caller): Promise<PartyTopology> {
   const { row } = await requireVerifiedParty(db, trader);
@@ -116,8 +116,6 @@ export async function prepareWalletGrant(
   { amounts }: FaucetRequest,
 ): Promise<WalletFaucetGrant> {
   const { row, partyId } = await requireVerifiedParty(db, trader);
-  const synchronizerId = row.topology?.synchronizerId ?? row.party_challenge?.synchronizerId;
-  if (!synchronizerId) throw createPartyRequiredError();
   const { faucet, grantId, grantCid } = await issueGrant(
     ledger,
     trader,
@@ -130,7 +128,7 @@ export async function prepareWalletGrant(
     grantId,
     amounts,
     partyId,
-    synchronizerId,
+    synchronizerId: ledger.synchronizerId,
     grantContractId: grantCid,
     grantTemplateId: faucet.templates.grant.id,
     registry: { templateId, contractId, createdEventBlob },

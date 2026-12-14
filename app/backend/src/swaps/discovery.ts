@@ -58,7 +58,6 @@ function parseSwapPair(tx: Transaction, exercise: SwapExercise, dvv: string, int
     updateId: tx.updateId,
     ledgerOffset: tx.offset,
     nodeId: exercise.nodeId,
-    synchronizerId: tx.synchronizerId,
     createdAt: tx.effectiveAt,
   };
 }

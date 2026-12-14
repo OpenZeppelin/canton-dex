@@ -114,13 +114,6 @@ function toPoolSummary(
   };
 }
 
-/** Selects the venue's unique synchronizer for registration and wallet proof. */
-export async function loadVenueSynchronizer(party: string): Promise<string> {
-  const synchronizers = await operatorLedger.api.listConnectedSynchronizers({ party });
-  if (synchronizers.length !== 1) throw new HttpError(503, 'Expected exactly one venue synchronizer');
-  return requireText(synchronizers[0]?.synchronizerId);
-}
-
 /** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
 export async function loadVenueDvv(operator: string): Promise<string | null> {
   const rights = await listServiceUserRights(operatorLedger);

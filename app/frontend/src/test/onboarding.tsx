@@ -54,7 +54,6 @@ export function createParty(status: PartyStatus, expiresInMs = 600_000): NonNull
     publicKeyFingerprint: signer.fingerprint,
     expiresAt: new Date(Date.now() + expiresInMs).toISOString(),
     multiHash: hashBase64,
-    synchronizerId: 'venue-network',
     participantId: 'venue-node',
     status,
     topologyTransactions: ['topology'],

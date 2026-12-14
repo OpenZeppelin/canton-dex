@@ -44,8 +44,7 @@ export async function requireSigningParty(db: Db, trader: Caller): Promise<Signi
   if (row && partyId) {
     const path = getPartyPath(row);
     if (path === 'registered' && row.topology) return { wallet: 'snap', ...row.topology };
-    if (path === 'linked' && row.party_challenge)
-      return { wallet: 'cip103', partyId, synchronizerId: row.party_challenge.synchronizerId };
+    if (path === 'linked' && row.party_challenge) return { wallet: 'cip103', partyId };
   }
   throw new HttpError(409, 'Verify your party before you trade in a pool', 'PARTY_REQUIRED');
 }
@@ -120,7 +119,7 @@ export interface RequestKind<
     signature: string,
   ): Promise<unknown>;
   findAllocations(stored: StoredRequestPreparation<P, K>): Promise<RecordedLiquidityRequest | undefined>;
-  isRecordTimePast(synchronizerId: string, deadline: string): Promise<boolean>;
+  isRecordTimePast(deadline: string): Promise<boolean>;
   findPreparation(requestId: string): Promise<StoredRequestRow<P, K> | undefined>;
   savePreparation(
     traderAccountId: string,
@@ -222,13 +221,11 @@ async function recordLiquidityRequest<Q extends RequestQuote, P extends Prepared
   recorded: boolean,
 ): Promise<LiquidityRequestStatus> {
   const { preparation } = stored;
-  const { requestId, command } = preparation;
+  const { requestId } = preparation;
   if (!recorded) {
     const submissionDeadline = getSubmissionDeadline(preparation);
     // Read the participant's checkpoint before scanning through that point for the final time.
-    const expired =
-      isPreparationExpired(submissionDeadline) &&
-      (await services.isRecordTimePast(command.synchronizerId, submissionDeadline));
+    const expired = isPreparationExpired(submissionDeadline) && (await services.isRecordTimePast(submissionDeadline));
     const allocations = await services.findAllocations(stored);
     if (!allocations) return { outcome: expired ? 'expired' : 'pending', requestId };
     await services.saveRecordedRequest(requestId, allocations);
@@ -301,8 +298,7 @@ export async function submitRequest<Q extends RequestQuote, P extends PreparedRe
   if (prior.outcome !== 'pending' || isPreparationExpired(preparation.snap.expiresAt)) return prior;
   const party = await requireSigningParty(services.db, trader);
   const { snap, command } = preparation;
-  if (party.wallet !== 'snap' || party.partyId !== command.partyId || party.synchronizerId !== command.synchronizerId)
-    throw new AccessDenied();
+  if (party.wallet !== 'snap' || party.partyId !== command.partyId) throw new AccessDenied();
   try {
     verifyWalletSignature(party.publicKey, snap.hash, signature);
   } catch (error) {

@@ -10,6 +10,7 @@ import * as topology from '../../../src/onboarding/party-topology.js';
 import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
+import { synchronizerId } from '../../../src/platform/config.js';
 import { createActAs, createReadAs } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
@@ -368,7 +369,6 @@ describe('proving a venue-hosted party', () => {
     operator: OPERATOR,
     partyId: TRADER,
     nonce: 'one-time challenge',
-    synchronizerId: 'sync',
     expiresAt: '2026-11-26T11:30:00.000Z',
     beginOffset: 40,
   };
@@ -386,13 +386,12 @@ describe('proving a venue-hosted party', () => {
   function mockVenueHosting() {
     vi.spyOn(catalogue.operatorLedger, 'loadPrimaryParty').mockResolvedValue(OPERATOR);
     vi.spyOn(catalogue.operatorLedger, 'loadLedgerEnd').mockResolvedValue(42);
-    const synchronizer = vi.spyOn(catalogue, 'loadVenueSynchronizer').mockResolvedValue(proof.synchronizerId);
     vi.spyOn(party, 'loadParticipantId').mockResolvedValue('venue');
     const registered = vi.spyOn(ledgerApi, 'isPackageRegistered').mockResolvedValue(true);
     const lookup = vi
       .spyOn(topology, 'loadEffectiveParty')
       .mockResolvedValue(createMapping30({ permission: CONFIRMATION }));
-    return { synchronizer, registered, lookup };
+    return { registered, lookup };
   }
 
   it.each([
@@ -403,7 +402,7 @@ describe('proving a venue-hosted party', () => {
   ])('admits a party the venue hosts as %s', async (_case, mapping) => {
     const { lookup } = mockVenueHosting();
     lookup.mockResolvedValueOnce(mapping);
-    await expect(admit()).resolves.toEqual({ synchronizerId: proof.synchronizerId, hosting: 'venue' });
+    await expect(admit()).resolves.toBe('venue');
   });
 
   it.each([
@@ -421,19 +420,16 @@ describe('proving a venue-hosted party', () => {
     await expect(admit()).rejects.toMatchObject({ status: 409, code: 'PARTY_UNREACHABLE' });
   });
 
-  it('checks the trusted Ping package and the effective hosting on the venue synchronizer', async () => {
-    const { synchronizer, registered, lookup } = mockVenueHosting();
+  it('checks the trusted Ping package and the effective hosting of the party', async () => {
+    const { registered, lookup } = mockVenueHosting();
     await expect(onboardingLedger.loadPingContext()).resolves.toEqual({
       operator: OPERATOR,
       beginOffset: 42,
     });
     expect(registered).toHaveBeenCalledExactlyOnceWith(catalogue.operatorLedger.api, ping.pingPackageId);
 
-    await expect(admit()).resolves.toEqual({ synchronizerId: proof.synchronizerId, hosting: 'venue' });
-    expect(synchronizer).toHaveBeenCalledWith(OPERATOR);
-    expect(lookup).toHaveBeenCalledWith(TRADER, proof.synchronizerId);
-    synchronizer.mockResolvedValueOnce('new-sync');
-    await expect(admit()).rejects.toMatchObject({ status: 409, code: 'PARTY_CHALLENGE_REPLACED' });
+    await expect(admit()).resolves.toBe('venue');
+    expect(lookup).toHaveBeenCalledWith(TRADER);
     registered.mockResolvedValue(false);
     await expect(onboardingLedger.loadPingContext()).rejects.toMatchObject({
       status: 503,
@@ -456,7 +452,7 @@ describe('proving a venue-hosted party', () => {
       initiator: TRADER,
       responder: OPERATOR,
       id: proof.nonce,
-      synchronizerId: proof.synchronizerId,
+      synchronizerId,
       afterOffset: proof.beginOffset,
       recordedThrough: proof.expiresAt,
     });
