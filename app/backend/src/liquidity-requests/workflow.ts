@@ -13,10 +13,9 @@ import {
   type PoolSummary,
   type SnapPreparation,
 } from '@canton-dex/shared';
-import { getLedgerErrorStatus, ledgerTimeToleranceMs, signingWindowMs } from '../canton/helpers.js';
-import { verifyWalletSignature } from '../canton/party-topology.js';
+import { ledgerTimeToleranceMs, signingWindowMs, toLedgerRejection } from '../canton/helpers.js';
 import type { Caller } from '../iam/authentication.js';
-import { throwTopologyError } from '../onboarding/party-topology.js';
+import { verifySignedHash } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
 import type { Db, RecordedLiquidityRequest, StoredRequestPreparation } from '../platform/database.js';
@@ -75,6 +74,14 @@ export async function listOperatorRequests<T extends LiquidityRequestSummary>(
   const page = await loadPage(pools);
   if (page.outcome === 'invalid-cursor') throw new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
   return { items: page.items, nextCursor: page.nextCursor, pools };
+}
+
+/** A local timeout is insufficient until a synchronizer checkpoint is also past the deadline. */
+export async function isPastDeadline(
+  deadline: string,
+  ledger: { isRecordTimePast(deadline: string): Promise<boolean> },
+): Promise<boolean> {
+  return isPreparationExpired(deadline) && (await ledger.isRecordTimePast(deadline));
 }
 
 /** What every kind's quote carries: the trader's input and the deadline the terms sign. */
@@ -225,7 +232,7 @@ async function recordLiquidityRequest<Q extends RequestQuote, P extends Prepared
   if (!recorded) {
     const submissionDeadline = getSubmissionDeadline(preparation);
     // Read the participant's checkpoint before scanning through that point for the final time.
-    const expired = isPreparationExpired(submissionDeadline) && (await services.isRecordTimePast(submissionDeadline));
+    const expired = await isPastDeadline(submissionDeadline, services);
     const allocations = await services.findAllocations(stored);
     if (!allocations) return { outcome: expired ? 'expired' : 'pending', requestId };
     await services.saveRecordedRequest(requestId, allocations);
@@ -299,17 +306,11 @@ export async function submitRequest<Q extends RequestQuote, P extends PreparedRe
   const party = await requireSigningParty(services.db, trader);
   const { snap, command } = preparation;
   if (party.wallet !== 'snap' || party.partyId !== command.partyId) throw new AccessDenied();
-  try {
-    verifyWalletSignature(party.publicKey, snap.hash, signature);
-  } catch (error) {
-    throwTopologyError(error);
-  }
-  const failure = await services
-    .execute(trader, party, snap.preparedTransaction, signature)
-    .catch(getLedgerErrorStatus);
+  verifySignedHash(party.publicKey, snap.hash, signature);
+  const rejection = await services.execute(trader, party, snap.preparedTransaction, signature).catch(toLedgerRejection);
   const status = await recordLiquidityRequest(services, stored, false);
   // A retried command can fail even when its first submission committed.
-  if (status.outcome === 'pending' && failure === 'INVALID_ARGUMENT')
+  if (status.outcome === 'pending' && rejection)
     throw new HttpError(
       409,
       `Canton rejected the signed ${services.kind}. Review a new quote.`,

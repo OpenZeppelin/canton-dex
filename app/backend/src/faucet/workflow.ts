@@ -11,9 +11,8 @@ import {
   type PartyTopology,
   type WalletFaucetGrant,
 } from '@canton-dex/shared';
-import { verifyWalletSignature } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
-import { throwTopologyError } from '../onboarding/party-topology.js';
+import { verifySignedHash } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
 import type { Db } from '../platform/database.js';
@@ -145,11 +144,7 @@ export async function submitClaim(
   const preparation = preparations.get(trader.account.id);
   if (preparation?.grantId !== grantId || isPreparationExpired(preparation.expiresAt))
     throw new HttpError(409, 'This claim expired or was replaced. Request the tokens again.', 'CLAIM_EXPIRED');
-  try {
-    verifyWalletSignature(party.publicKey, preparation.hash, signature);
-  } catch (error) {
-    throwTopologyError(error);
-  }
+  verifySignedHash(party.publicKey, preparation.hash, signature);
   let failure: unknown;
   try {
     await ledger.executeClaim(trader, party, preparation.preparedTransaction, signature);

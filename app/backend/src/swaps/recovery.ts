@@ -1,13 +1,14 @@
 import * as api from '@canton-dex/shared';
 import { toDisclosedContract } from '../canton/helpers.js';
 import type { Caller } from '../iam/authentication.js';
+import { requestLedger } from '../liquidity-requests/request-ledger.js';
 import type { Db } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import { loadSynchronizerId } from '../venue/pools.js';
 import { reconcileSwapRequests } from './discovery.js';
 import { findOwnSwapLeg, saveRecoveryPreparation } from './store.js';
 import * as ledger from './swap-ledger.js';
-import { requireOwnerParty } from './workflow.js';
+import { isPastSwapDeadline, requireOwnerParty } from './workflow.js';
 
 /** The owner's leg, read again after a scan unless its withdrawal is known. Recovery needs no grant or onboarding. */
 async function requireOwnSwapLeg(db: Db, trader: Caller, query: api.SwapRecoveryQuery, fresh = false) {
@@ -77,7 +78,7 @@ export async function prepareSwapRecovery(
     synchronizerId: recovery.synchronizerId,
     disclosedContracts: [recovery.disclosedContract],
   };
-  const snap = await ledger.prepareSwapSubmission(trader, command, exercise, commandId);
+  const snap = await requestLedger.prepareSnapRequest(trader, command, exercise, { requestId: commandId });
   const saved = await saveRecoveryPreparation(db, partyId, query, snap);
   if (!saved) throw createAllocationWithdrawnError();
   return toPreparation(saved.preparation);
@@ -100,10 +101,9 @@ export async function submitSwapRecovery(
   let expired = false;
   let rejection;
   if (api.isPreparationExpired(preparation.expiresAt)) {
-    expired = await ledger.isSwapRecordTimePast(preparation.expiresAt);
+    expired = await isPastSwapDeadline(preparation.expiresAt);
   } else {
     const signer = await ledger.loadRecoverySigner(partyId);
-    ledger.verifySwapSignature(signer.publicKey, preparation.hash, signature);
     rejection = await ledger.executeSignedSwap(trader, signer, preparation, signature);
   }
   const latest = await requireOwnSwapLeg(db, trader, query, expired);

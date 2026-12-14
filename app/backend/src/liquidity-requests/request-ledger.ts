@@ -1,8 +1,6 @@
 import type {
   HoldingCandidate,
-  LiquidityExercise,
   LiquidityRequestKind,
-  LiquidityRequestTerms,
   LiquidityWalletCommand,
   PartyTopology,
   SettlementId,
@@ -17,6 +15,7 @@ import {
   findActiveContractEvent,
   getChoiceExercises,
   isRecordTimePast,
+  type Command,
   type Contract,
   type Transaction,
 } from '../canton/ledger.js';
@@ -29,6 +28,8 @@ import { listVenueContracts, loadSynchronizerId, loadVenueDvv, operatorLedger } 
 /** The trader holds no single available holding that covers the amount of the request kind. */
 export const createHoldingMissing = (kind: LiquidityRequestKind, amount: string, instrumentId: string) =>
   new HttpError(409, `This ${kind} needs one available holding of at least ${amount} ${instrumentId}`);
+
+type SnapCommand = Pick<LiquidityWalletCommand, 'partyId' | 'synchronizerId' | 'disclosedContracts'>;
 
 /** The trader's verified party, with the key that signs for a Snap wallet. */
 export type SigningParty = Pick<PartyTopology, 'partyId'> &
@@ -143,24 +144,24 @@ async function listTraderHoldings(trader: Caller, partyId: string): Promise<Hold
 }
 
 /**
- * Prepares the request as the trader for the Snap wallet. The transaction is signable for the signing window and no
- * later than the deadline, and carries the request ID as its command ID.
+ * Prepares the exercise as the trader for the Snap wallet. The transaction is signable for the signing window and no
+ * later than any deadline, and carries the request ID as its command ID.
  */
 async function prepareSnapRequest(
   trader: Caller,
-  party: Extract<SigningParty, { wallet: 'snap' }>,
-  command: LiquidityWalletCommand,
-  exercise: LiquidityExercise,
-  { requestId, settlementDeadline }: LiquidityRequestTerms,
+  { partyId, synchronizerId, disclosedContracts }: SnapCommand,
+  exercise: Command,
+  { requestId, settlementDeadline }: { requestId: string; settlementDeadline?: string },
 ) {
   const api = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
-  const expiresAt = new Date(Math.min(Date.now() + signingWindowMs, Date.parse(settlementDeadline))).toISOString();
+  const deadlineMs = settlementDeadline === undefined ? Infinity : Date.parse(settlementDeadline);
+  const expiresAt = new Date(Math.min(Date.now() + signingWindowMs, deadlineMs)).toISOString();
   const snap = await prepareSubmission(
     api,
-    command.synchronizerId,
-    party,
+    synchronizerId,
+    { partyId },
     [exercise],
-    command.disclosedContracts,
+    disclosedContracts,
     expiresAt,
     requestId,
   );
@@ -241,7 +242,7 @@ export const requestLedger = {
   loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
   executeRequest: (
     trader: Caller,
-    party: Extract<SigningParty, { wallet: 'snap' }>,
+    party: Pick<PartyTopology, 'partyId' | 'publicKey'>,
     prepared: string,
     signature: string,
   ) => executeSubmission(createLedgerForCaller(ledgerApiUrl, trader.accessToken), party, prepared, signature),

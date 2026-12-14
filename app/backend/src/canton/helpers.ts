@@ -89,3 +89,7 @@ export function getLedgerErrorStatus(error: unknown): string {
   }
   return 'UNKNOWN';
 }
+
+/** Only an explicit rejection is conclusive: a lost reply, or a repeat, can hide a commit. */
+export const toLedgerRejection = (cause: unknown) =>
+  getLedgerErrorStatus(cause) === 'INVALID_ARGUMENT' ? { cause } : undefined;

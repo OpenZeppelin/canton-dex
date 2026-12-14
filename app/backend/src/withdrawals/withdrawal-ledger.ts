@@ -25,7 +25,7 @@ async function prepareWithdrawal(trader: Caller, party: SigningParty, pool: Requ
   if (!lpHoldingCid) throw createHoldingMissing('withdrawal', terms.lpAmount, lpInstrument.id);
   const holdings = { lpHoldingCid };
   const exercise = createLiquidityExercise(command, REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE, terms, holdings);
-  const snap = await requestLedger.prepareSnapRequest(trader, party, command, exercise, terms);
+  const snap = await requestLedger.prepareSnapRequest(trader, command, exercise, terms);
   return { wallet: party.wallet, command, holdings, snap } as const;
 }
 

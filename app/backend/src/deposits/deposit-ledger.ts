@@ -27,7 +27,7 @@ async function prepareDeposit(trader: Caller, party: SigningParty, pool: Request
   const selection = selectDepositHoldings(candidates, party.partyId, instruments, terms);
   if (selection.outcome === 'missing') throw createHoldingMissing('deposit', selection.amount, selection.instrumentId);
   const exercise = createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, terms, selection.holdings);
-  const snap = await requestLedger.prepareSnapRequest(trader, party, command, exercise, terms);
+  const snap = await requestLedger.prepareSnapRequest(trader, command, exercise, terms);
   return { wallet: party.wallet, command, holdings: selection.holdings, snap } as const;
 }
 

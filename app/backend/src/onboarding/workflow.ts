@@ -21,7 +21,7 @@ import type { OperatorPools } from '../venue/pools.js';
 import { APPROVAL_REQUIRED_MESSAGE, createOperatorUnavailableError, createStalePreparationError } from './errors.js';
 import type { Issuance, OnboardingLedger } from './onboarding-ledger.js';
 import type { ExternalParties } from './external-parties.js';
-import { verifyTopologySignature } from './party-topology.js';
+import { verifySignedHash } from './party-topology.js';
 import * as store from './store.js';
 import { getLedgerErrorStatus } from '../canton/helpers.js';
 
@@ -347,7 +347,7 @@ function requireApprovedPreparation(row: store.OnboardingRow, submission: PartyS
   if (party.status === 'PREPARED' && isPreparationExpired(party.expiresAt)) {
     throw new HttpError(409, 'The party preparation expired. Prepare it again before signing.');
   }
-  if (submission.signature) verifyTopologySignature(party, submission.signature);
+  if (submission.signature) verifySignedHash(party.publicKey, party.multiHash, submission.signature);
   return party;
 }
 

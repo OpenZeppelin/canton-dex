@@ -3,7 +3,7 @@ import { ledgerTimeToleranceMs, requireText, toDisclosedContract } from '../cant
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import { requestLedger, type RequestPool, type SigningParty } from '../liquidity-requests/request-ledger.js';
-import { requireRunningPool, requireSigningParty } from '../liquidity-requests/workflow.js';
+import { isPastDeadline, requireRunningPool, requireSigningParty } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
@@ -133,7 +133,6 @@ export async function submitSnapSwap(
   if (party.wallet !== 'snap' || party.partyId !== intent.partyId || pool.grant.contractId !== grantCid)
     throw new AccessDenied();
   const { snap } = preparation;
-  ledger.verifySwapSignature(party.publicKey, snap.hash, signature);
   if (api.isPreparationExpired(snap.expiresAt)) return confirmSubmission();
   const rejection = await ledger.executeSignedSwap(trader, party, snap, signature);
   const result = await confirmSubmission();
@@ -164,9 +163,9 @@ export async function reconcileSwapRequest(
   return inspectSwap(db, intent, { prepared, settlementDeadline });
 }
 
-/** A local timeout is insufficient until the synchronizer has also passed the deadline. */
-async function isPastDeadline(deadline: string) {
-  return api.isPreparationExpired(deadline) && (await ledger.isSwapRecordTimePast(deadline));
+/** An unreadable synchronizer checkpoint leaves the deadline open. */
+export function isPastSwapDeadline(deadline: string) {
+  return isPastDeadline(deadline, requestLedger).catch(() => false);
 }
 
 /** Expiry needs the synchronizer past the deadline and a scan that started after it, which found no pair. */
@@ -190,7 +189,7 @@ async function inspectSwap(
   const deadline =
     prepared?.expiresAt ??
     (settlementDeadline && new Date(Date.parse(settlementDeadline) + ledgerTimeToleranceMs).toISOString());
-  const expired = deadline !== undefined && (await isPastDeadline(deadline));
+  const expired = deadline !== undefined && (await isPastSwapDeadline(deadline));
   await requireSwapHistory(db, !prepared || expired);
   const { pair } = await store.loadSwapEvidence(db, intent, terms);
   if (pair === 'matching') return confirmed;

@@ -131,15 +131,13 @@ export interface SnapSwapPreparation extends Omit<SwapAuthorization, 'wallet' | 
   snap: requests.SnapPreparation;
 }
 
-const createRegistryArgs = () => ({ context: { values: {} }, meta: { values: {} } });
-
 export function createSwapExercise(
   command: requests.LiquidityWalletCommand,
   terms: SwapTerms,
   inputHoldingCid: string,
 ) {
   const { grantTemplateId: templateId, grantContractId: contractId, configCid } = command;
-  const args = createRegistryArgs();
+  const args = requests.EMPTY_EXTRA_ARGS;
   const choiceArgument = { inputHoldingCid, configCid, terms, inputAllocationArgs: args, outputAllocationArgs: args };
   return { ExerciseCommand: { templateId, contractId, choice: REQUEST_SWAP_CHOICE, choiceArgument } };
 }
@@ -234,7 +232,7 @@ export async function toSwapRecoveryCommandId(contractId: string): Promise<`with
 }
 
 export function createSwapRecoveryExercise(allocationInterfaceId: string, contractId: string, partyId: string) {
-  const choiceArgument = { actors: [partyId], extraArgs: createRegistryArgs() };
+  const choiceArgument = { actors: [partyId], extraArgs: requests.EMPTY_EXTRA_ARGS };
   return {
     ExerciseCommand: {
       templateId: allocationInterfaceId,
