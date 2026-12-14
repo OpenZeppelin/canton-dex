@@ -191,13 +191,11 @@ interface PausedPoolsTable {
 
 export interface Database {
   accounts: AccountsTable;
-  swap_dispatches: {
+  swap_snap_preparations: {
     trader_party: string;
     grant_cid: string;
     request_id: string;
-    begin_offset: Generated<string>;
-    settlement_deadline: string;
-    snap_preparation: NullableJson<SnapSwapPreparation>;
+    preparation: Json<SnapSwapPreparation>;
   };
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;

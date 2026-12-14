@@ -15,7 +15,6 @@ import {
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
   findHolding,
   type SwapAuthorization,
-  type SwapDispatch,
   swapDeadlineMessage,
   SwapTerms,
   toWithdrawalTerms,
@@ -175,7 +174,7 @@ async function approveCip103Request(
     poolId,
   }: { requestId: string; command: LiquidityWalletCommand; partyId: string; poolId: string },
   createExercise: (holdings: readonly HoldingCandidate[]) => LiquidityExercise | ReturnType<typeof createSwapExercise>,
-  onBeforeApproval: () => void | Promise<void>,
+  onBeforeApproval: () => void,
   onLateFailure?: (reason: Error) => void,
 ) {
   await requireWalletParty(wallet, partyId);
@@ -190,7 +189,7 @@ async function approveCip103Request(
   )
     throw new Error('Your participant could not verify the pool access for this request.');
   const exercise = createExercise(await wallet.listHoldings(partyId));
-  await onBeforeApproval();
+  onBeforeApproval();
   const transaction = {
     commandId: requestId,
     actAs: [partyId],
@@ -250,13 +249,12 @@ export async function approveCip103Withdrawal(
   );
 }
 
-/** The dispatch claim omits amounts. The wallet sends them to its participant. */
+/** The wallet sends the amounts only to its participant. The venue learns them from the committed allocations. */
 export async function approveCip103Swap(
   wallet: Cip103Wallet,
   authorization: SwapAuthorization,
   reviewed: SwapTerms & { poolId: string },
   partyId: string,
-  claimDispatch: (id: string, dispatch: SwapDispatch) => Promise<{ requestId: string }>,
   onBeforeApproval?: () => void,
   onLateFailure?: (reason: Error) => void,
   getVenueTimeMs = Date.now,
@@ -279,9 +277,7 @@ export async function approveCip103Swap(
       if (!inputHoldingCid) throw createHoldingMissingError(amountIn, instrument.id);
       return createSwapExercise(command, terms, inputHoldingCid);
     },
-    async () => {
-      verifyDeadline();
-      await claimDispatch(requestId, { poolId, grantCid: command.grantContractId, settlementDeadline });
+    () => {
       verifyDeadline();
       onBeforeApproval?.();
     },

@@ -100,11 +100,7 @@ export function isSwapDeadlineInRange(
   return integers && minDeadlineMs > 0 && minDeadlineMs <= remaining && remaining <= maxDeadlineMs;
 }
 
-export const SwapDispatch = Type.Object(
-  { poolId: contractIdText, grantCid: contractIdText, settlementDeadline: Type.String({ format: 'date-time' }) },
-  { additionalProperties: false },
-);
-export type SwapDispatch = Static<typeof SwapDispatch>;
+const settlementDeadline = Type.String({ format: 'date-time' });
 
 export const SwapSnapPrepare = Type.Object(
   {
@@ -114,7 +110,7 @@ export const SwapSnapPrepare = Type.Object(
       {
         ...SwapTerms.properties,
         requestId: requests.LiquidityRequestPath.properties.requestId,
-        settlementDeadline: SwapDispatch.properties.settlementDeadline,
+        settlementDeadline,
       },
       { additionalProperties: false },
     ),
@@ -144,7 +140,11 @@ export function createSwapExercise(
   return { ExerciseCommand: { templateId, contractId, choice: REQUEST_SWAP_CHOICE, choiceArgument } };
 }
 
-export const SwapStatusQuery = Type.Pick(SwapDispatch, ['grantCid'], { additionalProperties: false });
+/** A CIP-0103 swap passes its settlement deadline, so the venue can report it expired. */
+export const SwapStatusQuery = Type.Object(
+  { grantCid: contractIdText, settlementDeadline: Type.Optional(settlementDeadline) },
+  { additionalProperties: false },
+);
 export type SwapStatusQuery = Static<typeof SwapStatusQuery>;
 
 export const SwapRequestStatus = Type.Object({

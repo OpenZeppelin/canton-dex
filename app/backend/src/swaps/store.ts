@@ -80,40 +80,32 @@ export function loadSwapEvidence(db: Db, intent: SwapIntentKey, terms?: SwapTerm
 }
 
 /** Polling needs the reviewed terms and expiry, but not the serialized Canton transaction. */
-function selectSwapDispatch(db: Db, { partyId, grantCid, requestId }: SwapIntentKey) {
+function selectSwapPreparation(db: Db, { partyId, grantCid, requestId }: SwapIntentKey) {
   return db
-    .selectFrom('swap_dispatches')
+    .selectFrom('swap_snap_preparations')
     .select([
-      'begin_offset as beginOffset',
-      sql<string | null>`snap_preparation->'snap'->>'expiresAt'`.as('expiresAt'),
-      sql<SwapTerms | null>`snap_preparation->'terms'`.as('terms'),
-      sql<string>`ceil(extract(epoch from settlement_deadline) * 1000)`.as('deadlineMs'),
+      sql<string>`preparation->'snap'->>'expiresAt'`.as('expiresAt'),
+      sql<SwapTerms>`preparation->'terms'`.as('terms'),
     ])
     .where('trader_party', '=', partyId)
     .where('grant_cid', '=', grantCid)
     .where('request_id', '=', requestId);
 }
 
-export type SwapDispatchRow = InferResult<ReturnType<typeof selectSwapDispatch>>[number];
+export type SwapPreparationRow = InferResult<ReturnType<typeof selectSwapPreparation>>[number];
 
-export function findSwapDispatch(db: Db, intent: SwapIntentKey, purpose: 'sign' | 'status') {
-  return selectSwapDispatch(db, intent)
-    .$if(purpose === 'sign', (q) => q.select('snap_preparation as preparation'))
-    .executeTakeFirst();
-}
+export const findSwapPreparationStatus = (db: Db, intent: SwapIntentKey) =>
+  selectSwapPreparation(db, intent).executeTakeFirst();
 
-/** Claims the intent unless it committed: an external wallet may not claim it. */
-export async function insertSwapDispatch(
-  db: Db,
-  intent: SwapIntentKey & { settlementDeadline: string; beginOffset?: number },
-  snap?: SnapSwapPreparation,
-) {
-  const { partyId, grantCid, requestId, settlementDeadline, beginOffset = 0 } = intent;
+export const findSwapPreparation = (db: Db, intent: SwapIntentKey) =>
+  selectSwapPreparation(db, intent).select('preparation').executeTakeFirst();
+
+/** Saves the first preparation of the intent, unless Canton already recorded a pair for it. */
+export async function insertSwapPreparation(db: Db, intent: SwapIntentKey, preparation: SnapSwapPreparation) {
+  const { partyId, grantCid, requestId } = intent;
   const { numAffectedRows } = await sql`
-    INSERT INTO swap_dispatches (trader_party, grant_cid, request_id, begin_offset,
-      settlement_deadline, snap_preparation)
-    SELECT ${partyId}, ${grantCid}, ${requestId}::uuid, ${beginOffset},
-      ${settlementDeadline}::timestamptz, ${snap ? JSON.stringify(snap) : null}::jsonb
+    INSERT INTO swap_snap_preparations (trader_party, grant_cid, request_id, preparation)
+    SELECT ${partyId}, ${grantCid}, ${requestId}::uuid, ${JSON.stringify(preparation)}::jsonb
     WHERE NOT EXISTS (${selectCommittedSwap(db, intent)})
     ON CONFLICT DO NOTHING
   `.execute(db);

@@ -44,8 +44,7 @@ async function requirePoolForNewSwap(db: Db, trader: Caller, poolId: string) {
 
 function getSwapIntent(party: SigningParty, pool: RequestPool, grantCid: string, terms: api.LiquidityRequestTerms) {
   if (pool.grant.contractId !== grantCid) throw new HttpError(409, 'Pool access changed. Review the swap again.');
-  const { requestId, settlementDeadline } = terms;
-  return { partyId: party.partyId, grantCid, requestId, settlementDeadline };
+  return { partyId: party.partyId, grantCid, requestId: terms.requestId };
 }
 
 export async function loadSwapAuthorization(db: Db, trader: Caller, poolId: string): Promise<api.SwapAuthorization> {
@@ -67,19 +66,6 @@ function requireSwapHistory(db: Db, fresh = false) {
   });
 }
 
-/** Reserves the request ID before a CIP-0103 wallet submits the swap, from the ledger end the venue has scanned. */
-export async function claimSwapDispatch(db: Db, trader: Caller, requestId: string, dispatch: api.SwapDispatch) {
-  const { poolId, grantCid, settlementDeadline } = dispatch;
-  const { party, pool } = await requirePoolForNewSwap(db, trader, poolId);
-  if (party.wallet !== 'cip103') throw new HttpError(409, 'Prepare this swap with the Snap wallet.');
-  const intent = getSwapIntent(party, pool, grantCid, { requestId, settlementDeadline });
-  const [range, history] = await Promise.all([ledger.loadSwapDeadlineRange(pool), requireSwapHistory(db, true)]);
-  requireSwapDeadline(settlementDeadline, range);
-  if (!(await store.insertSwapDispatch(db, { ...intent, beginOffset: history.endOffset })))
-    throw new HttpError(409, 'This swap may already have been submitted. Check your wallet and swap activity.');
-  return { requestId };
-}
-
 const createSwapIdConflict = () => new HttpError(409, 'This swap request ID is already in use');
 
 /** Prepares the reviewed swap for the Snap wallet once per request ID, or reports the pair Canton recorded for it. */
@@ -95,11 +81,11 @@ export async function prepareSnapSwap(
   if (party.wallet !== 'snap') throw new AccessDenied();
   const { settlementDeadline } = terms;
   const intent = getSwapIntent(party, pool, grantCid, terms);
-  const find = () => store.findSwapDispatch(db, intent, 'sign');
+  const find = () => store.findSwapPreparation(db, intent);
   let saved = await find();
   if (!saved) {
-    const state = await inspectSwap(db, intent, saved, terms);
-    if (state.beginOffset === undefined) return state.status;
+    const status = await inspectSwap(db, intent, { review: terms });
+    if (status.outcome !== 'pending') return status;
     await requireRunningPool(db, 'swap', poolId);
     const signing = await ledger.loadSwapSigningInputs(party, pool);
     requireSwapDeadline(settlementDeadline, signing);
@@ -108,20 +94,20 @@ export async function prepareSnapSwap(
     if (api.isPreparationExpired(snap.expiresAt))
       throw new HttpError(409, 'The swap preparation expired. Review the swap again.');
     const prepared = { outcome: 'prepared' as const, ...signing, requestId, terms, inputHoldingCid, snap };
-    if (await store.insertSwapDispatch(db, { ...intent, beginOffset: state.beginOffset }, prepared)) return prepared;
+    if (await store.insertSwapPreparation(db, intent, prepared)) return prepared;
     // A concurrent preparation or an external swap won the race while Canton prepared the transaction.
     saved = await find();
     if (!saved && (await store.loadSwapEvidence(db, intent, terms)).pair === 'matching')
       return { requestId, outcome: 'confirmed' };
   }
-  const preparation = saved?.preparation;
   if (
     !saved ||
-    preparation?.poolId !== poolId ||
-    api.toSwapSettlementId(preparation.terms) !== api.toSwapSettlementId(terms)
+    saved.preparation.poolId !== poolId ||
+    api.toSwapSettlementId(saved.preparation.terms) !== api.toSwapSettlementId(terms)
   )
     throw createSwapIdConflict();
-  const { status } = await inspectSwap(db, intent, saved, terms);
+  const { preparation } = saved;
+  const status = await inspectSwap(db, intent, { prepared: saved, review: terms });
   if (status.outcome !== 'pending' || api.isPreparationExpired(preparation.snap.expiresAt)) return status;
   requireSwapDeadline(settlementDeadline, preparation);
   return preparation;
@@ -136,21 +122,20 @@ export async function submitSnapSwap(
   { signature }: api.LiquidityRequestSubmission,
 ) {
   const intent = { partyId: await requireOwnerParty(db, trader), grantCid, requestId };
-  const row = await store.findSwapDispatch(db, intent, 'sign');
+  const row = await store.findSwapPreparation(db, intent);
   if (!row) throw new NotFound();
-  const preparation = row.preparation;
-  if (!preparation) throw new AccessDenied();
-  const confirmSubmission = () => inspectSwap(db, intent, row, preparation.terms);
-  const { status: prior } = await confirmSubmission();
+  const { preparation } = row;
+  const confirmSubmission = () => inspectSwap(db, intent, { prepared: row, review: preparation.terms });
+  const prior = await confirmSubmission();
   if (prior.outcome !== 'pending' || api.isPreparationExpired(preparation.snap.expiresAt)) return prior;
   const { party, pool } = await requireSwapPool(db, trader, preparation.poolId);
   if (party.wallet !== 'snap' || party.partyId !== intent.partyId || pool.grant.contractId !== grantCid)
     throw new AccessDenied();
   const { snap } = preparation;
   ledger.verifySwapSignature(party.publicKey, snap.hash, signature);
-  if (api.isPreparationExpired(snap.expiresAt)) return (await confirmSubmission()).status;
+  if (api.isPreparationExpired(snap.expiresAt)) return confirmSubmission();
   const rejection = await ledger.executeSignedSwap(trader, party, snap, signature);
-  const { status: result } = await confirmSubmission();
+  const result = await confirmSubmission();
   if (result.outcome === 'pending' && rejection)
     throw new HttpError(409, 'Canton rejected the signed swap. Review a new quote.', undefined, rejection);
   return result;
@@ -162,35 +147,52 @@ export async function requireOwnerParty(db: Db, trader: Caller) {
   return partyId;
 }
 
-export async function reconcileSwapRequest(db: Db, trader: Caller, requestId: string, grantCid: string) {
+/**
+ * The status of the trader's swap. A Snap swap expires with its preparation. A CIP-0103 wallet submits without the
+ * venue, so its trader passes the settlement deadline, which only affects what that trader sees.
+ */
+export async function reconcileSwapRequest(
+  db: Db,
+  trader: Caller,
+  requestId: string,
+  { grantCid, settlementDeadline }: api.SwapStatusQuery,
+) {
   const intent = { partyId: await requireOwnerParty(db, trader), grantCid, requestId };
-  const dispatch = await store.findSwapDispatch(db, intent, 'status');
-  return (await inspectSwap(db, intent, dispatch)).status;
+  const prepared = await store.findSwapPreparationStatus(db, intent);
+  if (!prepared && settlementDeadline === undefined) throw new NotFound();
+  return inspectSwap(db, intent, { prepared, settlementDeadline });
 }
 
-/** A local timeout is insufficient until the synchronizer has also passed the signing deadline. */
-function isDispatchPastDeadline({ expiresAt, deadlineMs }: store.SwapDispatchRow) {
-  const deadline = expiresAt ?? new Date(Number(deadlineMs) + ledgerTimeToleranceMs).toISOString();
-  return api.isPreparationExpired(deadline) && ledger.isSwapRecordTimePast(deadline);
+/** A local timeout is insufficient until the synchronizer has also passed the deadline. */
+async function isPastDeadline(deadline: string) {
+  return api.isPreparationExpired(deadline) && (await ledger.isSwapRecordTimePast(deadline));
 }
 
-/** A new signature needs a fresh starting offset. Expiry needs a scan that started after the deadline passed. */
+/** Expiry needs the synchronizer past the deadline and a scan that started after it, which found no pair. */
 async function inspectSwap(
   db: Db,
   intent: store.SwapIntentKey,
-  dispatch: store.SwapDispatchRow | undefined,
-  review?: api.SwapTerms,
-): Promise<{ status: api.SwapRequestStatus; beginOffset?: number }> {
+  {
+    prepared,
+    review,
+    settlementDeadline,
+  }: {
+    prepared?: store.SwapPreparationRow | undefined;
+    review?: api.SwapTerms;
+    settlementDeadline?: string | undefined;
+  },
+): Promise<api.SwapRequestStatus> {
   const { requestId } = intent;
-  const terms = review ?? dispatch?.terms;
-  const confirmed = { status: { requestId, outcome: 'confirmed' } } as const;
+  const terms = review ?? prepared?.terms;
+  const confirmed = { requestId, outcome: 'confirmed' } as const;
   if ((await store.loadSwapEvidence(db, intent, terms)).pair === 'matching') return confirmed;
-  if (!dispatch && !review) throw new NotFound();
-  const expired = dispatch && (await isDispatchPastDeadline(dispatch));
-  const history = await requireSwapHistory(db, !dispatch || expired);
+  const deadline =
+    prepared?.expiresAt ??
+    (settlementDeadline && new Date(Date.parse(settlementDeadline) + ledgerTimeToleranceMs).toISOString());
+  const expired = deadline !== undefined && (await isPastDeadline(deadline));
+  await requireSwapHistory(db, !prepared || expired);
   const { pair } = await store.loadSwapEvidence(db, intent, terms);
   if (pair === 'matching') return confirmed;
   if (pair === 'different' && review) throw createSwapIdConflict();
-  if (expired) return { status: { requestId, outcome: 'expired' } };
-  return { status: { requestId, outcome: 'pending' }, beginOffset: history.endOffset };
+  return { requestId, outcome: expired ? 'expired' : 'pending' };
 }

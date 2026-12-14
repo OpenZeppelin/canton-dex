@@ -49,7 +49,6 @@ export function createClientForTest() {
     swaps: {
       loadSwapSnapshot: vi.fn<DexClient['swaps']['loadSwapSnapshot']>().mockRejectedValue(unexpected),
       loadSwapAuthorization: vi.fn<DexClient['swaps']['loadSwapAuthorization']>().mockRejectedValue(unexpected),
-      claimSwapDispatch: vi.fn<DexClient['swaps']['claimSwapDispatch']>().mockRejectedValue(unexpected),
       reconcileSwapRequest: vi.fn<DexClient['swaps']['reconcileSwapRequest']>().mockRejectedValue(unexpected),
       prepareSnapSwap: vi.fn<DexClient['swaps']['prepareSnapSwap']>().mockRejectedValue(unexpected),
       submitSnapSwap: vi.fn<DexClient['swaps']['submitSnapSwap']>().mockRejectedValue(unexpected),

@@ -146,13 +146,12 @@ CREATE TABLE IF NOT EXISTS paused_pools (
     pool_id TEXT PRIMARY KEY
 );
 
-CREATE TABLE IF NOT EXISTS swap_dispatches (
+-- The transaction the venue prepared for a Snap to sign, once per request ID.
+CREATE TABLE IF NOT EXISTS swap_snap_preparations (
     trader_party TEXT NOT NULL,
     grant_cid TEXT NOT NULL,
     request_id UUID NOT NULL,
-    begin_offset BIGINT NOT NULL DEFAULT 0 CHECK (begin_offset >= 0),
-    settlement_deadline TIMESTAMPTZ NOT NULL,
-    snap_preparation JSONB,
+    preparation JSONB NOT NULL,
     PRIMARY KEY (trader_party, grant_cid, request_id)
 );
 

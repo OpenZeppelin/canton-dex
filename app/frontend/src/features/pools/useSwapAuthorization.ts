@@ -1,4 +1,4 @@
-import { DexClientError, type DexClient, type SwapRequestStatus, type SwapTerms } from '@canton-dex/client';
+import type { DexClient, SwapRequestStatus, SwapTerms } from '@canton-dex/client';
 import { approveCip103Swap, isUserRejection } from '@canton-dex/client/wallets';
 import { useEffect, useRef, useState } from 'react';
 import { useAction } from '../../app/async';
@@ -11,19 +11,21 @@ import { isRejectedSignature, verifySnapFingerprint } from './helpers';
  */
 type ReviewedSwap = Omit<SwapTerms, 'requestId'>;
 
-/** A swap that the wallet may have submitted. Session storage keeps no terms, only what the venue checks it by. */
+/**
+ * A swap that the wallet may have submitted. Session storage keeps no amounts, only what the venue checks it by. The
+ * venue reports a CIP-0103 swap expired only from its settlement deadline.
+ */
 interface SwapIntent {
   requestId: string;
   grantCid: string;
+  settlementDeadline: string;
 }
 
 /**
  * The venue's status of a swap the wallet may have submitted: `pending` until Canton records it (`confirmed`) or the
  * ledger passes its deadline without it (`expired`). While it is pending, the trader must not authorize it again.
- * `refused`: the venue refused the dispatch of a CIP-0103 swap. The trader checks swap activity and reviews the swap
- * again.
  */
-type SwapIntentStatus = { outcome: SwapRequestStatus['outcome']; intent: SwapIntent } | { outcome: 'refused' };
+type SwapIntentStatus = { outcome: SwapRequestStatus['outcome']; intent: SwapIntent };
 
 /** One authorization of a review, with its clock and the Snap key to use for signing. */
 interface SwapAttempt {
@@ -42,9 +44,11 @@ function parseSwapIntent(text: string | null): SwapIntent | undefined {
       'requestId' in value &&
       typeof value.requestId === 'string' &&
       'grantCid' in value &&
-      typeof value.grantCid === 'string'
+      typeof value.grantCid === 'string' &&
+      'settlementDeadline' in value &&
+      typeof value.settlementDeadline === 'string'
     )
-      return { requestId: value.requestId, grantCid: value.grantCid };
+      return { requestId: value.requestId, grantCid: value.grantCid, settlementDeadline: value.settlementDeadline };
   } catch {
     return undefined;
   }
@@ -96,8 +100,9 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
   }
 
   async function checkIntent(intent: SwapIntent) {
-    const { requestId, grantCid } = intent;
-    const result = await client.swaps.reconcileSwapRequest(requestId, grantCid).catch((cause: unknown) => {
+    const { requestId, grantCid, settlementDeadline } = intent;
+    const query = { grantCid, settlementDeadline };
+    const result = await client.swaps.reconcileSwapRequest(requestId, query).catch((cause: unknown) => {
       if (isIntentSaved(requestId)) throw cause;
     });
     if (!isIntentSaved(requestId)) discardIntent(requestId);
@@ -137,7 +142,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
       const authorization = await client.swaps.loadSwapAuthorization(poolId);
       verifyAttempt();
       const grantCid = authorization.command.grantContractId;
-      const intent = { requestId, grantCid };
+      const intent = { requestId, grantCid, settlementDeadline: reviewed.settlementDeadline };
       // The last check before the swap can reach the ledger. A refresh can withdraw the review at any time.
       const markPending = () => {
         verifyAttempt();
@@ -176,18 +181,11 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
       }
 
       if (!wallet) throw new Error('Your party signs with a CIP-0103 wallet. Connect it to authorize the swap.');
-      const claimDispatch: DexClient['swaps']['claimSwapDispatch'] = (...args) =>
-        client.swaps.claimSwapDispatch(...args).catch((cause: unknown) => {
-          if (mounted.current && cause instanceof DexClientError && cause.status === 409)
-            setStatus({ outcome: 'refused' });
-          throw cause;
-        });
       await approveCip103Swap(
         wallet,
         authorization,
         { poolId, requestId, ...reviewed },
         partyId,
-        claimDispatch,
         markPending,
         onLateFailure,
         getVenueTimeMs,
@@ -211,7 +209,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
     authorize: (reviewed: ReviewedSwap, isReviewCurrent: () => boolean, keyIndex = 0, getVenueTimeMs: () => number) =>
       action.perform({ reviewed, isReviewCurrent, keyIndex, getVenueTimeMs }),
     checkStatus: () => action.perform(),
-    /** Closes a finished or refused attempt. */
+    /** Closes a finished attempt. */
     reset() {
       if (status?.outcome === 'pending') return;
       setStatus(undefined);

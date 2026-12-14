@@ -36,9 +36,9 @@ import type {
   ReviewDecision,
   SnapSwapPreparation,
   SwapAuthorization,
-  SwapDispatch,
   SwapSnapPrepare,
   SwapSnapshotQuery,
+  SwapStatusQuery,
   WalletFaucetGrant,
   WalletUser,
   WithdrawalPreparation,
@@ -201,7 +201,10 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       throw new DexClientError('response', 'The venue returned an invalid swap status.');
     return result;
   }
-  const toQuery = (query: Record<string, string>) => new URLSearchParams(query).toString();
+  const toQuery = (query: Record<string, string | undefined>) =>
+    new URLSearchParams(
+      Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    ).toString();
   /** Sends to one liquidity request of the route and checks that the venue answered for that request. */
   async function sendLiquidityRequest<T extends { requestId: string }>(
     route: string,
@@ -297,14 +300,9 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         verifyStatus(send(swapPath(id, `/submit?${toQuery({ grantCid })}`), options, { body }), id),
       loadSwapAuthorization: (poolId: string, options?: RequestOptions) =>
         verifyResponse(send<SwapAuthorization>(`/v1/swaps/authorization?${toQuery({ poolId })}`, options), { poolId }),
-      claimSwapDispatch: (id: string, dispatch: SwapDispatch, options?: RequestOptions) => {
-        const { poolId, grantCid, settlementDeadline } = dispatch;
-        const body = { poolId, grantCid, settlementDeadline };
-        const sent = send<{ requestId: string }>(swapPath(id, '/dispatch'), options, { method: 'PUT', body });
-        return verifyResponse(sent, { requestId: id });
-      },
-      reconcileSwapRequest: (id: string, grantCid: string, options?: RequestOptions) =>
-        verifyStatus(send(swapPath(id, `/status?${toQuery({ grantCid })}`), options), id),
+      /** A CIP-0103 swap passes its settlement deadline, so the venue can report it expired. */
+      reconcileSwapRequest: (id: string, query: SwapStatusQuery, options?: RequestOptions) =>
+        verifyStatus(send(swapPath(id, `/status?${toQuery(query)}`), options), id),
       /** Sends only the pool ID to the venue. The client prices the swap from the returned swap snapshot. */
       loadSwapSnapshot: async (poolId: string, options?: RequestOptions) => {
         const query = new URLSearchParams({ poolId } satisfies SwapSnapshotQuery);
