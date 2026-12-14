@@ -1,0 +1,28 @@
+import type { PoolPause } from '@canton-dex/shared';
+import { sql } from 'kysely';
+import type { Db } from '../platform/database.js';
+
+/** Saves the pool's pause and returns it. */
+export async function savePoolPause(db: Db, pause: PoolPause): Promise<PoolPause> {
+  if (pause.paused)
+    await db
+      .insertInto('paused_pools')
+      .values({ pool_id: pause.poolId })
+      .onConflict((oc) => oc.doNothing())
+      .execute();
+  else await db.deleteFrom('paused_pools').where('pool_id', '=', pause.poolId).execute();
+  return pause;
+}
+
+/** The IDs of the paused pools. */
+export async function loadPausedPoolIds(db: Db): Promise<ReadonlySet<string>> {
+  const rows = await db.selectFrom('paused_pools').select('pool_id').execute();
+  return new Set(rows.map(({ pool_id }) => pool_id));
+}
+
+/**
+ * Whether the pool of the row under `alias`, a table alias or name, runs. The backend opens no settlement attempt and
+ * starts no fund return in a paused pool.
+ */
+export const isPoolRunning = (alias: string) =>
+  sql<boolean>`not exists (select from paused_pools p where p.pool_id = ${sql.ref(`${alias}.pool_id`)})`;

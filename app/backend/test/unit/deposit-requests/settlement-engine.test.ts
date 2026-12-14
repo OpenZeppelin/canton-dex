@@ -54,6 +54,7 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
     committed.clear();
     ledger.loadOperator.mockResolvedValue('operator');
     ledger.loadLedgerEnd.mockResolvedValue(100);
+    ledger.loadSettlementDryRun.mockResolvedValue(() => []);
     ledger.findSettlement.mockImplementation(({ commandId, beginOffset }) => {
       const result = committed.get(commandId);
       return Promise.resolve(

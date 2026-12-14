@@ -10,6 +10,8 @@ import { venueTemplates } from './venue-fixture.js';
 export const depositPoolId = 'operator-pool';
 export const stateCid = 'state-1';
 export const reserves = { baseReserve: '100', quoteReserve: '300', lpTokenSupply: '150' };
+/** The pool state a settlement dry run reads from the venue `mockDepositVenue` mocks. */
+export const settlementPool = { ...reserves, lockedSupply: '10', baseDecimals: 6, quoteDecimals: 6 };
 function createDepositQuote(poolId: string): DepositQuote {
   const baseAmount = '2';
   return {
@@ -104,7 +106,7 @@ export function mockDepositVenue(trader = 'trader', states = [stateCid]) {
   const config = createContract(venueTemplates.config.id, 'config', { ...payload, factories, feeBps: '30.0' });
   vi.spyOn(venue.operatorLedger, 'listContracts').mockResolvedValue([
     createContract(venueTemplates.delegation.id, 'delegation', parties),
-    createContract(venueTemplates.pool.id, depositPoolId, { ...parties, ...pair }),
+    createContract(venueTemplates.pool.id, depositPoolId, { ...parties, ...pair, lockedSupply: '10' }),
     createContract(venueTemplates.access.id, 'access', { ...payload, trader }),
     config,
     ...states.map((id) =>

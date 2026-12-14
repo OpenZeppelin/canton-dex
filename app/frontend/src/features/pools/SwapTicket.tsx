@@ -30,6 +30,7 @@ import {
   parseSnapKeyIndex,
   swapReservesConflictMessage,
   swapSnapshotLoadErrorMessage,
+  deadlineRangeUnavailableMessage,
 } from './helpers';
 import { LocalTime } from './LocalTime';
 import { SnapKeyIndexField } from './SnapKeyIndexField';
@@ -153,12 +154,12 @@ export function SwapTicket({
   client,
   pool,
   canSwap,
-  accessStatusId,
+  statusId,
 }: {
   client: DexClient;
   pool: PoolSummary;
   canSwap: boolean;
-  accessStatusId: string;
+  statusId: string;
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -188,7 +189,7 @@ export function SwapTicket({
     setReview(next);
   }
 
-  // Fence pending reads as soon as the access change commits.
+  // Fence pending reads as soon as `canSwap` turns false.
   useLayoutEffect(() => {
     if (!canSwap) {
       setSnapshotRead({});
@@ -306,7 +307,7 @@ export function SwapTicket({
   }, [mode]);
 
   function getDeadlineStatus() {
-    if (!canSwap) return 'You need pool access to see the deadline range.';
+    if (!canSwap) return deadlineRangeUnavailableMessage;
     return live ? getDeadlineHint(range) : 'The deadline range will appear when the pool data loads.';
   }
 
@@ -581,7 +582,7 @@ export function SwapTicket({
           type="submit"
           loading={reviewAction.pending}
           disabled={!canReview}
-          aria-describedby={canSwap ? undefined : accessStatusId}
+          aria-describedby={canSwap ? undefined : statusId}
         >
           Review swap
         </LoadingButton>

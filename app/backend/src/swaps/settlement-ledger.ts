@@ -5,6 +5,7 @@ import {
   isPositiveDecimal,
   SwapTerms,
   toSwapSettlementId,
+  type CancelReason,
   type SwapRequest,
 } from '@canton-dex/shared';
 import { Value } from '@sinclair/typebox/value';
@@ -27,7 +28,7 @@ import {
   type Transaction,
 } from '../canton/ledger.js';
 import { getFactoryCids } from '../liquidity-requests/request-ledger.js';
-import type { RequestRejection, SwapCancelReason, SwapSettlementResult } from '../platform/database.js';
+import type { RequestRejection, SwapSettlementResult } from '../platform/database.js';
 import type { SettlementAttempt, SettlementLedger, SettlementSubmission } from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger, parseTokenDecimals } from '../venue/pools.js';
@@ -38,7 +39,7 @@ export const CANCEL_REQUEST_CHOICE = 'VenueDelegation_CancelRequest';
 export type SwapSettlementRequest = Pick<
   SwapRequest,
   'poolId' | 'inputAllocation' | 'outputAllocation' | 'partyId' | 'grantCid' | 'terms' | 'swapId'
-> & { cancelReason: SwapCancelReason | null };
+> & { cancelReason: CancelReason | null };
 type Attempt = SettlementAttempt<SwapSettlementRequest>;
 
 export function requireSettlementSwap({ requests }: Attempt): SwapSettlementRequest {

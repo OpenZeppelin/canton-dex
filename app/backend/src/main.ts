@@ -5,7 +5,7 @@ import { onboardingLedger } from './onboarding/onboarding-ledger.js';
 import { startSettlementPolling } from './settlements/polling.js';
 import { loadOperatorPools, listTraderPools } from './venue/pools.js';
 import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, requirePort } from './platform/config.js';
-import { createDatabase } from './platform/database.js';
+import { createDatabase, ensureSchema } from './platform/database.js';
 import { createApp } from './platform/server.js';
 import { startSwapDiscovery } from './swaps/discovery.js';
 
@@ -16,6 +16,7 @@ function createBackendDatabase() {
 }
 
 const db = createBackendDatabase();
+await ensureSchema(db);
 const app = await createApp({
   db,
   parties: externalParties,

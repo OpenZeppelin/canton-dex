@@ -1,5 +1,4 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import type { Onboarding, PoolSummary } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -9,7 +8,7 @@ import type { FaucetLedger } from '../../../src/faucet/faucet-ledger.js';
 import type { ExternalParties } from '../../../src/onboarding/external-parties.js';
 import { onboardingLedger, type OnboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import { findOrCreateAccount } from '../../../src/iam/store.js';
-import { createDatabase, type Db } from '../../../src/platform/database.js';
+import { createDatabase, ensureSchema, type Db } from '../../../src/platform/database.js';
 import type { OperatorPoolsResult } from '../../../src/venue/pools.js';
 import { createApp } from '../../../src/platform/server.js';
 
@@ -33,6 +32,7 @@ export function createReviewablePool(poolId: string): PoolSummary {
     lpSymbol: `lp:${poolId}`,
     lpAdmin: 'dvv',
     reserves: null,
+    paused: false,
   };
 }
 
@@ -123,11 +123,10 @@ export function useOnboardingApp() {
       throw error;
     });
     cleanup.push(() => administrator.destroy());
-    const ddl = await readFile(new URL('../../../db/schema.sql', import.meta.url), 'utf8');
     await administrator.transaction().execute(async (trx) => {
       await trx.schema.createSchema(schema).execute();
       await sql`SET LOCAL search_path TO ${sql.id(schema)}`.execute(trx);
-      await sql.raw(ddl).execute(trx);
+      await ensureSchema(trx);
     });
     cleanup.push(() => administrator.schema.dropSchema(schema).cascade().execute());
     const pair = await generateKeyPair('RS256');

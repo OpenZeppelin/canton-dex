@@ -1,3 +1,4 @@
+import { Type, type Static } from '@sinclair/typebox';
 import {
   DAML_DECIMAL_PLACES,
   DECIMAL,
@@ -7,6 +8,7 @@ import {
   isTokenPrecision,
   unitsToDecimal,
 } from './amounts.js';
+import { contractIdText } from './helpers.js';
 
 /** The direction a ratio is rounded in at the token's precision, as `Lib.Math.Rounding` names it. */
 export type Rounding = 'down' | 'up';
@@ -19,6 +21,35 @@ export interface PoolReserves {
   /** The seed's share of the supply. Nobody holds it, so it never redeems. */
   lockedSupply: string;
 }
+
+export interface PoolSummary {
+  poolId: string;
+  name: string;
+  baseSymbol: string;
+  quoteSymbol: string;
+  /** The fractional digits an amount of each token may carry. */
+  baseDecimals: number;
+  quoteDecimals: number;
+  /** True for a trader with an active grant or an operator with an active delegation covering the pool. */
+  hasPoolAccess: boolean;
+  /** Quote units per base unit, or null when the current pool state is unavailable. */
+  spotPrice: string | null;
+  /** The LP token's instrument and the registry admin that issues it: the venue's DVV. */
+  lpSymbol: string;
+  lpAdmin: string;
+  /** The reserves and LP supply, or null when the current pool state is unavailable. */
+  reserves: PoolReserves | null;
+  /** True for a paused pool. */
+  paused: boolean;
+}
+
+/** The pool the operator pauses or resumes. */
+export const PoolReference = Type.Object({ poolId: contractIdText }, { additionalProperties: false });
+
+export type PoolReference = Static<typeof PoolReference>;
+
+/** Whether the pool is paused after the operator paused or resumed it. */
+export type PoolPause = Pick<PoolSummary, 'poolId' | 'paused'>;
 
 /** What an LP amount redeems to at the current reserves, each payout rounded down to its token's precision. */
 export interface Redemption {
@@ -147,5 +178,32 @@ export function calculateRedemption(
       reserves.quoteReserve,
       reserves.lpTokenSupply,
     ),
+  };
+}
+
+/** The base, quote and LP amounts that one settled deposit or withdrawal moves. */
+export interface LiquidityAmounts extends Redemption {
+  lpAmount: string;
+}
+
+/**
+ * What a deposit with these budgets settles to at the reserves, as `Lib.Liquidity.depositAmounts`: the shares the
+ * smaller budget affords, rounded down, and the base and quote those shares cost, each rounded up to its token's
+ * precision.
+ */
+export function calculateDepositAmounts(
+  reserves: Pick<PoolReserves, 'baseReserve' | 'quoteReserve' | 'lpTokenSupply'>,
+  { maxBaseAmount, maxQuoteAmount }: { maxBaseAmount: string; maxQuoteAmount: string },
+  { baseDecimals, quoteDecimals }: TokenPrecisions,
+): LiquidityAmounts {
+  const { baseReserve, quoteReserve, lpTokenSupply } = reserves;
+  const sharesFor = (budget: string, reserve: string) =>
+    calculateLiquidityRatio(DAML_DECIMAL_PLACES, 'down', budget, lpTokenSupply, reserve);
+  const [baseShares, quoteShares] = [sharesFor(maxBaseAmount, baseReserve), sharesFor(maxQuoteAmount, quoteReserve)];
+  const lpAmount = decimalToUnits(baseShares) < decimalToUnits(quoteShares) ? baseShares : quoteShares;
+  return {
+    baseAmount: calculateLiquidityRatio(baseDecimals, 'up', lpAmount, baseReserve, lpTokenSupply),
+    quoteAmount: calculateLiquidityRatio(quoteDecimals, 'up', lpAmount, quoteReserve, lpTokenSupply),
+    lpAmount,
   };
 }

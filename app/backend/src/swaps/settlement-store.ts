@@ -1,9 +1,11 @@
+import type { CancelReason } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
 import { ledgerTimeToleranceMs } from '../canton/helpers.js';
-import type { Db, SwapCancelReason, SwapSettlementResult } from '../platform/database.js';
+import type { Db, SwapSettlementResult } from '../platform/database.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
 import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
 import { loadVenueDvv } from '../venue/pools.js';
+import { isPoolRunning } from '../venue/store.js';
 import {
   findSwapGrantRejection,
   loadSwapSettlementState,
@@ -22,6 +24,7 @@ function selectSettlementQueue(db: Db) {
     .leftJoin('settlements as running', (join) =>
       join.onRef('running.pool_id', '=', 'r.pool_id').on('running.result', 'is', null),
     )
+    .where(isPoolRunning('r'))
     .where((eb) =>
       eb.or([
         eb('r.settlement_id', '=', eb.ref('running.command_id')),
@@ -84,7 +87,7 @@ async function chooseSwapSettlement(
   row: QueuedSwap,
   operator: string,
   dvv: string,
-): Promise<SwapCancelReason | 'settle' | 'defer'> {
+): Promise<CancelReason | 'settle' | 'defer'> {
   if (row.deadlineReached) return 'Deadline';
   const { result } = row;
   if (!result) return 'settle';

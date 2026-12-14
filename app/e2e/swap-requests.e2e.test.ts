@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { calculateSwapQuote } from '@canton-dex/client';
@@ -16,18 +15,20 @@ import {
 import type { Balance, LiquidityWalletCommand, PoolSummary, SwapSnapshot, SwapTerms } from '@canton-dex/shared';
 import { bytesToBase64 } from '@canton-dex/shared/bytes';
 import { verifyPreparedSwap } from '@canton-dex/shared/prepared-request';
-import type { LedgerApiParams, PrepareExecuteParams } from '@canton-network/core-wallet-dapp-rpc-client';
-import { expect, it } from 'vitest';
+import type { DappLedgerRpc } from '@canton-network/core-provider-dapp';
+import type { RequestArgs } from '@canton-network/core-types';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { seedTestPool } from './pools.js';
 import {
   approveTrader,
   createWallet,
   expectProblem,
   listActiveContracts,
-  loadSeededVenue,
   realm,
   registerParty,
   requestLedger,
   type Session,
+  signInAsOperator,
   signInAsOperatorService,
 } from './stack.js';
 
@@ -39,10 +40,16 @@ const signingMarginMs = 12_000;
 type Transaction = Parameters<Cip103Wallet['approveTransaction']>[0];
 type Disclosure = Required<Pick<Transaction, 'synchronizerId' | 'disclosedContracts'>>;
 type Commands = Transaction['commands'];
-type WalletCall =
-  | { method: 'listAccounts' }
-  | { method: 'ledgerApi'; params: LedgerApiParams }
-  | { method: 'prepareExecute'; params: PrepareExecuteParams };
+
+async function seedSwapPool() {
+  const operator = await signInAsOperator();
+  const { pool, archive } = await seedTestPool(operator);
+  onTestFinished(async () => {
+    await operator.client.admin.pausePool(pool.poolId);
+    await archive();
+  });
+  return { operator, pool };
+}
 
 /** Creates the trader's own party and a simulated extension that uses the trader's participant for every call. */
 async function connectCip103Wallet(trader: Session, partyIdHint: string) {
@@ -50,15 +57,24 @@ async function connectCip103Wallet(trader: Session, partyIdHint: string) {
   const body = { partyIdHint, identityProviderId: realm, userId };
   const { partyDetails } = await requestLedger<{ partyDetails: { party: string } }>(trader, '/v2/parties', body);
   const partyId = partyDetails.party;
-  const provider = Object.assign(new EventEmitter(), {
-    async request(call: WalletCall) {
-      if (call.method === 'listAccounts') return [{ partyId, status: 'allocated', primary: true }];
-      if (call.method === 'ledgerApi') return requestLedger(trader, call.params.resource, call.params.body);
-      await requestLedger(trader, '/v2/commands/submit-and-wait', call.params);
-      return null;
-    },
-  });
+  function request<M extends keyof DappLedgerRpc>(
+    call: RequestArgs<DappLedgerRpc, M>,
+  ): Promise<DappLedgerRpc[M]['result']>;
+  async function request(call: RequestArgs<DappLedgerRpc, keyof DappLedgerRpc>) {
+    if (call.method === 'listAccounts') return [{ partyId, status: 'allocated', primary: true }];
+    if (call.method === 'ledgerApi') return requestLedger(trader, call.params.resource, call.params.body);
+    if (call.method !== 'prepareExecute') throw new Error(`Unexpected wallet method: ${call.method}`);
+    await requestLedger(trader, '/v2/commands/submit-and-wait', call.params);
+    return null;
+  }
+  const provider = Object.assign(new EventEmitter(), { request });
   const extension = { kind: 'extension', id: 'e2e', target: provider } as const;
+  // The dApp SDK initializes its browser picker even when the extension is already selected.
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('HTMLElement', EventTarget);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   return { partyId, wallet: await createCip103Wallet(extension, undefined, new AbortController().signal) };
 }
 
@@ -153,9 +169,9 @@ async function expectSettledSwap(
 
 it(
   'settles a CIP-0103 swap once after disconnect and returns a second pair when access is revoked',
-  async ({ expect, onTestFinished }) => {
+  async ({ expect }) => {
     const poll = <T>(read: () => Promise<T>) => expect.poll(read, { timeout: discoveryTimeoutMs });
-    const { operator, pool } = await loadSeededVenue();
+    const { operator, pool } = await seedSwapPool();
     const { poolId } = pool;
     const { trader, id, partyHint } = await approveTrader(operator, poolId);
     const { partyId, wallet } = await connectCip103Wallet(trader, partyHint);
@@ -257,7 +273,7 @@ it(
 );
 
 it('settles a signed Snap swap in the other direction once after a repeated submission', async ({ expect }) => {
-  const { operator, pool } = await loadSeededVenue();
+  const { operator, pool } = await seedSwapPool();
   const { trader, id } = await approveTrader(operator, pool.poolId);
   const { faucet, swaps } = trader.client;
   const wallet = await createWallet('SECP256K1');

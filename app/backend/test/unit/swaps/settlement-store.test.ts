@@ -9,8 +9,9 @@ import {
 } from '../../../src/swaps/settlement-ledger.js';
 import { swapSettlementStore } from '../../../src/swaps/settlement-store.js';
 import * as pools from '../../../src/venue/pools.js';
+import { savePoolPause } from '../../../src/venue/store.js';
 import { depositPoolId } from '../../deposit-fixture.js';
-import { createSwapRequestRow, createSwapTerms } from '../../swap-fixture.js';
+import { createSwapRequestRow, createSwapTerms, pauseSwapPool } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 vi.mock(import('../../../src/swaps/settlement-ledger.js'), { spy: true });
@@ -89,6 +90,29 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect(onError).not.toHaveBeenCalled();
     return ledger.submitSettlement.mock.lastCall?.[0];
   }
+
+  it.each([
+    ['settlement', undefined, null, settled],
+    ['cancellation', '2020-01-01T00:00:00Z', 'Deadline', returned],
+  ] as const)(
+    'waits for the pool to resume before starting or retrying a swap %s',
+    async (_, deadline, cancelReason, result) => {
+      const inputAllocation = await recordSwap(1, 0, deadline);
+      await checkpoint(1);
+      await pauseSwapPool(app.db);
+      expect(await swapSettlementStore.listUnsettledPools(app.db)).toEqual([]);
+      expect(await swapSettlementStore.findNextSettlement(app.db, depositPoolId)).toBeUndefined();
+
+      const resume = () => savePoolPause(app.db, { poolId: depositPoolId, paused: false });
+      await resume();
+      const attempt = await poll();
+      expect(attempt?.requests[0]).toMatchObject({ inputAllocation, cancelReason });
+      await pauseSwapPool(app.db);
+      expect(await poll()).toBeUndefined();
+      await resume();
+      expect(await poll(result)).toEqual(attempt);
+    },
+  );
 
   it('takes the FIFO head once the cursor covers it and earlier exercises are decoded', async () => {
     const third = await recordSwap(3);

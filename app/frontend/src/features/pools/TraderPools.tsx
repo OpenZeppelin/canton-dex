@@ -2,7 +2,7 @@ import type { DexClient } from '@canton-dex/client';
 import { Button, Card } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAsync } from '../../app/async';
-import { getPoolAccessLabel, formatPoolSpotPrice, poolLoadErrorMessage, poolsLoadingMessage } from './helpers';
+import { getPoolStatusLabel, formatPoolSpotPrice, poolLoadErrorMessage, poolsLoadingMessage } from './helpers';
 import { TraderPoolPage } from './TraderPoolPage';
 import './pools.css';
 
@@ -26,8 +26,8 @@ export function TraderPools({ client }: { client: DexClient }) {
           client={client}
           pool={openPool}
           spotPrice={pools.error ? null : openPool.spotPrice}
-          canDeposit={openPool.hasPoolAccess && !pools.error}
-          accessLabel={getPoolAccessLabel(openPool.hasPoolAccess, pools.error)}
+          canRequest={openPool.hasPoolAccess && !openPool.paused && !pools.error}
+          statusLabel={getPoolStatusLabel(openPool, pools.error)}
           onBack={() => {
             setOpenPoolId(undefined);
           }}
@@ -49,7 +49,7 @@ export function TraderPools({ client }: { client: DexClient }) {
           {pools.data.map((pool) => (
             <Card role="group" aria-label={pool.name} className="pool-catalogue-card" key={pool.poolId}>
               <h2>{pool.name}</h2>
-              <p className="text-sm text-muted-foreground">{getPoolAccessLabel(pool.hasPoolAccess, pools.error)}</p>
+              <p className="text-sm text-muted-foreground">{getPoolStatusLabel(pool, pools.error)}</p>
               <p className="break-words text-sm text-muted-foreground">{formatPoolSpotPrice(pool, pools.error)}</p>
               <div className="pool-card-actions">
                 <Button

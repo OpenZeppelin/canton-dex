@@ -9,6 +9,7 @@ import {
   createSwapRequestRow,
   createSwapTerms,
   mockSwapVenue,
+  pauseSwapPool,
   swapHistoryForTest,
 } from '../../swap-fixture.js';
 import { createDelegated, hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
@@ -30,6 +31,21 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
   ])('rejects %s at the HTTP boundary', async (label, url, body) => {
     const response = await app.request(toSubject('swap', label), body ? 'PUT' : 'GET', url, body);
     expect(response.statusCode).toBe(400);
+  });
+
+  it('refuses new swap quotes, authorizations and CIP-0103 dispatches while paused', async () => {
+    const subject = 'swap-paused';
+    const partyId = 'paused-trader::participant';
+    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId, synchronizerId: 'sync' });
+    const { scan } = mockSwapVenue(partyId);
+    await pauseSwapPool(app.db);
+    const responses = [
+      await app.request(subject, 'GET', `/v1/swaps/snapshot?poolId=${poolId}`),
+      await app.request(subject, 'GET', authorization),
+      await app.request(subject, 'PUT', dispatch, { poolId, grantCid, settlementDeadline }),
+    ];
+    expect(responses.map((response) => response.statusCode)).toEqual([409, 409, 409]);
+    expect(scan).not.toHaveBeenCalled();
   });
 
   it('uses only the two token factories and reserves a valid CIP-0103 dispatch once', async () => {

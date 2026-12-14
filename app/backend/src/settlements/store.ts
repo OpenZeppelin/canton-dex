@@ -1,6 +1,51 @@
+import { MAX_SETTLEMENT_DEFERRALS } from '@canton-dex/shared';
 import { sql } from 'kysely';
-import type { Db, SettlementKind, StoredSettlementResult } from '../platform/database.js';
+import type { Database, Db, DeferralColumns, SettlementKind, StoredSettlementResult } from '../platform/database.js';
+import type { DryRunSkip } from './dry-run.js';
 import type { SettlementAttempt } from './settlement-engine.js';
+
+/** How long the settlement dry run defers a request before it dry-runs the request again. */
+export const DEFERRAL_SECONDS = 10;
+
+/** The request tables, keyed by `id` and linked to their attempt by `settlement_id`, with the deferral columns. */
+type DeferrableTable = {
+  [T in keyof Database]: Database[T] extends DeferralColumns & { id: string; settlement_id: unknown } ? T : never;
+}[keyof Database];
+
+/** Whether the request row under the alias is due: the dry run never deferred it, or its retry time has come. */
+export const isRetryDue = (alias: string) =>
+  sql<boolean>`coalesce(${sql.ref(`${alias}.deferred_until`)} <= now(), true)`;
+
+/**
+ * Defers each skipped request that no attempt holds until its retry time, and returns those it deferred. It does not
+ * defer an expired request, one already deferred `MAX_SETTLEMENT_DEFERRALS` times, or one whose retry would leave less
+ * than another deferral period before its deadline for the retried attempt to reach the pool: the pool then settles or
+ * skips those.
+ */
+export async function deferSkippedRequests<Request>(
+  db: Db,
+  table: DeferrableTable,
+  skipped: readonly DryRunSkip<Request>[],
+  getDeferral: (request: Request) => { requestId: string; deadline: string },
+) {
+  const retryAt = sql<string>`now() + make_interval(secs => ${DEFERRAL_SECONDS})`;
+  const deferrable = skipped.filter(({ reason }) => reason !== 'Expired');
+  const deferred = await Promise.all(
+    deferrable.map(({ request, reason }) => {
+      const { requestId, deadline } = getDeferral(request);
+      return db
+        .updateTable(table)
+        .set({ deferred_until: retryAt, deferral_reason: reason, settlement_deferrals: sql`settlement_deferrals + 1` })
+        .where('id', '=', requestId)
+        .where('settlement_id', 'is', null)
+        .where('settlement_deferrals', '<', MAX_SETTLEMENT_DEFERRALS)
+        .where(sql<boolean>`${retryAt} <= ${deadline}::timestamptz - make_interval(secs => ${DEFERRAL_SECONDS})`)
+        .returning('id')
+        .executeTakeFirst();
+    }),
+  );
+  return deferrable.filter((_, index) => deferred[index]).map(({ request }) => request);
+}
 
 export async function hasSettlementTurn(
   db: Db,

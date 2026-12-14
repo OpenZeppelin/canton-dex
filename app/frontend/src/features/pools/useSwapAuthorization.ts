@@ -1,4 +1,4 @@
-import { DexClientError, type DexClient, type LiquidityRequestStatus, type SwapTerms } from '@canton-dex/client';
+import { DexClientError, type DexClient, type SwapRequestStatus, type SwapTerms } from '@canton-dex/client';
 import { approveCip103Swap, isUserRejection } from '@canton-dex/client/wallets';
 import { useEffect, useRef, useState } from 'react';
 import { useAction } from '../../app/async';
@@ -23,7 +23,7 @@ interface SwapIntent {
  * `refused`: the venue refused the dispatch of a CIP-0103 swap. The trader checks swap activity and reviews the swap
  * again.
  */
-type SwapIntentStatus = { outcome: LiquidityRequestStatus['outcome']; intent: SwapIntent } | { outcome: 'refused' };
+type SwapIntentStatus = { outcome: SwapRequestStatus['outcome']; intent: SwapIntent } | { outcome: 'refused' };
 
 /** One authorization of a review, with its clock and the Snap key to use for signing. */
 interface SwapAttempt {
@@ -89,7 +89,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
       );
   }
 
-  function applyStatus(intent: SwapIntent, { outcome }: LiquidityRequestStatus) {
+  function applyStatus(intent: SwapIntent, { outcome }: SwapRequestStatus) {
     if (outcome === 'pending') sessionStorage.setItem(intentKey, JSON.stringify(intent));
     else clearIntent(intent.requestId);
     if (mounted.current) setStatus({ outcome, intent });

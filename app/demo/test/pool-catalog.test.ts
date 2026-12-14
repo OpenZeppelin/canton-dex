@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDemoPoolSpecs, getSeededPoolCatalog } from '../pool-catalog.js';
 
-const catalog = { pools: createDemoPoolSpecs('demo', 'cUSDC'), templateId: 'pool', dvv: 'venue', seedComplete: true };
+const catalog = { pools: createDemoPoolSpecs('demo'), templateId: 'pool', dvv: 'venue', seedComplete: true };
 const contracts = catalog.pools.map(({ poolId, baseInstrumentId, quoteInstrumentId }) => ({
   contractId: `#${baseInstrumentId}`,
   templateId: catalog.templateId,

@@ -7,10 +7,16 @@ const demoReserves = [
   { baseInstrumentId: 'deXAU', baseAmount: '250', quoteAmount: '1000000' },
 ];
 
-export function createDemoPoolSpecs(prefix: string, quoteInstrumentId: string) {
+/** The quote token of every demo pool. */
+export const demoQuoteInstrumentId = 'cUSDC';
+
+/** The LP instrument the pool factory issues for a pool. */
+export const toLpSymbol = (poolId: string): `lp:${string}` => `lp:${poolId}`;
+
+export function createDemoPoolSpecs(prefix: string) {
   return demoReserves.map((reserves) => ({
-    poolId: `${prefix}:${reserves.baseInstrumentId}-${quoteInstrumentId}`,
-    quoteInstrumentId,
+    poolId: `${prefix}:${reserves.baseInstrumentId}-${demoQuoteInstrumentId}`,
+    quoteInstrumentId: demoQuoteInstrumentId,
     ...reserves,
   }));
 }
@@ -24,7 +30,7 @@ export function getSeededPoolCatalog(
   const missingPairs: string[] = [];
   for (const { poolId, baseInstrumentId, quoteInstrumentId } of catalog.pools) {
     const matches = poolContracts.filter(
-      (pool) => requireObject(requireObject(pool.value.lpToken).instrument).id === `lp:${poolId}`,
+      (pool) => requireObject(requireObject(pool.value.lpToken).instrument).id === toLpSymbol(poolId),
     );
     if (matches.length > 1) throw new Error(`Multiple demo pools match ${poolId}`);
     const [pool] = matches;

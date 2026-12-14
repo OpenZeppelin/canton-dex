@@ -1,16 +1,25 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { toSwapSettlementId, type SwapTerms } from '@canton-dex/shared';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import * as interactive from '../src/canton/interactive-submission.js';
 import { requestLedger } from '../src/liquidity-requests/request-ledger.js';
+import type { Db } from '../src/platform/database.js';
 import * as discovery from '../src/swaps/discovery.js';
 import * as swapLedger from '../src/swaps/swap-ledger.js';
 import { operatorLedger } from '../src/venue/pools.js';
+import { savePoolPause } from '../src/venue/store.js';
 import { depositPoolId, mockDepositVenue } from './deposit-fixture.js';
 import { createContract, createFakeLedger } from './ledger-fixture.js';
 import { venueTemplates } from './venue-fixture.js';
 
 export const swapHistoryForTest = { dvv: 'dvv', endOffset: 0, prunedThrough: 0 };
+
+export async function pauseSwapPool(db: Db) {
+  await savePoolPause(db, { poolId: depositPoolId, paused: true });
+  onTestFinished(async () => {
+    await savePoolPause(db, { poolId: depositPoolId, paused: false });
+  });
+}
 
 /** Reviewed terms whose settlement deadline passed in 2020. */
 export const createSwapTerms = (changes: Partial<SwapTerms> = {}): SwapTerms => ({

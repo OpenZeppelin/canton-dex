@@ -16,14 +16,15 @@ import { hasSettlementTurn } from './store.js';
 
 const SWAP_SETTLEMENT_POLL_INTERVAL_MS = 1_000;
 
-function withSettlementTurn<Request, Result>(
+export function withSettlementTurn<Request, Result>(
   store: SettlementStore<Request, Result>,
   kind: SettlementKind,
   hasOtherReady: (connection: Db, poolId: string) => Promise<boolean>,
 ): SettlementStore<Request, Result> {
   return {
     ...store,
-    async findNextSettlement(connection, poolId) {
+    async findNextSettlement(connection, poolId, selected) {
+      if (selected !== undefined) return store.findNextSettlement(connection, poolId, selected);
       const next = await store.findNextSettlement(connection, poolId);
       if (
         next?.commandId === null &&
