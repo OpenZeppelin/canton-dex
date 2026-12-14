@@ -1,6 +1,6 @@
 # End-to-end scenarios
 
-Each scenario drives the running stack as its users do (Keycloak login, the client SDK, a Snap or CIP-0103 wallet) and checks what they see and what the ledger records. Run them with `make test-e2e` on a stack started with `make docker-run`. A stack whose demo package lacks the `AddPool` choice needs `make docker-clean` first.
+Each scenario drives the running stack as its users do (Keycloak login, the client SDK, a Snap or CIP-0103 wallet) and checks what they see and what the ledger records. Run them with `make test-e2e` on a stack started with `make docker-run`. It first copies the stack's DAR manifests into `build/`, where the scenarios read the DEX package IDs. A stack whose demo package lacks the `AddPool` choice needs `make docker-clean` first.
 
 A scenario that settles seeds a pool of its own and, when it ends, pauses it, checks that its holdings match its state, and archives it. A paused pool gives no quote or first preparation, so a scenario that holds requests signs them before the pause and submits them after it. Scenarios run concurrently and two files run in parallel; the backend restart runs alone, after them. The headings follow the sections of `docs/user-stories.md`.
 
