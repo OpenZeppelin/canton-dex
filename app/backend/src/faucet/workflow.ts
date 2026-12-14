@@ -179,17 +179,28 @@ export async function listBalances({ db, ledger }: FaucetServices, trader: Calle
 
 /** Reads the current trader's ledger receipt after a submission loses its reply. */
 export async function loadClaim(
-  { db, ledger }: FaucetServices,
+  services: FaucetServices,
   trader: Caller,
   grantId: string,
 ): Promise<FaucetClaim | null> {
+  const [receipt] = await listClaims(services, trader, [grantId]);
+  return receipt ?? null;
+}
+
+/** Reads the matching receipts through one ledger read as the trader's verified party. */
+export async function listClaims(
+  { db, ledger }: FaucetServices,
+  trader: Caller,
+  grantIds: readonly string[],
+): Promise<FaucetClaim[]> {
   const party = await requireVerifiedParty(db, trader);
-  const receipt = (
-    await ledger.loadFaucet({
-      trader,
-      party: party.partyId,
-      ...(getPartyPath(party.row) === 'linked' && { isWalletLinked: true }),
-    })
-  )?.claims.find((claim) => claim.grantId === grantId);
-  return receipt ? { grantId, amounts: receipt.amounts } : null;
+  const faucet = await ledger.loadFaucet({
+    trader,
+    party: party.partyId,
+    ...(getPartyPath(party.row) === 'linked' && { isWalletLinked: true }),
+  });
+  const ids = new Set(grantIds);
+  return (faucet?.claims ?? [])
+    .filter(({ grantId }) => ids.has(grantId))
+    .map(({ grantId, amounts }) => ({ grantId, amounts }));
 }

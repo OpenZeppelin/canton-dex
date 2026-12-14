@@ -6,9 +6,10 @@ import {
   type FaucetSubmission,
 } from '@canton-dex/client';
 import { FAUCET_CLAIM_CHOICE, formatAmounts, isGrantable, isPreparationExpired } from '@canton-dex/shared';
-import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import { isKeyIndex, isUserRejection, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
+import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import './faucet.css';
 import { useWalletConnection } from '../../app/walletConnection';
@@ -28,7 +29,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const [values, setValues] = useState<Record<string, string>>({});
   const [prep, setPrep] = useState<FaucetPreparation>();
   const [grant, setGrant] = useState<WalletFaucetGrant>();
-  const [requestedApproval, setRequestedApproval] = useState(false);
+  const [requestedGrantId, setRequestedGrantId] = useState<string>();
+  const requestedApproval = grant !== undefined && grant.grantId === requestedGrantId;
   const review = grant ?? prep;
   const [signed, setSigned] = useState<FaucetSubmission>();
   const [notice, setNotice] = useState('');
@@ -48,6 +50,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     amounts.length > 0 &&
     amounts.every((a) => tokens.data?.some((t) => t.instrumentId === a.instrumentId && isGrantable(t, a.amount)));
   const action = useAction(async () => {
+    const identity = wallet.identity;
     const snap = wallet.snapSession;
     const cip103 = wallet.cip103Wallet;
     if (!partyId) return;
@@ -64,29 +67,41 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       }
       if (grant.partyId !== partyId) throw new Error('The claim belongs to another party.');
       if (!requestedApproval) {
+        const discardRejectedClaim = (cause: unknown) => {
+          if (!isUserRejection(cause)) return;
+          clearActivityReference(identity, { kind: 'claim', id: grant.grantId });
+          if (mounted.current) setRequestedGrantId((id) => (id === grant.grantId ? undefined : id));
+        };
         cip103.reserve?.();
         try {
           const accounts = await cip103.listAccounts();
           if (!isCurrent()) return;
           if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!cip103.requiresPrimary || a.primary)))
             throw new Error('Select your registered party in the wallet. Set it as primary in the Wallet Gateway.');
-          setRequestedApproval(true);
-          await cip103.approveTransaction({
-            commandId: grant.grantId,
-            actAs: [partyId],
-            synchronizerId: grant.synchronizerId,
-            disclosedContracts: [grant.registry],
-            commands: [
-              {
-                ExerciseCommand: {
-                  templateId: grant.grantTemplateId,
-                  contractId: grant.grantContractId,
-                  choice: FAUCET_CLAIM_CHOICE,
-                  choiceArgument: {},
+          setRequestedGrantId(grant.grantId);
+          saveActivityReference(identity, { kind: 'claim', id: grant.grantId });
+          await cip103.approveTransaction(
+            {
+              commandId: grant.grantId,
+              actAs: [partyId],
+              synchronizerId: grant.synchronizerId,
+              disclosedContracts: [grant.registry],
+              commands: [
+                {
+                  ExerciseCommand: {
+                    templateId: grant.grantTemplateId,
+                    contractId: grant.grantContractId,
+                    choice: FAUCET_CLAIM_CHOICE,
+                    choiceArgument: {},
+                  },
                 },
-              },
-            ],
-          });
+              ],
+            },
+            discardRejectedClaim,
+          );
+        } catch (cause) {
+          discardRejectedClaim(cause);
+          throw cause;
         } finally {
           cip103.release?.();
         }
@@ -98,7 +113,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
         throw new Error('Canton has not recorded the claim. Check your wallet activity and check the receipt again.');
       setNotice('Claim confirmed: ' + formatAmounts(receipt.amounts));
       setGrant(undefined);
-      setRequestedApproval(false);
+      setRequestedGrantId(undefined);
       balances.reload();
       return;
     }
@@ -122,13 +137,17 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       submission = { grantId: prep.grantId, signature: result.signature };
       setSigned(submission);
     }
+    saveActivityReference(identity, { kind: 'claim', id: submission.grantId });
     const receipt = await client.faucet.submitClaim(submission).catch(async (error: unknown) => {
       const confirmed = await client.faucet.loadClaim(prep.grantId);
       if (confirmed) return confirmed;
-      if (mounted.current && error instanceof DexClientError && error.problem?.code === 'CLAIM_EXPIRED') {
-        setPrep(undefined);
-        setSigned(undefined);
-        balances.reload();
+      if (error instanceof DexClientError && error.problem?.code === 'CLAIM_EXPIRED') {
+        clearActivityReference(identity, { kind: 'claim', id: submission.grantId });
+        if (mounted.current) {
+          setPrep(undefined);
+          setSigned(undefined);
+          balances.reload();
+        }
       }
       throw error;
     });
@@ -243,7 +262,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               onClick={() => {
                 setPrep(undefined);
                 setGrant(undefined);
-                setRequestedApproval(false);
+                setRequestedGrantId(undefined);
                 action.clearError();
               }}
             >

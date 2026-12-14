@@ -1,4 +1,5 @@
 import {
+  FaucetClaim,
   isSameDepositQuoteInput,
   isSameWithdrawalQuoteInput,
   isSwapSnapshotFor,
@@ -14,7 +15,6 @@ import type {
   DepositQuote,
   DepositQuoteInput,
   DepositRequestPage,
-  FaucetClaim,
   FaucetInstrument,
   FaucetPreparation,
   FaucetRequest,
@@ -262,6 +262,13 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       /** The ledger receipt of a claimed grant, or null while Canton has recorded none. */
       loadClaim: (grantId: string, options?: RequestOptions) =>
         send<FaucetClaim | null>('/v1/faucet/claims/' + encodePathSegment(grantId), options, { nullable: true }),
+      /** Loads the trader's recorded receipts for a page of grant IDs. */
+      listClaims: async (grantIds: readonly string[], options?: RequestOptions) => {
+        const claims = await send<unknown>('/v1/faucet/claims/status', options, { body: { grantIds } });
+        if (!Value.Check(Type.Array(FaucetClaim), claims) || claims.some(({ grantId }) => !grantIds.includes(grantId)))
+          throw new DexClientError('response', 'The venue returned an invalid claim receipt.');
+        return claims;
+      },
     },
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
