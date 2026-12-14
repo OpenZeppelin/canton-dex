@@ -45,7 +45,10 @@ interface PendingSettlement<Request> {
 
 export interface SettlementStore<Request, Result> {
   listUnsettledPools(db: Db): Promise<{ poolId: string }[]>;
-  /** Leaves out the selected requests and returns at most as many others as the attempt still has room for. */
+  /**
+   * Returns the requests after the last selected one, at most as many as the attempt still has room for, so the attempt
+   * keeps the order the queue reloads it in.
+   */
   findNextSettlement(
     db: Db,
     poolId: string,
@@ -80,7 +83,8 @@ export function createSettlementEngine<Request, Result>(
     };
     if (pending.commandId === null) {
       // Only a new attempt leaves out the requests the dry run defers: an open one may already be on ledger. The queue
-      // then fills their places, and the dry run checks the new requests from the state the selected ones leave.
+      // then fills their places with later requests only, so a restart reloads the attempt in the order it was sent, and
+      // the dry run checks the new requests from the state the selected ones leave.
       const dryRun = await ledger.loadSettlementDryRun(attempt);
       const selected: Request[] = [];
       let next = attempt.requests;
