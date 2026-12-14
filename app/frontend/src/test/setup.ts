@@ -37,4 +37,5 @@ vi.stubGlobal(
 afterEach(() => {
   cleanup();
   window.sessionStorage.clear();
+  window.localStorage.clear();
 });

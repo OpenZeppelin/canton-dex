@@ -1,0 +1,86 @@
+import type { DexClient } from '@canton-dex/client';
+import { render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { expect, it, vi } from 'vitest';
+import { saveActivityReference } from '../../app/activityReferences';
+import { WalletConnectionProvider } from '../../app/walletConnection';
+import { clickButton, clientForTest, createOnboardingIn, selectTab, signer } from '../../test/onboarding';
+import { createSnapWalletForTest, createWalletConnectionForTest } from '../../test/wallets';
+import { Faucet } from '../faucet/Faucet';
+import { AccountActivity } from './AccountActivity';
+
+const amounts = [{ instrumentId: 'BASE', amount: '10' }];
+
+function renderActivity(client: DexClient, connection = createWalletConnectionForTest('trader'), page?: ReactNode) {
+  render(
+    <WalletConnectionProvider identity="trader" connection={connection}>
+      {page}
+      <AccountActivity client={client} />
+    </WalletConnectionProvider>,
+  );
+}
+
+it('adds a faucet claim to the open activity list when the trader sends it, with its receipt', async () => {
+  const client = clientForTest();
+  client.onboarding.loadOwnOnboarding.mockResolvedValue(createOnboardingIn('COMPLETED'));
+  client.faucet.listInstruments.mockResolvedValue([
+    { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' },
+  ]);
+  client.faucet.listBalances.mockResolvedValue([]);
+  client.faucet.prepareClaim.mockResolvedValue({
+    grantId: 'grant-1',
+    amounts,
+    preparedTransaction: 'prepared-transaction',
+    hash: 'hash',
+    expiresAt: new Date(Date.now() + 45_000).toISOString(),
+  });
+  client.faucet.submitClaim.mockResolvedValue({ grantId: 'grant-1', amounts });
+  client.faucet.listClaims.mockResolvedValue([{ grantId: 'grant-1', amounts }]);
+  const wallet = createSnapWalletForTest();
+  wallet.signClaim.mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
+  const connection = createWalletConnectionForTest('trader');
+  connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
+  renderActivity(client, connection, <Faucet client={client} onClaimActive={vi.fn()} />);
+  await selectTab('Faucet claims');
+  await screen.findByText('No faucet claims recorded in this browser.');
+
+  await clickButton('Prepare claim');
+  await clickButton('Sign and claim');
+  const row = within(await screen.findByRole('group', { name: 'Faucet claim grant-1' }));
+  expect(await row.findByText('Claimed 10 BASE')).toBeDefined();
+});
+
+it('reads one page of claim receipts per request and retries a failed page', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  for (let index = 0; index <= 10; index++) {
+    vi.setSystemTime(index * 1000);
+    saveActivityReference('trader', { kind: 'claim', id: `grant-${String(index)}` });
+  }
+  vi.useRealTimers();
+  const client = clientForTest();
+  client.faucet.listClaims
+    .mockRejectedValueOnce(new Error('The venue did not respond.'))
+    .mockImplementation((ids) =>
+      Promise.resolve(ids.filter((id) => id !== 'grant-9').map((grantId) => ({ grantId, amounts }))),
+    );
+  renderActivity(client);
+  await selectTab('Faucet claims');
+
+  await screen.findByText('The venue did not respond.');
+  expect(client.faucet.listClaims).toHaveBeenCalledOnce();
+  expect(client.faucet.listClaims.mock.calls[0]?.[0]).toEqual(
+    Array.from({ length: 10 }, (_, index) => `grant-${String(10 - index)}`),
+  );
+  await clickButton('Try again');
+  const unrecorded = within(screen.getByRole('group', { name: 'Faucet claim grant-9' }));
+  expect(await unrecorded.findByText('Canton has not recorded this claim')).toBeDefined();
+  expect(unrecorded.getByRole('button', { name: 'Check again' })).toBeDefined();
+  const claimed = within(screen.getByRole('group', { name: 'Faucet claim grant-1' }));
+  expect(await claimed.findByText('Claimed 10 BASE')).toBeDefined();
+  expect(screen.queryByRole('group', { name: 'Faucet claim grant-0' })).toBeNull();
+  await clickButton('Older');
+  await screen.findByRole('group', { name: 'Faucet claim grant-0' });
+  expect(client.faucet.listClaims).toHaveBeenCalledTimes(3);
+  expect(client.faucet.listClaims.mock.lastCall?.[0]).toEqual(['grant-0']);
+  expect(screen.queryByRole('group', { name: 'Faucet claim grant-1' })).toBeNull();
+});
