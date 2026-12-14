@@ -1,5 +1,6 @@
 import {
   createLiquidityExercise,
+  createSwapExercise,
   HOLDING_INTERFACE_ID,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
@@ -11,10 +12,16 @@ import {
   cip103Deposit,
   cip103Withdrawal,
   createFakeCip103Wallet,
+  recordedSwap,
   snapDeposit,
   snapWithdrawal,
 } from '../test-support.js';
-import { approveCip103Deposit, approveCip103Withdrawal, createLedgerReader } from './cip103-wallet.js';
+import {
+  approveCip103Deposit,
+  approveCip103Swap,
+  approveCip103Withdrawal,
+  createLedgerReader,
+} from './cip103-wallet.js';
 
 const { command, quote, requestId } = cip103Deposit;
 const { partyId, grantContractId: contractId, grantTemplateId: templateId } = command;
@@ -142,5 +149,35 @@ it.each([
   const approval = approveCip103Withdrawal(wallet, preparation, cip103Withdrawal.quote, partyId, onBeforeApproval);
   await expect(approval).rejects.toThrow();
   expect(onBeforeApproval).not.toHaveBeenCalled();
+  expect(wallet.approveTransaction).not.toHaveBeenCalled();
+});
+
+const { poolId, terms } = recordedSwap;
+const authorization = { ...cip103Deposit, poolId, minDeadlineMs: 120_000, maxDeadlineMs: 600_000 };
+const venueTime = Date.parse(terms.settlementDeadline) - 300_000;
+const review = { ...terms, poolId, requestId };
+
+it.each([
+  ['BaseToQuote', 'base'],
+  ['QuoteToBase', 'quote'],
+] as const)('asks for approval of the %s swap with the reviewed terms', async (direction, holdingId) => {
+  const { wallet, onBeforeApproval } = connectCip103Wallet();
+  const late = vi.fn();
+  const altered = { ...authorization, terms: { ...terms, minOut: '0' } };
+  const reviewed = { ...review, direction };
+  await approveCip103Swap(wallet, altered, reviewed, partyId, onBeforeApproval, late, () => venueTime);
+  expect(onBeforeApproval).toHaveBeenCalledBefore(wallet.approveTransaction);
+  const commands = [createSwapExercise(command, { ...terms, requestId, direction }, holdingId)];
+  const transaction = { commandId: requestId, commands };
+  expect(wallet.approveTransaction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(transaction), late);
+});
+
+it.each([
+  ['a passed deadline', Date.parse(terms.settlementDeadline)],
+  ['an excessive TTL', venueTime - 600_000],
+] as const)('keeps the wallet closed for %s', async (_, now) => {
+  const { wallet } = connectCip103Wallet();
+  const approval = approveCip103Swap(wallet, authorization, review, partyId, undefined, undefined, () => now);
+  await expect(approval).rejects.toThrow();
   expect(wallet.approveTransaction).not.toHaveBeenCalled();
 });

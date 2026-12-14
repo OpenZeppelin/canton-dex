@@ -1,4 +1,11 @@
-import type { CancelReason, LiquidityRequestState, PoolSummary, Position } from '@canton-dex/client';
+import {
+  DexClientError,
+  type CancelReason,
+  type LiquidityRequestState,
+  type PoolSummary,
+  type Position,
+} from '@canton-dex/client';
+import { isKeyIndex } from '@canton-dex/client/wallets';
 import { DAML_DECIMAL_PLACES, decimalToUnits, MAX_SETTLEMENT_DEFERRALS, unitsToDecimal } from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
@@ -86,6 +93,27 @@ export function truncateMiddle(value: string, { headLength, tailLength }: { head
 
 /** A request or pool ID shortened for a table cell. */
 export const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });
+
+/**
+ * The venue checks the Snap signature before it sends the transaction to Canton. Any other failure of a signed
+ * submission, a timeout included, can come after Canton got the transaction.
+ */
+export const isRejectedSignature = (cause: unknown) =>
+  cause instanceof DexClientError && cause.hasCode('INVALID_PREPARATION_SIGNATURE');
+
+/** The Snap key index the trader entered, or undefined if it is not a valid index. */
+export const parseSnapKeyIndex = (text: string) => (text !== '' && isKeyIndex(Number(text)) ? Number(text) : undefined);
+
+/** Throws unless the Snap key at `keyIndex` is the key that the trader's party registered. */
+export function verifySnapFingerprint(fingerprint: string, registeredFingerprint: string, keyIndex: number) {
+  if (fingerprint !== registeredFingerprint)
+    throw new Error(`The Snap key at index ${String(keyIndex)} does not match your registered party.`);
+}
+
+/** Moves focus to the element unless a hidden panel holds it, such as an operation tab that the trader left. */
+export function focusShownElement(element: HTMLElement | null) {
+  if (element && !element.closest('[hidden]')) element.focus();
+}
 
 /** A base and a quote amount in the pool's symbols, such as `0.25 dCBTC + 100.5 cUSDC`. */
 export function formatTokenAmounts(

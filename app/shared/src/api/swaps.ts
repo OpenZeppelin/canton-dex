@@ -3,12 +3,21 @@ import { Value } from '@sinclair/typebox/value';
 import { DECIMAL, decimalToUnits, positiveAmount, tokenPrecision } from './amounts.js';
 import { contractIdText, toTimestampMicros } from './helpers.js';
 import { BASIS_POINTS } from './liquidity.js';
+import * as requests from './liquidity-requests.js';
+import { getPreparationTimeRemaining } from './party.js';
 
 export const POOL_STATE_TEMPLATE = 'Pool:PoolState';
+export const VENUE_DELEGATION_TEMPLATE = 'VenueDelegation:VenueDelegation';
 export const REQUEST_SWAP_CHOICE = 'PoolAccess_RequestSwap';
 
 const durationMs = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const epochMs = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+
+/** Advances a venue time sample with the local monotonic clock. */
+export function createVenueClock(reportedAtMs: number): () => number {
+  const sampledAt = performance.now();
+  return () => reportedAtMs + Math.floor(performance.now() - sampledAt);
+}
 
 export const SwapSnapshotQuery = Type.Object({ poolId: contractIdText }, { additionalProperties: false });
 export type SwapSnapshotQuery = Static<typeof SwapSnapshotQuery>;
@@ -64,6 +73,85 @@ export function toSwapSettlementId(terms: SwapTerms): `swap:${string}` {
   const amounts = [terms.amountIn, terms.minOut].map(decimalToUnits);
   return `swap:${[terms.requestId, terms.direction, ...amounts, toTimestampMicros(terms.settlementDeadline)].join(':')}`;
 }
+
+type DeadlineRange = Pick<SwapSnapshot, 'minDeadlineMs' | 'maxDeadlineMs'>;
+
+export interface SwapAuthorization extends DeadlineRange {
+  poolId: string;
+  wallet: 'snap' | 'cip103';
+  command: requests.LiquidityWalletCommand;
+  instruments: { base: requests.PoolInstrument; quote: requests.PoolInstrument };
+}
+
+export const getSwapInputInstrument = (
+  instruments: SwapAuthorization['instruments'],
+  direction: SwapTerms['direction'],
+) => (direction === 'BaseToQuote' ? instruments.base : instruments.quote);
+
+export const swapDeadlineMessage = 'The settlement deadline is outside the signing window. Review the swap again.';
+
+export function isSwapDeadlineInRange(
+  deadline: string,
+  { minDeadlineMs, maxDeadlineMs }: DeadlineRange,
+  nowMs = Date.now(),
+) {
+  const remaining = getPreparationTimeRemaining(deadline, nowMs);
+  const integers = Number.isSafeInteger(minDeadlineMs) && Number.isSafeInteger(maxDeadlineMs);
+  return integers && minDeadlineMs > 0 && minDeadlineMs <= remaining && remaining <= maxDeadlineMs;
+}
+
+const settlementDeadline = Type.String({ format: 'date-time' });
+
+export const SwapSnapPrepare = Type.Object(
+  {
+    poolId: contractIdText,
+    grantCid: contractIdText,
+    terms: Type.Object(
+      {
+        ...SwapTerms.properties,
+        requestId: requests.LiquidityRequestPath.properties.requestId,
+        settlementDeadline,
+      },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+export type SwapSnapPrepare = Static<typeof SwapSnapPrepare>;
+
+export interface SnapSwapPreparation extends Omit<SwapAuthorization, 'wallet' | 'instruments'> {
+  outcome: 'prepared';
+  requestId: string;
+  terms: SwapTerms;
+  inputHoldingCid: string;
+  snap: requests.SnapPreparation;
+}
+
+const createRegistryArgs = () => ({ context: { values: {} }, meta: { values: {} } });
+
+export function createSwapExercise(
+  command: requests.LiquidityWalletCommand,
+  terms: SwapTerms,
+  inputHoldingCid: string,
+) {
+  const { grantTemplateId: templateId, grantContractId: contractId, configCid } = command;
+  const args = createRegistryArgs();
+  const choiceArgument = { inputHoldingCid, configCid, terms, inputAllocationArgs: args, outputAllocationArgs: args };
+  return { ExerciseCommand: { templateId, contractId, choice: REQUEST_SWAP_CHOICE, choiceArgument } };
+}
+
+/** A CIP-0103 swap passes its settlement deadline, so the venue can report it expired. */
+export const SwapStatusQuery = Type.Object(
+  { grantCid: contractIdText, settlementDeadline: Type.Optional(settlementDeadline) },
+  { additionalProperties: false },
+);
+export type SwapStatusQuery = Static<typeof SwapStatusQuery>;
+
+export const SwapRequestStatus = Type.Object({
+  outcome: Type.Union([Type.Literal('confirmed'), Type.Literal('pending'), Type.Literal('expired')]),
+  requestId: Type.String(),
+});
+export type SwapRequestStatus = Static<typeof SwapRequestStatus>;
 
 export interface SwapRequest {
   inputAllocation: string;

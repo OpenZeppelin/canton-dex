@@ -14,7 +14,7 @@ import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { operatorPoolPausedLabel, poolRunningLabel } from './features/pools/helpers';
 import { RESULT_POLL_MS } from './features/pools/useLiquidityRequest';
 import { createPoolForTest } from './test/client';
-import { clickButton, clientForTest, createOnboardingIn, createParty, signer } from './test/onboarding';
+import { clickButton, clientForTest, createOnboardingIn, createParty, selectTab, signer } from './test/onboarding';
 import {
   createCip103WalletForTest,
   createPartySetupWizardForTest,
@@ -168,6 +168,7 @@ function depositSetup(walletKind: 'snap' | 'cip103' = 'snap') {
 }
 
 async function reviewBitcoinAmounts() {
+  await selectTab('Deposit');
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
   await screen.findByDisplayValue('100.5');
   await clickButton('Review deposit');
@@ -662,6 +663,7 @@ it('uses a new request ID when another trader submits the same deposit after a l
     emit(createSignedInState('trader-subject'));
   });
   await openBitcoinPool();
+  await selectTab('Deposit');
   await screen.findByText('Deposit settled.');
   expect(reconcile.mock.calls).toEqual([[first?.[0]], [first?.[0]]]);
   expect(wallet.signDeposit).toHaveBeenCalledTimes(2);
@@ -710,6 +712,7 @@ it('checks the original deposit as soon as the trader returns after navigating a
   await resolveInAct(pending, undefined);
 
   await openBitcoinPool();
+  await selectTab('Deposit');
   await screen.findByText('Deposit settled.');
   expect(client.depositRequests.reconcileDeposit).toHaveBeenCalledExactlyOnceWith(submit.mock.calls[0]?.[0]);
   expect(wallet.signDeposit).toHaveBeenCalledOnce();
@@ -805,6 +808,7 @@ it('resumes following a queued deposit when the trader returns to the pool', asy
     await screen.findByText(queuedDepositMessage);
 
     await leaveAndReopenBitcoinPool();
+    await selectTab('Deposit');
     await screen.findByText(queuedDepositMessage);
     await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
     await screen.findByText('Deposit settled.');
@@ -886,6 +890,7 @@ function withdrawalSetup(walletKind: 'snap' | 'cip103' = 'snap') {
   async function reviewWithdrawal() {
     setup.show();
     await openBitcoinPool();
+    await selectTab('Withdraw');
     await screen.findByText('3 LP available');
     fireEvent.change(screen.getByRole('textbox', { name: 'Redeem LP tokens' }), { target: { value: '2' } });
     await screen.findByText('0.2 dCBTC + 80 cUSDC');

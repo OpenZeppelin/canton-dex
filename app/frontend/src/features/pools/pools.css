@@ -110,3 +110,9 @@
     padding: 16px;
   }
 }
+
+.liquidity-operation {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}

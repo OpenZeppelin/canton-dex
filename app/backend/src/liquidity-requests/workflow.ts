@@ -152,7 +152,7 @@ export const createPoolCannotQuote = (kind: LiquidityRequestKind) =>
  * A paused pool gives no quote and no first preparation. A request prepared before the pause still reaches the ledger,
  * as a CIP-0103 wallet submits it without the backend, and waits there until the pool resumes.
  */
-async function requireRunningPool(db: Db, kind: LiquidityRequestKind, poolId: string): Promise<void> {
+export async function requireRunningPool(db: Db, kind: LiquidityRequestKind | 'swap', poolId: string): Promise<void> {
   if ((await loadPausedPoolIds(db)).has(poolId))
     throw new HttpError(409, `The operator paused this pool: new ${kind} requests open once it resumes`);
 }

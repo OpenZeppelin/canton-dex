@@ -209,8 +209,9 @@ export function verifyLiquidityCommand(
     poolId,
     settlementDeadline,
   }: { isReviewedQuote: boolean; partyId: string; poolId: string; settlementDeadline: string },
+  nowMs = Date.now(),
 ): void {
-  if (!isReviewedQuote || command.partyId !== partyId || isPreparationExpired(settlementDeadline))
+  if (!isReviewedQuote || command.partyId !== partyId || isPreparationExpired(settlementDeadline, nowMs))
     throw new Error('The prepared request does not match the reviewed quote or has expired.');
   const [packageId = ''] = command.grantTemplateId.split(':');
   if (!packageId || command.grantTemplateId !== `${packageId}:${POOL_TEMPLATES.access}` || !command.synchronizerId)

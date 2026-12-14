@@ -146,6 +146,15 @@ CREATE TABLE IF NOT EXISTS paused_pools (
     pool_id TEXT PRIMARY KEY
 );
 
+-- The transaction the venue prepared for a Snap to sign, once per request ID.
+CREATE TABLE IF NOT EXISTS swap_snap_preparations (
+    trader_party TEXT NOT NULL,
+    grant_cid TEXT NOT NULL,
+    request_id UUID NOT NULL,
+    preparation JSONB NOT NULL,
+    PRIMARY KEY (trader_party, grant_cid, request_id)
+);
+
 CREATE TABLE IF NOT EXISTS swap_requests (
     input_allocation TEXT PRIMARY KEY,
     output_allocation TEXT UNIQUE NOT NULL CHECK (output_allocation <> input_allocation),

@@ -8,10 +8,17 @@ import type {
 } from '@canton-network/core-wallet-dapp-rpc-client';
 import {
   createLiquidityExercise,
+  createSwapExercise,
+  getSwapInputInstrument,
+  isSwapDeadlineInRange,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
   findHolding,
+  type SwapAuthorization,
+  swapDeadlineMessage,
+  SwapTerms,
   toWithdrawalTerms,
+  verifyLiquidityCommand,
   verifyWithdrawalCommand,
   type WithdrawalPreparation,
   type WithdrawalQuote,
@@ -27,6 +34,7 @@ import {
   type DepositQuote,
   type PartyChallenge,
 } from '@canton-dex/shared';
+import { Value } from '@sinclair/typebox/value';
 import { isRecord } from './helpers.js';
 
 export type WalletReply<T> = Pick<PromiseWithResolvers<T>, 'resolve' | 'reject'>;
@@ -146,6 +154,12 @@ function toHoldingCandidate(entry: unknown): HoldingCandidate[] {
 const createHoldingMissingError = (amount: string, instrumentId: string) =>
   new Error(`Your wallet needs one unlocked holding of at least ${amount} ${instrumentId}.`);
 
+async function requireWalletParty(wallet: Cip103Wallet, partyId: string) {
+  const accounts = await wallet.listAccounts();
+  if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
+    throw new Error('Select the linked party in your wallet before approving this request.');
+}
+
 /**
  * Reads the linked party's grant and holdings from its own participant, then asks the wallet to approve the request
  * choice that `createExercise` builds from the holdings. `createExercise` throws when no holding fits, before the
@@ -159,12 +173,11 @@ async function approveCip103Request(
     partyId,
     poolId,
   }: { requestId: string; command: LiquidityWalletCommand; partyId: string; poolId: string },
-  createExercise: (holdings: readonly HoldingCandidate[]) => LiquidityExercise,
+  createExercise: (holdings: readonly HoldingCandidate[]) => LiquidityExercise | ReturnType<typeof createSwapExercise>,
   onBeforeApproval: () => void,
+  onLateFailure?: (reason: Error) => void,
 ) {
-  const accounts = await wallet.listAccounts();
-  if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
-    throw new Error('Select the linked party in your wallet before approving this request.');
+  await requireWalletParty(wallet, partyId);
   const grant = await wallet.loadContract(partyId, command.grantContractId);
   if (
     !isRecord(grant) ||
@@ -177,13 +190,15 @@ async function approveCip103Request(
     throw new Error('Your participant could not verify the pool access for this request.');
   const exercise = createExercise(await wallet.listHoldings(partyId));
   onBeforeApproval();
-  await wallet.approveTransaction({
+  const transaction = {
     commandId: requestId,
     actAs: [partyId],
     synchronizerId: command.synchronizerId,
     disclosedContracts: command.disclosedContracts,
     commands: [exercise],
-  });
+  };
+  if (onLateFailure) await wallet.approveTransaction(transaction, onLateFailure);
+  else await wallet.approveTransaction(transaction);
 }
 
 /** Approves the reviewed deposit with one unlocked holding of each pool token that the wallet selects. */
@@ -231,6 +246,42 @@ export async function approveCip103Withdrawal(
       return createLiquidityExercise(command, REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE, terms, { lpHoldingCid });
     },
     onBeforeApproval,
+  );
+}
+
+/** The wallet sends the amounts only to its participant. The venue learns them from the committed allocations. */
+export async function approveCip103Swap(
+  wallet: Cip103Wallet,
+  authorization: SwapAuthorization,
+  reviewed: SwapTerms & { poolId: string },
+  partyId: string,
+  onBeforeApproval?: () => void,
+  onLateFailure?: (reason: Error) => void,
+  getVenueTimeMs = Date.now,
+) {
+  const { poolId, requestId, direction, amountIn, minOut, settlementDeadline } = reviewed;
+  const terms = { requestId, direction, amountIn, minOut, settlementDeadline };
+  const { command, instruments, wallet: kind } = authorization;
+  const isReviewedQuote = kind === 'cip103' && authorization.poolId === poolId && Value.Check(SwapTerms, terms);
+  verifyLiquidityCommand(command, { isReviewedQuote, partyId, poolId, settlementDeadline }, getVenueTimeMs());
+  const verifyDeadline = () => {
+    if (!isSwapDeadlineInRange(settlementDeadline, authorization, getVenueTimeMs()))
+      throw new Error(swapDeadlineMessage);
+  };
+  await approveCip103Request(
+    wallet,
+    { requestId, command, partyId, poolId },
+    (holdings) => {
+      const instrument = getSwapInputInstrument(instruments, direction);
+      const inputHoldingCid = findHolding(holdings, partyId, instrument, amountIn);
+      if (!inputHoldingCid) throw createHoldingMissingError(amountIn, instrument.id);
+      return createSwapExercise(command, terms, inputHoldingCid);
+    },
+    () => {
+      verifyDeadline();
+      onBeforeApproval?.();
+    },
+    onLateFailure,
   );
 }
 

@@ -1,13 +1,29 @@
 import * as api from '@canton-dex/shared';
-import { loadDarManifest, requireNamedPackage } from '../canton/dar.js';
-import { contractDarPath } from '../platform/config.js';
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { createCachedLoader, isContractEventsNotFound } from '../canton/helpers.js';
-import { findActiveContractEvent } from '../canton/ledger.js';
-import { getFactoryCids, requestLedger, type RequestPool } from '../liquidity-requests/request-ledger.js';
+import { loadDarManifest, requireNamedPackage } from '../canton/dar.js';
+import {
+  createCachedLoader,
+  getLedgerErrorStatus,
+  isContractEventsNotFound,
+  ledgerTimeToleranceMs,
+  signingWindowMs,
+  toDisclosedContract,
+} from '../canton/helpers.js';
+import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
+import { createLedgerForCaller, findActiveContractEvent, type Command } from '../canton/ledger.js';
+import { verifyWalletSignature } from '../canton/party-topology.js';
+import type { Caller } from '../iam/authentication.js';
+import {
+  getFactoryCids,
+  requestLedger,
+  type RequestPool,
+  type SigningParty,
+} from '../liquidity-requests/request-ledger.js';
+import { throwTopologyError } from '../onboarding/party-topology.js';
+import { contractDarPath, ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
-import { operatorLedger } from '../venue/pools.js';
+import { loadSynchronizerId, operatorLedger } from '../venue/pools.js';
 
 export const maximumTtlMissingMessage = 'The allocation factory has no usable maximum TTL';
 
@@ -21,21 +37,105 @@ const registryRules = Type.Object({
 });
 
 /** Rounds the allocation factory's maximum TTL down from microseconds to whole milliseconds. */
-async function requireMaximumTtlMs(dvv: string, factoryCid: string): Promise<number> {
-  const event = await findActiveContractEvent(operatorLedger.api, factoryCid, dvv).catch((error: unknown) => {
+async function loadSwapFactory(dvv: string, factoryCid: string, disclose: boolean) {
+  const event = await findActiveContractEvent(operatorLedger.api, factoryCid, dvv, disclose).catch((error: unknown) => {
     if (!isContractEventsNotFound(error)) throw error;
     throw new HttpError(409, maximumTtlMissingMessage, undefined, { cause: error });
   });
   const rules = event?.createArgument;
   const ttlMs = Value.Check(registryRules, rules) ? Number(BigInt(rules.config.maxTTL.microseconds) / 1000n) : NaN;
-  if (!Number.isSafeInteger(ttlMs)) throw new HttpError(409, maximumTtlMissingMessage);
-  return ttlMs;
+  if (!event || !Number.isSafeInteger(ttlMs)) throw new HttpError(409, maximumTtlMissingMessage);
+  return { event, ttlMs };
 }
 
-/** The maximum TTL of each distinct allocation factory the pool's base and quote tokens use. */
-async function listMaximumTtlsMs(pool: RequestPool): Promise<number[]> {
+/** Read each registry once, even when both tokens use the same allocation factory. */
+async function loadSwapFactories(pool: RequestPool, disclose: boolean) {
   const factoryCids = new Set(getFactoryCids(pool.config, ['base', 'quote'], ['allocationFactory']));
-  return Promise.all([...factoryCids].map((id) => requireMaximumTtlMs(pool.dvv, id)));
+  const factories = await Promise.all([...factoryCids].map((id) => loadSwapFactory(pool.dvv, id, disclose)));
+  const minDeadlineMs = signingWindowMs + ledgerTimeToleranceMs;
+  const maxDeadlineMs = Math.min(...factories.map(({ ttlMs }) => ttlMs)) - ledgerTimeToleranceMs;
+  if (maxDeadlineMs < minDeadlineMs) throw new HttpError(409, 'The allocation factories leave no time to settle');
+  return { range: { minDeadlineMs, maxDeadlineMs }, events: factories.map(({ event }) => event) };
 }
 
-export const swapLedger = { findRequestPool: requestLedger.findRequestPool, listMaximumTtlsMs };
+export async function loadSwapDeadlineRange(pool: RequestPool) {
+  return (await loadSwapFactories(pool, false)).range;
+}
+
+export async function loadSwapSigningInputs(party: SigningParty, pool: RequestPool) {
+  const { range, events } = await loadSwapFactories(pool, true);
+  const command: api.LiquidityWalletCommand = {
+    partyId: party.partyId,
+    synchronizerId: await loadSynchronizerId(),
+    grantTemplateId: pool.grant.templateId,
+    grantContractId: pool.grant.contractId,
+    configCid: pool.config.contractId,
+    disclosedContracts: [pool.grant, pool.pool, pool.config, ...events].map(toDisclosedContract),
+  };
+  return { command, poolId: pool.pool.contractId, ...range };
+}
+
+type SwapCommand = Pick<api.LiquidityWalletCommand, 'partyId' | 'synchronizerId' | 'disclosedContracts'>;
+
+export async function prepareSwapSubmission(
+  trader: Caller,
+  { partyId, synchronizerId, disclosedContracts }: SwapCommand,
+  exercise: Command,
+  commandId: string,
+  deadlineMs = Infinity,
+) {
+  const ledger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
+  const expiresAt = new Date(Math.min(Date.now() + signingWindowMs, deadlineMs)).toISOString();
+  const snap = await prepareSubmission(
+    ledger,
+    synchronizerId,
+    { partyId },
+    [exercise],
+    disclosedContracts,
+    expiresAt,
+    commandId,
+  );
+  return { ...snap, expiresAt };
+}
+
+export async function prepareSwap(
+  trader: Caller,
+  command: api.LiquidityWalletCommand,
+  pool: RequestPool,
+  terms: api.SwapTerms,
+) {
+  const instrument = api.getSwapInputInstrument(pool, terms.direction);
+  const holdings = await requestLedger.listTraderHoldings(trader, command.partyId);
+  const inputHoldingCid = api.findHolding(holdings, command.partyId, instrument, terms.amountIn);
+  if (!inputHoldingCid)
+    throw new HttpError(409, `This swap needs one available holding of at least ${terms.amountIn} ${instrument.id}`);
+  const exercise = api.createSwapExercise(command, terms, inputHoldingCid);
+  const deadline = Date.parse(terms.settlementDeadline);
+  const snap = await prepareSwapSubmission(trader, command, exercise, terms.requestId, deadline);
+  return { inputHoldingCid, snap };
+}
+
+export function isSwapRecordTimePast(deadline: string) {
+  return requestLedger.isRecordTimePast(deadline).catch(() => false);
+}
+
+export function verifySwapSignature(publicKey: string, hash: string, signature: string) {
+  try {
+    verifyWalletSignature(publicKey, hash, signature);
+  } catch (error) {
+    throwTopologyError(error);
+  }
+}
+
+/** A lost reply is inconclusive. Even a rejection must be reconciled with the history before it reaches the trader. */
+export async function executeSignedSwap(
+  trader: Caller,
+  signer: Pick<api.PartyTopology, 'partyId' | 'publicKey'>,
+  snap: api.SnapPreparation,
+  signature: string,
+) {
+  const ledger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
+  return executeSubmission(ledger, signer, snap.preparedTransaction, signature).catch((cause: unknown) =>
+    getLedgerErrorStatus(cause) === 'INVALID_ARGUMENT' ? { cause } : undefined,
+  );
+}

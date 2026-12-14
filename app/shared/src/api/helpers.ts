@@ -5,7 +5,10 @@ const maxSignatureCharacters = 100;
 export const walletSignature = createNonBlank(maxSignatureCharacters);
 const maxContractIdCharacters = 500;
 /** A contract ID, such as a pool ID, in a schema. */
-export const contractIdText = createNonBlank(maxContractIdCharacters);
+export const contractIdText = Type.String({
+  maxLength: maxContractIdCharacters,
+  pattern: String.raw`^(?=\s*\S)[^\u0000]+$`,
+});
 
 export interface DisclosedContract {
   templateId: string;

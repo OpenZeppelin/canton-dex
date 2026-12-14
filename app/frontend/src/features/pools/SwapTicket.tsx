@@ -1,6 +1,7 @@
 import type { DexClient, PoolReserves, PoolSummary, SwapDirection, SwapSnapshot } from '@canton-dex/client';
 import {
   calculateSwapQuote,
+  createVenueClock,
   DAML_DECIMAL_PLACES,
   decimalToUnits,
   isPositiveDecimal,
@@ -8,30 +9,34 @@ import {
   isSameAmount,
   unitsToDecimal,
 } from '@canton-dex/shared';
-import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { toError } from '../../app/helpers';
+import { accountActivityHash, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
 import {
   DEFAULT_TOLERANCE_BPS,
+  focusShownElement,
   formatFee,
   formatReserve,
   formatShortId,
   formatTolerance,
+  parseSnapKeyIndex,
   swapReservesConflictMessage,
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
 } from './helpers';
 import { LocalTime } from './LocalTime';
+import { SnapKeyIndexField } from './SnapKeyIndexField';
 import { TolerancePicker } from './TolerancePicker';
+import { useSwapAuthorization } from './useSwapAuthorization';
+import { useTimeReached } from './useTimeReached';
 
 const DEFAULT_DEADLINE_MS = 600_000;
+const MIN_REVIEW_MARGIN_MS = 10_000;
 const DEADLINE_SECOND_DECIMALS = 3;
 // Canton timestamps end in year 9999.
 const MAX_LEDGER_TIME_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
-// Browser timers take a signed 32-bit delay in milliseconds.
-const MAX_TIMER_MS = 2 ** 31 - 1;
 
 type SwapQuoteInput = Parameters<typeof calculateSwapQuote>[0];
 type SwapQuote = ReturnType<typeof calculateSwapQuote>;
@@ -39,11 +44,7 @@ type SwapAmounts = Extract<SwapQuote, { outcome: 'quoted' }>['amounts'];
 
 interface ReportedSnapshot {
   snapshot: SwapSnapshot;
-  /**
-   * The venue's clock minus the browser's when the snapshot arrived. The settlement deadline follows the venue's clock,
-   * so a browser clock that runs fast or slow neither shortens nor lengthens it.
-   */
-  clockOffsetMs: number;
+  getVenueTimeMs: () => number;
 }
 
 type SnapshotRead = { outcome: 'loaded'; data: ReportedSnapshot } | { outcome: 'obsolete' | 'failed' };
@@ -53,8 +54,9 @@ interface SwapReview extends ReportedSnapshot {
   amounts: SwapAmounts;
   /** Epoch milliseconds on the venue's clock. */
   settlementDeadlineMs: number;
+  authorizeByMs: number;
   /** A changed review keeps its terms on screen, but a refresh showed another pool state or fee. */
-  status: 'current' | 'expired' | 'changed';
+  status: 'current' | 'changed';
   notice: string | undefined;
 }
 
@@ -71,7 +73,9 @@ function getSwapTokens(pool: PoolSummary, direction: SwapDirection) {
 
 function findDeadlineRange({ snapshot }: ReportedSnapshot): DeadlineRange | undefined {
   const maxMs = Math.min(snapshot.maxDeadlineMs, MAX_LEDGER_TIME_MS - snapshot.reportedAtMs);
-  return snapshot.minDeadlineMs <= maxMs ? { minMs: snapshot.minDeadlineMs, maxMs } : undefined;
+  // The venue needs its full signing window when it receives the request, after the trader reviews it.
+  const minMs = snapshot.minDeadlineMs + MIN_REVIEW_MARGIN_MS;
+  return minMs <= maxMs ? { minMs, maxMs } : undefined;
 }
 
 const toSeconds = (ms: number) => unitsToDecimal(BigInt(ms), DEADLINE_SECOND_DECIMALS);
@@ -121,9 +125,9 @@ function quoteSwap(pool: PoolSummary, snapshot: SwapSnapshot, input: SwapQuoteIn
   return calculateSwapQuote(input, snapshot);
 }
 
-function getReviewAlert(status: Exclude<SwapReview['status'], 'current'>) {
-  return status === 'expired'
-    ? 'The settlement deadline passed. Edit the swap to review new terms.'
+function getReviewAlert(status: 'signing-closed' | 'changed') {
+  return status === 'signing-closed'
+    ? 'The signing window closed. Edit the swap to review new terms.'
     : 'The pool state or the fee changed after your review. Edit the swap to review new terms.';
 }
 
@@ -133,7 +137,13 @@ function getSwapQuoteError(outcome: Exclude<SwapQuote['outcome'], 'quoted'>, out
   return `Try a different amount. The payout in ${outputSymbol} rounds to zero or the input is too large.`;
 }
 
-/** The browser sends only the pool ID to the venue and uses the response to price the trader's swap locally. */
+const activityLink = (
+  <Button asChild variant="link" className="justify-self-start px-0">
+    <a href={accountActivityHash}>View swap activity</a>
+  </Button>
+);
+
+/** For a quote, the browser sends only the pool ID to the venue and prices the swap locally from the response. */
 export function SwapTicket({
   client,
   pool,
@@ -161,17 +171,29 @@ export function SwapTicket({
   const reviewRequest = useRef<AbortController>(undefined);
   const reservesByState = useRef(new Map<string, SwapReserves>());
   const editRequested = useRef(false);
+  const reviewRef = useRef<SwapReview>(undefined);
+  const authorization = useSwapAuthorization(client, poolId);
+  const request = authorization.status;
+  const [keyIndexText, setKeyIndexText] = useState('0');
+  const keyIndex = parseSnapKeyIndex(keyIndexText);
+
+  /** Invalidate in-flight authorization as soon as the review changes. */
+  function showReview(next: SwapReview | undefined) {
+    reviewRef.current = next;
+    setReview(next);
+  }
 
   // Fence pending reads as soon as `canSwap` turns false.
   useLayoutEffect(() => {
     if (!canSwap) {
       setSnapshotRead({});
-      setReview(undefined);
+      showReview(undefined);
       reviewAction.clearError();
     }
     return () => {
       readGeneration.current++;
       reviewRequest.current?.abort();
+      reviewRef.current = undefined;
     };
   }, [canSwap]);
 
@@ -185,14 +207,16 @@ export function SwapTicket({
       const previous = reservesByState.current.get(stateCid);
       if (previous && hasConflictingReserves(previous, snapshot)) throw new Error(swapReservesConflictMessage);
       if (!previous) reservesByState.current.set(stateCid, { baseReserve, quoteReserve });
-      const data = { snapshot, clockOffsetMs: snapshot.reportedAtMs - Date.now() };
+      const data = { snapshot, getVenueTimeMs: createVenueClock(snapshot.reportedAtMs) };
       setSnapshotRead({ data });
       // A refresh that prices the swap differently leaves the open review's terms on screen but stops them counting.
-      setReview((current) =>
-        current?.status === 'current' && getChangeNotice(current.snapshot, snapshot) !== undefined
-          ? { ...current, status: 'changed' }
-          : current,
-      );
+      const current = reviewRef.current;
+      if (
+        current?.status === 'current' &&
+        current.getVenueTimeMs() < current.settlementDeadlineMs &&
+        getChangeNotice(current.snapshot, snapshot) !== undefined
+      )
+        showReview({ ...current, status: 'changed' });
       reviewAction.clearError();
       return { outcome: 'loaded', data };
     } catch (cause) {
@@ -200,7 +224,7 @@ export function SwapTicket({
       readGeneration.current++;
       reviewRequest.current?.abort();
       setSnapshotRead({ error: toError(cause) });
-      setReview(undefined);
+      showReview(undefined);
       return { outcome: 'failed' };
     }
   }
@@ -247,45 +271,32 @@ export function SwapTicket({
         throw new Error(getSwapQuoteError(quote.outcome, getSwapTokens(pool, terms.direction).tokenOut.symbol));
       const freshRange = findDeadlineRange(fresh);
       if (!isInDeadlineRange(termsDeadlineMs, freshRange)) throw new Error(getDeadlineHint(freshRange));
-      setReview({
+      const settlementDeadlineMs = fresh.snapshot.reportedAtMs + Number(termsDeadlineMs);
+      showReview({
         ...fresh,
         input: terms,
         amounts: quote.amounts,
-        settlementDeadlineMs: fresh.snapshot.reportedAtMs + Number(termsDeadlineMs),
+        settlementDeadlineMs,
+        authorizeByMs: settlementDeadlineMs - fresh.snapshot.minDeadlineMs,
         status: 'current',
         notice: getChangeNotice(estimated.snapshot, fresh.snapshot),
       });
     },
   );
 
-  useEffect(() => {
-    if (review?.status !== 'current') return;
-    let timer: ReturnType<typeof setTimeout>;
-    const getVenueTimeMs = () => Date.now() + review.clockOffsetMs;
-    const waitForDeadline = () => {
-      const remainingMs = review.settlementDeadlineMs - getVenueTimeMs();
-      timer = setTimeout(
-        () => {
-          if (getVenueTimeMs() < review.settlementDeadlineMs) waitForDeadline();
-          else setReview((current) => (current === review ? { ...review, status: 'expired' } : current));
-        },
-        Math.min(Math.max(remainingMs, 0), MAX_TIMER_MS),
-      );
-    };
-    waitForDeadline();
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [review]);
+  const signingClosed = useTimeReached(
+    review?.status === 'current' ? review.authorizeByMs : undefined,
+    review?.getVenueTimeMs,
+  );
 
-  const mode = review ? 'review' : 'edit';
+  const mode = request ? 'request' : review ? 'review' : 'edit';
   const shownMode = useRef(mode);
   useEffect(() => {
     if (shownMode.current === mode) return;
     shownMode.current = mode;
     // If a refresh closes the review, leave focus on any control the trader is still using.
     const focusLeft = !document.activeElement || document.activeElement === document.body;
-    if (mode === 'review' || editRequested.current || focusLeft) heading.current?.focus();
+    if (mode !== 'edit' || editRequested.current || focusLeft) focusShownElement(heading.current);
     editRequested.current = false;
   }, [mode]);
 
@@ -296,14 +307,57 @@ export function SwapTicket({
 
   function editSwap(change: () => void) {
     change();
-    setReview(undefined);
+    showReview(undefined);
     reviewAction.clearError();
+    authorization.reset();
+  }
+
+  function onNewSwap() {
+    editRequested.current = true;
+    editSwap(() => {
+      setAmountIn('');
+    });
   }
 
   let title = 'Swap';
   let panel;
-  if (review) {
-    const { input: reviewed, amounts, snapshot } = review;
+  if (request) {
+    title = 'Swap request';
+    panel =
+      request.outcome === 'pending' ? (
+        <div className="grid gap-3">
+          <p role="status">Waiting for Canton to record your swap.</p>
+          <p className="pool-caption">
+            Check status asks Canton about this swap. When Canton confirms that the request expired without a swap, you
+            can review a new one.
+          </p>
+          <LoadingButton loading={authorization.pending} onClick={() => void authorization.checkStatus()}>
+            Check status
+          </LoadingButton>
+          {activityLink}
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          <div role="status" className="grid gap-3 text-sm">
+            <p>
+              {request.outcome === 'confirmed'
+                ? 'Canton recorded your swap. View swap activity for the current status of both allocations.'
+                : 'Canton recorded no swap for this request before its deadline. You can review a new swap.'}
+            </p>
+            <details>
+              <summary className="cursor-pointer">Request reference</summary>
+              <code className="break-all text-xs">{request.intent.requestId}</code>
+            </details>
+          </div>
+          {activityLink}
+          <Button variant="outline" onClick={onNewSwap}>
+            New swap
+          </Button>
+        </div>
+      );
+  } else if (review) {
+    const { input: reviewed, amounts, snapshot, settlementDeadlineMs, authorizeByMs, getVenueTimeMs } = review;
+    const status = signingClosed ? 'signing-closed' : review.status;
     const tokens = getSwapTokens(pool, reviewed.direction);
     title = 'Review swap';
     panel = (
@@ -317,7 +371,8 @@ export function SwapTicket({
             ['At least', `${amounts.minOut} ${tokens.tokenOut.symbol}`],
             ['Fee', formatFee(amounts.feeAmount, tokens.tokenIn.symbol, snapshot.feeBps)],
             ['Tolerance', formatTolerance(reviewed.toleranceBps)],
-            ['Settlement deadline', <LocalTime key="deadline" time={review.settlementDeadlineMs} />],
+            ['Authorize by', <LocalTime key="authorize-by" time={authorizeByMs} />],
+            ['Settlement deadline', <LocalTime key="deadline" time={settlementDeadlineMs} />],
             [
               'Venue-reported reserves',
               `${formatReserve(snapshot.baseReserve)} ${pool.baseSymbol} + ${formatReserve(snapshot.quoteReserve)} ${pool.quoteSymbol}`,
@@ -331,17 +386,65 @@ export function SwapTicket({
             ['Reported at', <LocalTime key="reported" time={snapshot.reportedAtMs} />],
           ]}
         />
-        {review.status !== 'current' ? (
+        {status !== 'current' ? (
           <p role="alert" className="text-sm text-destructive">
-            {getReviewAlert(review.status)}
+            {getReviewAlert(status)}
           </p>
         ) : (
-          // TEMPORARY(swap signing): say what signing locks once traders can sign the reviewed swap.
-          <p className="pool-caption">Reviewing this swap does not lock funds. Signing is not available yet.</p>
+          <>
+            {/* TEMPORARY(swap settlement): change this text when the venue settles swaps. */}
+            <p className="pool-caption">
+              Authorizing locks {reviewed.amountIn} {tokens.tokenIn.symbol}. This demo supports locking funds and
+              withdrawing them after the settlement deadline in Swap activity.
+            </p>
+            {authorization.wallet === 'cip103' && (
+              <p className="pool-caption">
+                When you authorize, your wallet’s participant receives these swap terms to prepare the transaction.
+              </p>
+            )}
+            {authorization.wallet === 'snap' && (
+              <>
+                <p className="pool-caption">
+                  When you authorize, the venue receives these swap terms to prepare the transaction for your Snap.
+                </p>
+                <SnapKeyIndexField value={keyIndexText} disabled={authorization.pending} onChange={setKeyIndexText} />
+              </>
+            )}
+            {!authorization.wallet && (
+              <p className="pool-caption">Connect the wallet for your verified party to authorize.</p>
+            )}
+          </>
         )}
+        <LoadingButton
+          type="button"
+          loading={authorization.pending}
+          disabled={
+            status !== 'current' ||
+            !authorization.canAuthorize ||
+            (authorization.wallet === 'snap' && keyIndex === undefined)
+          }
+          onClick={() => {
+            if (getVenueTimeMs() >= authorizeByMs) return;
+            void authorization.authorize(
+              {
+                direction: reviewed.direction,
+                amountIn: reviewed.amountIn,
+                minOut: amounts.minOut,
+                settlementDeadline: new Date(settlementDeadlineMs).toISOString(),
+              },
+              () =>
+                reviewRef.current === review && review.status === 'current' && getVenueTimeMs() < settlementDeadlineMs,
+              keyIndex,
+              getVenueTimeMs,
+            );
+          }}
+        >
+          Authorize swap
+        </LoadingButton>
         <Button
           type="button"
           variant="outline"
+          disabled={authorization.pending}
           onClick={() => {
             editRequested.current = true;
             editSwap(() => undefined);
@@ -476,13 +579,14 @@ export function SwapTicket({
     );
   }
   return (
-    <Card className="liquidity-create-ticket">
+    <>
       <h2 id={headingId} ref={heading} tabIndex={-1}>
         {title}
       </h2>
       {panel}
       <ErrorBanner error={readError} title={swapSnapshotLoadErrorMessage} size="compact" onRetry={reload} />
       <ErrorBanner error={reviewAction.error} title="Could not review the swap" size="compact" />
-    </Card>
+      <ErrorBanner error={authorization.error} title="Swap request failed" size="compact" />
+    </>
   );
 }

@@ -13,6 +13,7 @@ import type {
   PartyTopology,
   Role,
   SettlementId,
+  SnapSwapPreparation,
   SwapTerms,
   WithdrawalPreparation,
 } from '@canton-dex/shared';
@@ -190,6 +191,12 @@ interface PausedPoolsTable {
 
 export interface Database {
   accounts: AccountsTable;
+  swap_snap_preparations: {
+    trader_party: string;
+    grant_cid: string;
+    request_id: string;
+    preparation: Json<SnapSwapPreparation>;
+  };
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
   settlements: SettlementsTable;
