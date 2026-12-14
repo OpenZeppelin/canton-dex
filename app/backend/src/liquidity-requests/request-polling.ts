@@ -30,7 +30,8 @@ export interface PolledRequestKind<Request, Result> {
 
 /**
  * Records the requests of the kind that Canton recorded, settles them and returns the funds of those that did not
- * settle, every second. Each pass runs independently, so a slow ledger read cannot delay another. `stop` waits for all.
+ * settle, every second. Each pass runs independently, so a slow ledger read cannot delay another. The returned stop
+ * waits for all.
  */
 export function startRequestPolling<Request, Result>(
   { db, settlementDb, log }: RequestPollingServices,
@@ -63,10 +64,8 @@ export function startRequestPolling<Request, Result>(
 
   const timer = setInterval(pollRequests, POLL_INTERVAL_MS);
   pollRequests();
-  return {
-    async stop() {
-      clearInterval(timer);
-      await Promise.all([recording, returning, engine.drain()]);
-    },
+  return async () => {
+    clearInterval(timer);
+    await Promise.all([recording, returning, engine.drain()]);
   };
 }

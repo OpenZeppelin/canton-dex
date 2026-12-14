@@ -4,6 +4,7 @@ import { IsObject, Value } from '@sinclair/typebox/value';
 import { parseDecimal, requireObject, requireText } from '../canton/helpers.js';
 import { loadPrunedOffset, scanHistory } from '../canton/history.js';
 import { getChoiceExercises, type Transaction } from '../canton/ledger.js';
+import type { RequestPollingServices } from '../liquidity-requests/request-polling.js';
 import type { Db } from '../platform/database.js';
 import { loadPackages } from '../venue/packages.js';
 import { loadVenueDvv, operatorLedger } from '../venue/pools.js';
@@ -174,7 +175,10 @@ const POLL_INTERVAL_MS = 1_000;
 const RETRY_INTERVAL_MS = 30_000;
 
 /** Polls the swap history every second, or every 30 seconds after a failure, until the returned stop resolves. */
-export function startSwapDiscovery(db: Db, onError: (error: unknown) => void) {
+export function startSwapDiscovery({ db, log }: Pick<RequestPollingServices, 'db' | 'log'>) {
+  const onError = (err: unknown) => {
+    log.error({ err }, 'Swap reconciliation failed');
+  };
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   async function poll() {

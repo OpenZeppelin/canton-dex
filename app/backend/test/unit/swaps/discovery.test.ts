@@ -167,14 +167,14 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     const party = vi.spyOn(operatorLedger, 'loadPrimaryParty').mockRejectedValueOnce(error);
     const end = Promise.withResolvers<number>();
     vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValueOnce(0).mockReturnValue(end.promise);
-    const onError = vi.fn();
-    const stop = startSwapDiscovery(app.db, onError);
+    const log = { error: vi.fn() };
+    const stop = startSwapDiscovery({ db: app.db, log });
     onTestFinished(() => {
       end.resolve(0);
       return stop().finally(() => vi.useRealTimers());
     });
     await vi.advanceTimersByTimeAsync(29_999);
-    expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+    expect(log.error).toHaveBeenCalledExactlyOnceWith({ err: error }, 'Swap reconciliation failed');
     expect(party).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(party).toHaveBeenCalledTimes(2);

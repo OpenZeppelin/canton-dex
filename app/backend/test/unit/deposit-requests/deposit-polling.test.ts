@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 it('settles on the settlement database and runs every pass at start and every second until stopped', async () => {
-  const polling = start();
+  const stop = start();
   expect(createSettlementEngine).toHaveBeenCalledExactlyOnceWith(
     settlementDb,
     depositSettlementStore,
@@ -49,7 +49,7 @@ it('settles on the settlement database and runs every pass at start and every se
   const countPasses = () => [engine.poll, record, returnFunds].map(({ mock }) => mock.calls.length);
   expect(countPasses()).toEqual([2, 2, 2]);
 
-  await polling.stop();
+  await stop();
   await vi.advanceTimersByTimeAsync(5_000);
   expect(countPasses()).toEqual([2, 2, 2]);
   expect(engine.drain).toHaveBeenCalledOnce();
@@ -58,12 +58,12 @@ it('settles on the settlement database and runs every pass at start and every se
 it('keeps settling while one slow recording pass runs, and waits for that pass on stop', async () => {
   const slowPass = Promise.withResolvers<undefined>();
   record.mockReturnValueOnce(slowPass.promise);
-  const polling = start();
+  const stop = start();
   await vi.advanceTimersByTimeAsync(3_000);
   expect([engine.poll.mock.calls.length, record.mock.calls.length]).toEqual([4, 1]);
 
   let stopped = false;
-  const stopping = polling.stop().then(() => {
+  const stopping = stop().then(() => {
     stopped = true;
   });
   await vi.advanceTimersByTimeAsync(0);
@@ -76,31 +76,31 @@ it('keeps settling while one slow recording pass runs, and waits for that pass o
 it('logs a failed recording pass and starts the next one', async () => {
   const error = new Error('Database unavailable');
   record.mockRejectedValueOnce(error);
-  const polling = start();
+  const stop = start();
   await vi.advanceTimersByTimeAsync(1_000);
   expect(log.error).toHaveBeenCalledExactlyOnceWith(
     { err: error, kind: 'deposit', requestId: undefined },
     'Recording liquidity requests failed',
   );
   expect(record).toHaveBeenCalledTimes(2);
-  await polling.stop();
+  await stop();
 });
 
 it('logs a failed fund return pass and starts the next one', async () => {
   const error = new Error('Database unavailable');
   returnFunds.mockRejectedValueOnce(error);
-  const polling = start();
+  const stop = start();
   await vi.advanceTimersByTimeAsync(1_000);
   expect(log.error).toHaveBeenCalledExactlyOnceWith(
     { err: error, kind: 'deposit', requestId: undefined },
     'Returning liquidity request funds failed',
   );
   expect(returnFunds).toHaveBeenCalledTimes(2);
-  await polling.stop();
+  await stop();
 });
 
 it('logs settlement failures that the engine reports', () => {
-  const polling = start();
+  const stop = start();
   const onSettlementError = vi.mocked(createSettlementEngine).mock.calls[0]?.[3];
   const error = new Error('Canton unavailable');
   onSettlementError?.(error);
@@ -108,5 +108,5 @@ it('logs settlement failures that the engine reports', () => {
     { err: error, kind: 'deposit' },
     'Liquidity request settlement failed',
   );
-  void polling.stop();
+  void stop();
 });
