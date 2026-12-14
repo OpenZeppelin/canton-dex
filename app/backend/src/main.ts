@@ -30,14 +30,11 @@ const app = await createApp({
 });
 
 const settlementDb = createBackendDatabase();
-const requestPolling = [startDepositPolling, startWithdrawalPolling].map((start) =>
+const stopPolling = [startDepositPolling, startWithdrawalPolling, startSwapDiscovery].map((start) =>
   start({ db, settlementDb, log: app.log }),
 );
-const stopSwapDiscovery = startSwapDiscovery(db, (err) => {
-  app.log.error({ err }, 'Swap reconciliation failed');
-});
 app.addHook('preClose', async () => {
-  await Promise.all([...requestPolling.map((polling) => polling.stop()), stopSwapDiscovery()]);
+  await Promise.all(stopPolling.map((stop) => stop()));
   await settlementDb.destroy();
 });
 

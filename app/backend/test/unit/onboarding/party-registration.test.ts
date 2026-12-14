@@ -87,7 +87,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     expect(ledger.admitParty).toHaveBeenCalledOnce();
     ledger.admitParty
       .mockRejectedValueOnce(new HttpError(409, 'Vetting expired', 'PARTY_PACKAGES_MISSING'))
-      .mockResolvedValue({ synchronizerId: 'sync', hosting: 'remote' });
+      .mockResolvedValue('remote');
     expect((await confirm()).json()).toMatchObject({ code: 'PARTY_PACKAGES_MISSING' });
     expect(await loadBinding()).toEqual({ party_id: null, party_is_remote: false });
     expect(ledger.issue).not.toHaveBeenCalled();
@@ -102,8 +102,8 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     expect(parties.allocate).not.toHaveBeenCalled();
   });
 
-  it('replaces an unexpired challenge when the synchronizer changes', async () => {
-    const trader = 'moving-synchronizer-trader';
+  it('replaces an unexpired challenge that the venue reports out of date', async () => {
+    const trader = 'replaced-challenge-trader';
     const { id } = await t.apply(trader);
     expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
     const partyId = 'remote::participant-namespace';
@@ -111,10 +111,10 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     ledger.loadPingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
     const first = (await challenge()).json<PartyChallenge>();
     ledger.admitParty
-      .mockRejectedValueOnce(new HttpError(409, 'Synchronizer changed', 'PARTY_CHALLENGE_REPLACED'))
-      .mockResolvedValue({ synchronizerId: 'new-sync', hosting: 'remote' });
+      .mockRejectedValueOnce(new HttpError(409, 'Out of date', 'PARTY_CHALLENGE_REPLACED'))
+      .mockResolvedValue('remote');
     const replacement = (await challenge()).json<PartyChallenge>();
-    expect(replacement).toMatchObject({ partyId, synchronizerId: 'new-sync' });
+    expect(replacement).toMatchObject({ partyId });
     expect(replacement.preparationId).not.toBe(first.preparationId);
   });
 
@@ -350,7 +350,6 @@ describe.skipIf(!hasDatabase)('party registration', () => {
         multiHash: expect.any(String) as string,
         topologyTransactions: ['dG9wb2xvZ3k='],
         participantId: 'participant',
-        synchronizerId: 'sync',
         preparationId: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
         expiresAt: expect.any(String) as string,
         status: 'PREPARED',
@@ -533,7 +532,6 @@ describe.skipIf(!hasDatabase)('party registration', () => {
         multiHash: multiHash.toString('base64'),
         publicKeyFingerprint: 'ed-key',
         participantId: 'participant',
-        synchronizerId: 'sync',
         topologyTransactions: ['dG9wb2xvZ3k='],
       });
       const route = `/v1/onboardings/${onboarding.id}/party`;

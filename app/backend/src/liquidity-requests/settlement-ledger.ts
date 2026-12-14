@@ -1,4 +1,9 @@
-import type { CancelReason, LiquidityPreparation, LiquidityRequestTerms } from '@canton-dex/shared';
+import {
+  EMPTY_EXTRA_ARGS,
+  type CancelReason,
+  type LiquidityPreparation,
+  type LiquidityRequestTerms,
+} from '@canton-dex/shared';
 import {
   isContractEventsNotFound,
   ledgerTimeToleranceMs,
@@ -39,8 +44,6 @@ import { getRequestDeadline } from './helpers.js';
 import { listLiquidityTokenDisclosures } from './request-ledger.js';
 
 export const CANCEL_REQUEST_CHOICE = 'VenueDelegation_CancelRequest';
-
-const emptyExtraArgs = { context: { values: {} }, meta: { values: {} } };
 
 interface SettlementKind<Quote, Terms extends LiquidityRequestTerms> {
   choice: string;
@@ -144,7 +147,7 @@ export function createSettlementLedger<
   /** Builds a batch entry from the trader's original grant, quoted terms and recorded allocations. */
   function toSettlementRequest({ preparation: { command, quote, requestId }, allocations }: SettlementRequest<Quote>) {
     const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
-    const assetArgs = { allocation: emptyExtraArgs, settlement: emptyExtraArgs };
+    const assetArgs = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };
     return {
       accessCid: command.grantContractId,
       request: {
@@ -336,7 +339,7 @@ export function createSettlementLedger<
       settlementId,
       allocationCids: remaining,
       reason,
-      cancelArgs: emptyExtraArgs,
+      cancelArgs: EMPTY_EXTRA_ARGS,
     };
     const exercise = createExerciseCommand(delegation, delegationCid, CANCEL_REQUEST_CHOICE, {
       poolCid: poolId,

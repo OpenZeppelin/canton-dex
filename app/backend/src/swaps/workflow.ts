@@ -46,7 +46,7 @@ async function requirePoolForNewSwap(db: Db, trader: Caller, poolId: string) {
 function getSwapIntent(party: SigningParty, pool: RequestPool, grantCid: string, terms: api.LiquidityRequestTerms) {
   if (pool.grant.contractId !== grantCid) throw new HttpError(409, 'Pool access changed. Review the swap again.');
   const { requestId, settlementDeadline } = terms;
-  return { partyId: party.partyId, synchronizerId: party.synchronizerId, grantCid, requestId, settlementDeadline };
+  return { partyId: party.partyId, grantCid, requestId, settlementDeadline };
 }
 
 export async function loadSwapAuthorization(db: Db, trader: Caller, poolId: string): Promise<api.SwapAuthorization> {
@@ -145,12 +145,7 @@ export async function submitSnapSwap(
   const { status: prior } = await confirmSubmission();
   if (prior.outcome !== 'pending' || api.isPreparationExpired(preparation.snap.expiresAt)) return prior;
   const { party, pool } = await requireSwapPool(db, trader, preparation.poolId);
-  if (
-    party.wallet !== 'snap' ||
-    party.partyId !== intent.partyId ||
-    party.synchronizerId !== preparation.command.synchronizerId ||
-    pool.grant.contractId !== grantCid
-  )
+  if (party.wallet !== 'snap' || party.partyId !== intent.partyId || pool.grant.contractId !== grantCid)
     throw new AccessDenied();
   const { snap } = preparation;
   ledger.verifySwapSignature(party.publicKey, snap.hash, signature);
@@ -175,12 +170,12 @@ export async function reconcileSwapRequest(db: Db, trader: Caller, requestId: st
 }
 
 /** A local timeout is insufficient until the synchronizer has also passed the signing deadline. */
-function isDispatchPastDeadline({ expiresAt, deadlineMs, synchronizerId }: store.SwapDispatchRow) {
+function isDispatchPastDeadline({ expiresAt, deadlineMs }: store.SwapDispatchRow) {
   const deadline = expiresAt ?? new Date(Number(deadlineMs) + ledgerTimeToleranceMs).toISOString();
-  return api.isPreparationExpired(deadline) && ledger.isSwapRecordTimePast(synchronizerId, deadline);
+  return api.isPreparationExpired(deadline) && ledger.isSwapRecordTimePast(deadline);
 }
 
-/** A new signature needs a fresh starting offset. Expiry needs an unbroken history from that same offset. */
+/** A new signature needs a fresh starting offset. Expiry needs a scan that started after the deadline passed. */
 async function inspectSwap(
   db: Db,
   intent: store.SwapIntentKey,
@@ -194,14 +189,10 @@ async function inspectSwap(
   if (!dispatch && !review) throw new NotFound();
   const expired = dispatch && (await isDispatchPastDeadline(dispatch));
   const history = await requireSwapHistory(db, !dispatch || expired);
-  const range =
-    expired && Number(dispatch.beginOffset) >= history.prunedThrough
-      ? { dvv: history.dvv, beginOffset: dispatch.beginOffset }
-      : undefined;
-  const { pair, unresolved } = await store.loadSwapEvidence(db, intent, terms, range);
+  const { pair } = await store.loadSwapEvidence(db, intent, terms);
   if (pair === 'matching') return confirmed;
   if (pair === 'different' && review) throw createSwapIdConflict();
-  if (range && !unresolved) return { status: { requestId, outcome: 'expired' } };
+  if (expired) return { status: { requestId, outcome: 'expired' } };
   return { status: { requestId, outcome: 'pending' }, beginOffset: history.endOffset };
 }
 

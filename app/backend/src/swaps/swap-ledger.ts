@@ -24,7 +24,7 @@ import {
 import { loadEffectiveParty, throwTopologyError } from '../onboarding/party-topology.js';
 import { contractDarPath, ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
-import { loadVenueDvv, operatorLedger } from '../venue/pools.js';
+import { loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 
 export const maximumTtlMissingMessage = 'The allocation factory has no usable maximum TTL';
 
@@ -67,7 +67,7 @@ export async function loadSwapSigningInputs(party: SigningParty, pool: RequestPo
   const { range, events } = await loadSwapFactories(pool, true);
   const command: api.LiquidityWalletCommand = {
     partyId: party.partyId,
-    synchronizerId: party.synchronizerId,
+    synchronizerId: await loadSynchronizerId(),
     grantTemplateId: pool.grant.templateId,
     grantContractId: pool.grant.contractId,
     configCid: pool.config.contractId,
@@ -87,8 +87,15 @@ export async function prepareSwapSubmission(
 ) {
   const ledger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
   const expiresAt = new Date(Math.min(Date.now() + signingWindowMs, deadlineMs)).toISOString();
-  const signer = { partyId, synchronizerId };
-  const snap = await prepareSubmission(ledger, signer, [exercise], disclosedContracts, expiresAt, commandId);
+  const snap = await prepareSubmission(
+    ledger,
+    synchronizerId,
+    { partyId },
+    [exercise],
+    disclosedContracts,
+    expiresAt,
+    commandId,
+  );
   return { ...snap, expiresAt };
 }
 
@@ -110,8 +117,8 @@ export async function prepareSwap(
 }
 
 /** A verified party keeps its exit after pool access or onboarding approval is revoked. */
-export async function loadRecoverySigner(partyId: string, synchronizerId: string) {
-  const mapping = await loadEffectiveParty(partyId, synchronizerId).catch((cause: unknown) => {
+export async function loadRecoverySigner(partyId: string) {
+  const mapping = await loadEffectiveParty(partyId, await loadSynchronizerId()).catch((cause: unknown) => {
     throw new HttpError(503, 'The venue cannot verify the allocation owner’s active signing key', undefined, { cause });
   });
   const key = mapping && getSingleProtocolSigningKey(mapping);
@@ -128,8 +135,8 @@ export async function findRecoveryAllocation(cid: string, disclose: boolean, kno
   });
 }
 
-export function isSwapRecordTimePast(synchronizerId: string, deadline: string) {
-  return requestLedger.isRecordTimePast(synchronizerId, deadline).catch(() => false);
+export function isSwapRecordTimePast(deadline: string) {
+  return requestLedger.isRecordTimePast(deadline).catch(() => false);
 }
 
 export function verifySwapSignature(publicKey: string, hash: string, signature: string) {

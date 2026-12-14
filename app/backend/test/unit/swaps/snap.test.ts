@@ -96,7 +96,7 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
     expect((await t.prepare()).statusCode).toBe(409);
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse(snap.expiresAt) + 1);
     expect((await t.status()).json()).toMatchObject({ outcome: 'pending' });
-    expect(t.recorded).toHaveBeenCalledWith('sync', snap.expiresAt);
+    expect(t.recorded).toHaveBeenCalledWith(snap.expiresAt);
     t.recorded.mockResolvedValue(true);
     expect((await t.status()).json()).toMatchObject({ outcome: 'expired' });
     await t.record({ ...t.terms, amountIn: '2.0000000000' });

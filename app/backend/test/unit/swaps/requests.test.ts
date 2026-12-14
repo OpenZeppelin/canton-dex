@@ -36,7 +36,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
   it('refuses new swap quotes, authorizations and CIP-0103 dispatches while paused', async () => {
     const subject = 'swap-paused';
     const partyId = 'paused-trader::participant';
-    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId, synchronizerId: 'sync' });
+    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId });
     const { scan } = mockSwapVenue(partyId);
     await pauseSwapPool(app.db);
     const responses = [
@@ -51,7 +51,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
   it('uses only the two token factories and reserves a valid CIP-0103 dispatch once', async () => {
     const subject = 'swap-dispatch';
     const partyId = 'trader::participant';
-    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId, synchronizerId: 'sync' });
+    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId });
     const { config, scan } = mockSwapVenue(partyId);
     const factory = (allocationFactory: string) => ({ allocationFactory });
     config.value.factories = { base: factory('a'), quote: factory('b'), lp: factory('unused') };

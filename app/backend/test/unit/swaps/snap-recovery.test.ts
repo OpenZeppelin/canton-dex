@@ -11,6 +11,7 @@ import {
   swapHistoryForTest,
 } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
+import { venueSynchronizerId } from '../../venue-fixture.js';
 
 describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
   const app = useOnboardingApp();
@@ -19,10 +20,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     const signer = await app.registerSigner(subject);
     await app.db.deleteFrom('onboardings').where('id', '=', signer.id).execute();
     const row = createSwapRequestRow(createSwapTerms(), signer.partyId, subject);
-    await app.db
-      .insertInto('swap_requests')
-      .values({ ...row, synchronizer_id: 'original-sync' })
-      .execute();
+    await app.db.insertInto('swap_requests').values(row).execute();
     const inputAllocation = row.input_allocation;
     const format = CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO;
     const keys = [{ format, publicKey: Buffer.from(signer.publicKey, 'base64'), usage: [SigningKeyUsage.PROTOCOL] }];
@@ -60,7 +58,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     t.scan.mockResolvedValueOnce(swapHistoryForTest);
     expect((await t.submit(signature, 'snap-stranger')).statusCode).toBe(404);
     expect((await t.submit(other.signHash(hash))).statusCode).toBe(400);
-    expect(t.key).toHaveBeenCalledWith(t.signer.partyId, 'original-sync');
+    expect(t.key).toHaveBeenCalledWith(t.signer.partyId, venueSynchronizerId);
     t.key.mockResolvedValueOnce(undefined);
     expect((await t.submit(signature)).statusCode).toBe(409);
     expect(t.execute).not.toHaveBeenCalled();
@@ -92,9 +90,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     const signature = t.signer.signHash(Buffer.from(snap.hash, 'base64'));
     const outcome = async () => (await t.submit(signature)).json<{ outcome: string }>().outcome;
     t.recorded.mockResolvedValue(true);
-    t.scan.mockResolvedValue({ ...swapHistoryForTest, endOffset: 30, prunedThrough: 11 });
-    expect(await outcome()).toBe('pending');
-    t.scan.mockResolvedValue({ ...swapHistoryForTest, endOffset: 30, prunedThrough: 10 });
+    t.scan.mockResolvedValue({ ...swapHistoryForTest, endOffset: 30 });
     t.lookup.mockResolvedValueOnce({});
     expect(await outcome()).toBe('pending');
     expect(await outcome()).toBe('expired');

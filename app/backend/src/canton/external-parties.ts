@@ -103,18 +103,19 @@ export async function listMissingVettedPackages(
  */
 export async function isHostedAndVetted(
   api: LedgerApi,
-  party: Pick<PartyTopology, 'partyId' | 'participantId' | 'synchronizerId'>,
+  synchronizerId: string,
+  party: Pick<PartyTopology, 'partyId' | 'participantId'>,
   identityProviderId: string,
   packageId: string,
 ) {
   const [synchronizers, registered, missing] = await Promise.all([
     api.listConnectedSynchronizers({ party: party.partyId, identityProviderId }),
     isPackageRegistered(api, packageId),
-    listMissingVettedPackages(api, party.participantId, party.synchronizerId, [packageId]),
+    listMissingVettedPackages(api, party.participantId, synchronizerId, [packageId]),
   ]);
   const mayConfirm = synchronizers.some(
     (synchronizer) =>
-      synchronizer.synchronizerId === party.synchronizerId &&
+      synchronizer.synchronizerId === synchronizerId &&
       synchronizer.permission === 'PARTICIPANT_PERMISSION_CONFIRMATION',
   );
   return mayConfirm && registered && missing.length === 0;
@@ -123,11 +124,12 @@ export async function isHostedAndVetted(
 /** Generates and checks the participant's topology for this party identity and host. */
 export async function generatePartyTopology(
   api: LedgerApi,
+  synchronizerId: string,
   partyHint: string,
   algorithm: SigningAlgorithm,
   expected: Omit<PartyTopology, 'multiHash' | 'topologyTransactions'>,
 ): Promise<PartyTopology> {
-  const { publicKey, participantId, synchronizerId } = expected;
+  const { publicKey, participantId } = expected;
   // The SDK's party.external.create accepts only raw Ed25519 keys; the Snap exports secp256k1 SPKI.
   const { partyId, publicKeyFingerprint, multiHash, topologyTransactions } = await api.post(
     '/v2/parties/external/generate-topology',
@@ -152,7 +154,6 @@ export async function generatePartyTopology(
     multiHash,
     topologyTransactions,
     participantId,
-    synchronizerId,
   };
   await verifyPreparedTopology(topology, algorithm);
   return topology;
@@ -164,6 +165,7 @@ export async function generatePartyTopology(
  */
 export async function allocateExternalParty(
   connect: () => LedgerApi,
+  synchronizerId: string,
   party: PartyTopology,
   signature: string,
   userId: string,
@@ -175,7 +177,7 @@ export async function allocateExternalParty(
   await verifyPreparedTopology(party, signer.algorithm);
   const allocated = await connect().post('/v2/parties/external/allocate', {
     body: {
-      synchronizer: party.synchronizerId,
+      synchronizer: synchronizerId,
       identityProviderId,
       userId,
       waitForAllocation: true,

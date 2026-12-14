@@ -13,7 +13,7 @@ import type {
   PartyTopology,
   Role,
   SettlementId,
-  PreparedSubmission,
+  SnapPreparation,
   SnapSwapPreparation,
   SwapTerms,
   WithdrawalPreparation,
@@ -37,7 +37,6 @@ interface AccountsTable {
 export interface StoredPartyChallenge {
   partyId: string;
   operator: string;
-  synchronizerId: string;
   beginOffset: number;
 }
 
@@ -162,7 +161,7 @@ export interface WithdrawalRequestsTable extends DeferralColumns {
   created_at: Generated<string>;
 }
 
-export type StoredSwapRecoveryPreparation = PreparedSubmission & { beginOffset?: number };
+export type StoredSwapRecoveryPreparation = SnapPreparation & { beginOffset?: number };
 
 export interface SwapRequestsTable {
   input_allocation: string;
@@ -175,7 +174,6 @@ export interface SwapRequestsTable {
   update_id: string;
   ledger_offset: string;
   node_id: number;
-  synchronizer_id: string;
   created_at: string;
   input_withdrawal_update_id: Nullable<string>;
   output_withdrawal_update_id: Nullable<string>;
@@ -202,7 +200,6 @@ export interface Database {
     trader_party: string;
     grant_cid: string;
     request_id: string;
-    synchronizer_id: string;
     begin_offset: Generated<string>;
     settlement_deadline: string;
     snap_preparation: NullableJson<SnapSwapPreparation>;
@@ -211,19 +208,7 @@ export interface Database {
   deposit_requests: DepositRequestsTable;
   settlements: SettlementsTable;
   swap_requests: SwapRequestsTable;
-  swap_history_cursors: { dvv: string; ledger_offset: string; pruned_through: Generated<string> };
-  swap_unresolved_exercises: {
-    dvv: string;
-    ledger_offset: string;
-    node_id: number;
-    trader_party: Nullable<string>;
-    grant_id: Nullable<string>;
-    request_id: Nullable<string>;
-    input_allocation: Nullable<string>;
-    output_allocation: Nullable<string>;
-    retry_at: string;
-  };
-  swap_unindexed_withdrawals: { trader_party: string; allocation_id: string; update_id: string };
+  swap_history_cursors: { dvv: string; ledger_offset: string };
   withdrawal_requests: WithdrawalRequestsTable;
   paused_pools: PausedPoolsTable;
 }

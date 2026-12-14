@@ -125,12 +125,6 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
       <dl className="grid gap-1 break-all text-sm">
         <dt>{party ? 'Party ID' : 'Party name'}</dt>
         <dd>{party?.partyId ?? partyHint}</dd>
-        {party && (
-          <>
-            <dt>Synchronizer</dt>
-            <dd>{party.synchronizerId}</dd>
-          </>
-        )}
         {hashHex && (
           <>
             <dt>Registration hash</dt>

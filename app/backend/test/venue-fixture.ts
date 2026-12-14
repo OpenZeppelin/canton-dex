@@ -12,3 +12,6 @@ export const venueTemplates = {
   state: { id: 'dex:Pool:PoolState', query: '#dex:Pool:PoolState' },
   access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
 };
+
+/** The synchronizer the venue's participant is connected to. */
+export const venueSynchronizerId = 'global-domain::1220venue';

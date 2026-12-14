@@ -6,13 +6,13 @@ import { requestLedger } from '../src/liquidity-requests/request-ledger.js';
 import type { Db } from '../src/platform/database.js';
 import * as discovery from '../src/swaps/discovery.js';
 import * as swapLedger from '../src/swaps/swap-ledger.js';
-import { operatorLedger } from '../src/venue/pools.js';
+import * as pools from '../src/venue/pools.js';
 import { savePoolPause } from '../src/venue/store.js';
 import { depositPoolId, mockDepositVenue } from './deposit-fixture.js';
 import { createContract, createFakeLedger } from './ledger-fixture.js';
-import { venueTemplates } from './venue-fixture.js';
+import { venueSynchronizerId, venueTemplates } from './venue-fixture.js';
 
-export const swapHistoryForTest = { dvv: 'dvv', endOffset: 0, prunedThrough: 0 };
+export const swapHistoryForTest = { dvv: 'dvv', endOffset: 0 };
 
 export async function pauseSwapPool(db: Db) {
   await savePoolPause(db, { poolId: depositPoolId, paused: true });
@@ -32,7 +32,7 @@ export const createSwapTerms = (changes: Partial<SwapTerms> = {}): SwapTerms => 
 });
 
 export function createSwapIntent(partyId: string, { requestId, settlementDeadline }: SwapTerms) {
-  return { partyId, grantCid: 'access', requestId, settlementDeadline, synchronizerId: 'sync' };
+  return { partyId, grantCid: 'access', requestId, settlementDeadline };
 }
 
 /** A pair already observed on the ledger, before either allocation has been withdrawn. */
@@ -49,7 +49,6 @@ export function createSwapRequestRow(terms: SwapTerms, partyId: string, updateId
     created_at: new Date().toISOString(),
     ledger_offset: '1',
     node_id: 0,
-    synchronizer_id: 'sync',
   };
 }
 
@@ -63,7 +62,8 @@ export function mockSwapVenue(partyId: string) {
   });
   venue.lookup.mockImplementation(api.post);
   vi.spyOn(swapLedger, 'loadSwapAllocationInterface').mockResolvedValue(venueTemplates.allocation);
-  vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValue(0);
+  vi.spyOn(pools.operatorLedger, 'loadLedgerEnd').mockResolvedValue(0);
+  vi.spyOn(pools, 'loadSynchronizerId').mockResolvedValue(venueSynchronizerId);
   const scan = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(swapHistoryForTest);
   return { ...venue, scan };
 }

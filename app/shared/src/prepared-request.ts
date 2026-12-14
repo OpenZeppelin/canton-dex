@@ -21,6 +21,8 @@ import {
   type WithdrawalQuote,
 } from './api/withdrawals.js';
 import {
+  ALLOCATION_INTERFACE_ID,
+  ALLOCATION_WITHDRAW_CHOICE,
   POOL_TEMPLATES,
   verifyLiquidityCommand,
   type LiquidityRequestKind,
@@ -321,10 +323,10 @@ export async function verifyPreparedSwapRecovery(
       metadata.submitterInfo?.commandId === commandId &&
       isPreparedSynchronizer(metadata.synchronizerId, synchronizerId) &&
       root.contractId === contractId &&
-      root.choiceId === swaps.ALLOCATION_WITHDRAW_CHOICE &&
+      root.choiceId === ALLOCATION_WITHDRAW_CHOICE &&
       !root.consuming &&
       interfaceId &&
-      swaps.ALLOCATION_INTERFACE_ID.endsWith(`:${interfaceId.moduleName}:${interfaceId.entityName}`) &&
+      ALLOCATION_INTERFACE_ID.endsWith(`:${interfaceId.moduleName}:${interfaceId.entityName}`) &&
       toQualifiedId(interfaceId) === allocationInterfaceId &&
       toQualifiedId(root.templateId) === disclosedContract.templateId &&
       toQualifiedId(allocation?.templateId) === disclosedContract.templateId &&

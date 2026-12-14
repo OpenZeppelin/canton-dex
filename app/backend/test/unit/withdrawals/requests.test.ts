@@ -9,6 +9,7 @@ import {
 import { status as grpcStatus } from '@grpc/grpc-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { withdrawalLedger } from '../../../src/withdrawals/withdrawal-ledger.js';
 import * as fixture from '../../deposit-fixture.js';
 import { queued } from '../../settlement-fixture.js';
@@ -147,7 +148,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
       withdrawals.loadLedgerEnd.mockResolvedValue(100);
       withdrawals.executeWithdrawal.mockResolvedValue(undefined);
       vi.mocked(withdrawals.prepareWithdrawal, { partial: true, deep: true }).mockImplementation(
-        (_, { partyId, synchronizerId, wallet }) => {
+        (_, { partyId, wallet }) => {
           const command = { partyId, synchronizerId, grantContractId: 'access' };
           if (wallet === 'cip103') return Promise.resolve({ wallet, command });
           const expiresAt = new Date(Date.now() + signingWindowMs).toISOString();
