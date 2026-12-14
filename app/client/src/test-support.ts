@@ -2,10 +2,6 @@ import {
   POOL_TEMPLATES,
   type DepositPreparation,
   type PartyChallenge,
-  type SnapSwapPreparation,
-  type SwapRecoveryPreparation,
-  type SwapRequest,
-  toSwapSettlementId,
   type WithdrawalPreparation,
 } from '@canton-dex/shared';
 import { vi } from 'vitest';
@@ -181,38 +177,3 @@ export const snapWithdrawal = {
   holdings: { lpHoldingCid: 'lp' },
   snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: cip103Withdrawal.quote.settlementDeadline },
 } satisfies WithdrawalPreparation;
-
-const swapTerms = { requestId: 'swap', direction: 'BaseToQuote', amountIn: '10', minOut: '7.5' } as const;
-export const snapSwap = {
-  outcome: 'prepared',
-  requestId: 'swap',
-  poolId: 'pool',
-  inputHoldingCid: 'base',
-  command: cip103Deposit.command,
-  snap: snapDeposit.snap,
-  minDeadlineMs: 120000,
-  maxDeadlineMs: 600000,
-  terms: { ...swapTerms, settlementDeadline: cip103Deposit.quote.settlementDeadline },
-} satisfies SnapSwapPreparation;
-export const reviewedSwap = { poolId: 'pool', grantCid: snapSwap.command.grantContractId, terms: snapSwap.terms };
-export const recordedSwap: SwapRequest = {
-  ...reviewedSwap,
-  partyId: snapSwap.command.partyId,
-  inputAllocation: 'input',
-  outputAllocation: 'output',
-  inputReturned: false,
-  outputReleased: false,
-  swapId: toSwapSettlementId(snapSwap.terms),
-  createdAt: '2026-01-01T00:00:00Z',
-};
-const allocation = { templateId: 'registry:Token:Allocation', createdEventBlob: 'allocation' };
-export const snapRecovery = {
-  inputAllocation: recordedSwap.inputAllocation,
-  leg: 'input',
-  reportedAtMs: Date.parse('2026-01-01T00:00:00Z'),
-  commandId: 'withdraw-swap-hash',
-  snap: snapDeposit.snap,
-  synchronizerId: snapSwap.command.synchronizerId,
-  allocationInterfaceId: 'pkg:Token:Allocation',
-  disclosedContract: { ...allocation, contractId: recordedSwap.inputAllocation },
-} satisfies SwapRecoveryPreparation;

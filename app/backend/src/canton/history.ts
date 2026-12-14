@@ -15,7 +15,6 @@ const HISTORY_PAGE_SIZE = 100;
 /** Saves each complete, ordered page of the range, with the interfaces' views, instead of searching it. */
 export interface HistoryPages {
   interfaces: readonly string[];
-  endOffset?: number;
   savePage: (begin: number, end: number, transactions: readonly Transaction[]) => Promise<void>;
 }
 
@@ -28,7 +27,7 @@ export async function scanHistory<T>(
   match: (transaction: Transaction) => T | undefined,
   pages?: HistoryPages,
 ): Promise<HistoryScan<T>> {
-  const end = pages?.endOffset ?? (await ledger.loadLedgerEnd());
+  const end = await ledger.loadLedgerEnd();
   if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return INCOMPLETE;
   if (beginOffset === end) return { outcome: 'absent', end };
   const readers = await loadReaders();

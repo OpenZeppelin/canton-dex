@@ -1,7 +1,7 @@
 import { ALLOCATION_WITHDRAW_CHOICE, REQUEST_SWAP_CHOICE, toSwapSettlementId } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { reconcileSwapRequests, retryUnresolvedSwaps, startSwapDiscovery } from '../../../src/swaps/discovery.js';
+import { reconcileSwapRequests, startSwapDiscovery } from '../../../src/swaps/discovery.js';
 import * as store from '../../../src/swaps/store.js';
 import * as swapLedgerModule from '../../../src/swaps/swap-ledger.js';
 import { operatorLedger } from '../../../src/venue/pools.js';
@@ -49,12 +49,20 @@ function mockPage(begin: number, end: number, updates: object[], prunedOffset = 
 describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
   const app = useOnboardingApp();
   const scan = (fresh = false) => reconcileSwapRequests(app.db, fresh);
-  const list = async (search = '') =>
-    (await store.loadSwapRequestPage(app.db, { partyId: 'trader' }, { search })).items;
+  const list = () =>
+    app.db
+      .selectFrom('swap_requests')
+      .select([
+        'input_allocation as inputAllocation',
+        sql<boolean>`input_withdrawal_update_id is not null`.as('inputReturned'),
+        sql<boolean>`output_withdrawal_update_id is not null`.as('outputReleased'),
+      ])
+      .orderBy('ledger_offset', 'desc')
+      .orderBy('node_id', 'desc')
+      .execute();
 
   beforeEach(async () => {
-    await sql`TRUNCATE swap_unindexed_withdrawals, swap_unresolved_exercises,
-      swap_history_cursors, swap_requests`.execute(app.db);
+    await sql`TRUNCATE swap_history_cursors, swap_requests`.execute(app.db);
     mockDepositReader();
     vi.spyOn(swapLedgerModule, 'loadSwapAllocationInterface').mockResolvedValue(venueTemplates.allocation);
   });
@@ -82,12 +90,10 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
       ]),
     ]);
     await scan();
-    const pair = { terms: external, swapId: toSwapSettlementId(external), inputReturned: false };
-    expect(await list('ÁRBOL😀')).toMatchObject([
-      { ...pair, inputAllocation: 'second-input', outputReleased: false },
-      { ...pair, inputAllocation: 'first-input', outputReleased: true },
+    expect(await list()).toEqual([
+      { inputAllocation: 'second-input', inputReturned: false, outputReleased: false },
+      { inputAllocation: 'first-input', inputReturned: false, outputReleased: true },
     ]);
-    expect(await list('😀\\000')).toEqual([]);
   });
 
   it('shares the current scan but waits for a new ledger end after a record-time check', async () => {
@@ -103,49 +109,19 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     expect((await list()).map((swap) => swap.inputAllocation)).toEqual(['second-input', 'first-input']);
   });
 
-  it('repairs a pair and its withdrawal even when an earlier retry fails', async () => {
-    mockPage(0, 10, [
-      incompleteSwap(5, 'unavailable'),
-      incompleteSwap(7, 'repaired'),
-      transaction(8, [withdrawal('repaired-input')]),
-      swapUpdate(9, 'later'),
-    ]);
-    const history = await scan();
-    expect(await list()).toMatchObject([{ inputAllocation: 'later-input' }]);
-    await app.db.updateTable('swap_unresolved_exercises').set({ retry_at: '2020-01-01T00:00:00Z' }).execute();
-    const post = mockPage(6, 7, [swapUpdate(7, 'repaired')]);
-    post.mockClear().mockRejectedValueOnce(new Error('Unavailable'));
-    const onError = vi.fn();
-    const retry = () => retryUnresolvedSwaps(app.db, history, onError);
-    await Promise.all([retry(), retry()]);
-    expect(post).toHaveBeenCalledTimes(2);
-    expect(onError).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: 'Could not retry unresolved swap at offset 5' }),
-    );
+  it('stops at a swap it cannot decode, then indexes it and its withdrawal once it decodes', async () => {
+    const withdrawn = transaction(8, [withdrawal('broken-input')]);
+    mockPage(0, 10, [swapUpdate(3, 'earlier'), incompleteSwap(7, 'broken'), withdrawn]);
+    await expect(scan()).rejects.toThrow('no settlement view');
+    expect(await list()).toEqual([]);
+    expect(await store.loadSwapHistoryCursor(app.db, 'dvv')).toBe(0);
+    mockPage(0, 10, [swapUpdate(3, 'earlier'), swapUpdate(7, 'broken'), withdrawn]);
+    await scan();
     expect(await list()).toMatchObject([
-      { inputAllocation: 'later-input' },
-      { inputAllocation: 'repaired-input', inputReturned: true },
+      { inputAllocation: 'broken-input', inputReturned: true },
+      { inputAllocation: 'earlier-input', inputReturned: false },
     ]);
-    const unresolved = await app.db
-      .selectFrom('swap_unresolved_exercises')
-      .select('ledger_offset')
-      .orderBy('ledger_offset')
-      .execute();
-    expect(unresolved).toEqual([{ ledger_offset: '5' }]);
     expect(await store.loadSwapHistoryCursor(app.db, 'dvv')).toBe(10);
-  });
-
-  it('retries the longest-waiting offset first even when a slow batch is already due again', async () => {
-    await sql`
-      INSERT INTO swap_unresolved_exercises (dvv, ledger_offset, node_id, retry_at)
-      SELECT 'dvv', n, 0, now() - interval '1 minute' FROM generate_series(1, 9) n
-    `.execute(app.db);
-    const due = () => store.listUnresolvedSwapOffsets(app.db, 'dvv');
-    const first = await due();
-    expect(first).toHaveLength(8);
-    await Promise.all(first.map((offset) => store.claimSwapRetry(app.db, 'dvv', offset)));
-    await sql`UPDATE swap_unresolved_exercises SET retry_at = retry_at - interval '1 minute'`.execute(app.db);
-    expect((await due())[0]).toBe(9);
   });
 
   it('never checkpoints an out-of-order page or a pruned range', async () => {
@@ -163,7 +139,6 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
   it('backs off after failure, resumes polling and waits for the last scan on shutdown', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.spyOn(store, 'loadSwapHistoryCursor').mockResolvedValue(0);
-    vi.spyOn(store, 'listUnresolvedSwapOffsets').mockResolvedValue([]);
     const error = new Error('Missing read rights');
     const party = vi.spyOn(operatorLedger, 'loadPrimaryParty').mockRejectedValueOnce(error);
     const end = Promise.withResolvers<number>();

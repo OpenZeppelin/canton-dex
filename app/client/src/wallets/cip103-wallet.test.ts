@@ -1,13 +1,9 @@
 import {
-  ALLOCATION_INTERFACE_ID,
   createLiquidityExercise,
-  createSwapExercise,
-  createSwapRecoveryExercise,
   HOLDING_INTERFACE_ID,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
   toDepositTerms,
-  toSwapSettlementId,
   toWithdrawalTerms,
 } from '@canton-dex/shared';
 import { expect, it, vi } from 'vitest';
@@ -15,18 +11,10 @@ import {
   cip103Deposit,
   cip103Withdrawal,
   createFakeCip103Wallet,
-  recordedSwap,
-  snapRecovery,
   snapDeposit,
   snapWithdrawal,
 } from '../test-support.js';
-import {
-  approveCip103Deposit,
-  approveCip103Swap,
-  approveCip103SwapRecovery,
-  approveCip103Withdrawal,
-  createLedgerReader,
-} from './cip103-wallet.js';
+import { approveCip103Deposit, approveCip103Withdrawal, createLedgerReader } from './cip103-wallet.js';
 
 const { command, quote, requestId } = cip103Deposit;
 const { partyId, grantContractId: contractId, grantTemplateId: templateId } = command;
@@ -154,82 +142,5 @@ it.each([
   const approval = approveCip103Withdrawal(wallet, preparation, cip103Withdrawal.quote, partyId, onBeforeApproval);
   await expect(approval).rejects.toThrow();
   expect(onBeforeApproval).not.toHaveBeenCalled();
-  expect(wallet.approveTransaction).not.toHaveBeenCalled();
-});
-
-const { poolId, terms, inputAllocation } = recordedSwap;
-const authorization = { ...cip103Deposit, poolId, minDeadlineMs: 120_000, maxDeadlineMs: 600_000 };
-const venueTime = Date.parse(terms.settlementDeadline) - 300_000;
-const review = { ...terms, poolId, requestId };
-
-it.each([
-  ['BaseToQuote', 'base'],
-  ['QuoteToBase', 'quote'],
-] as const)('reserves the %s dispatch before asking for approval', async (direction, holdingId) => {
-  const { wallet, onBeforeApproval } = connectCip103Wallet();
-  const claim = vi.fn().mockResolvedValue({ requestId });
-  const late = vi.fn();
-  const altered = { ...authorization, terms: { ...terms, minOut: '0' } };
-  const reviewed = { ...review, direction };
-  await approveCip103Swap(wallet, altered, reviewed, partyId, claim, onBeforeApproval, late, () => venueTime);
-  const dispatch = { poolId, grantCid: contractId, settlementDeadline: terms.settlementDeadline };
-  expect(claim).toHaveBeenCalledExactlyOnceWith(requestId, dispatch);
-  expect(claim).toHaveBeenCalledBefore(onBeforeApproval);
-  expect(onBeforeApproval).toHaveBeenCalledBefore(wallet.approveTransaction);
-  const commands = [createSwapExercise(command, { ...terms, requestId, direction }, holdingId)];
-  const transaction = { commandId: requestId, commands };
-  expect(wallet.approveTransaction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(transaction), late);
-});
-
-it.each([
-  ['a deadline lost during dispatch', venueTime, 1],
-  ['an excessive TTL', venueTime - 600_000, 0],
-] as const)('keeps the wallet closed for %s', async (_, start, claims) => {
-  const { wallet } = connectCip103Wallet();
-  let now = start;
-  const claim = vi.fn(() => {
-    now = Date.parse(terms.settlementDeadline);
-    return Promise.resolve({ requestId });
-  });
-  const approval = approveCip103Swap(wallet, authorization, review, partyId, claim, undefined, undefined, () => now);
-  await expect(approval).rejects.toThrow();
-  expect(claim.mock.calls).toHaveLength(claims);
-  expect(wallet.approveTransaction).not.toHaveBeenCalled();
-});
-
-const expired = { ...terms, settlementDeadline: '2025-01-01T00:00:00Z' };
-const swap = { ...recordedSwap, terms: expired, swapId: toSwapSettlementId(expired) };
-const allocationInterfaceId = ALLOCATION_INTERFACE_ID.replace('#splice-api-token-allocation-v2', 'deployed');
-
-function allocationEvent(contractId: string, transferLegSides: readonly object[]) {
-  const allocation = { authorizer: { owner: partyId }, transferLegSides };
-  const viewValue = { settlement: { id: swap.swapId, cid: swap.poolId }, allocation };
-  const interfaceViews = [{ interfaceId: allocationInterfaceId, viewStatus: { code: 0 }, viewValue }];
-  const createdEvent = { ...snapRecovery.disclosedContract, contractId, interfaceViews };
-  return { created: { createdEvent } };
-}
-const activeInput = allocationEvent('input', [{ side: 'SenderSide' }]);
-const recovery = { ...snapRecovery, allocationInterfaceId };
-
-it('reuses the withdrawal command after losing a reply', async () => {
-  const { wallet } = connectCip103Wallet([account], activeInput);
-  const withdraw = () => approveCip103SwapRecovery(wallet, recovery, swap, 'input', partyId);
-  wallet.approveTransaction.mockRejectedValueOnce(new Error('Response lost'));
-  await expect(withdraw()).rejects.toThrow('Response lost');
-  await withdraw();
-  const commands = [createSwapRecoveryExercise(allocationInterfaceId, inputAllocation, partyId)];
-  const ids = wallet.approveTransaction.mock.calls.map(([tx]) => tx.commandId);
-  expect(ids).toEqual([expect.stringMatching(/^withdraw-swap-[0-9a-f]{64}$/), ids[0]]);
-  expect(wallet.approveTransaction.mock.calls[1]?.[0]).toMatchObject({ commands, actAs: [partyId] });
-});
-
-it.each([
-  ['an already returned input', { inputReturned: true }, activeInput],
-  ['a different CID', { inputAllocation: 'other' }, activeInput],
-  ['the receipt presented as input', {}, allocationEvent('input', [])],
-])('does not approve swap recovery for %s', async (_, change, response) => {
-  const { wallet } = connectCip103Wallet([account], response);
-  const approval = approveCip103SwapRecovery(wallet, recovery, { ...swap, ...change }, 'input', partyId);
-  await expect(approval).rejects.toThrow();
   expect(wallet.approveTransaction).not.toHaveBeenCalled();
 });

@@ -1,6 +1,6 @@
 import { ALLOCATION_WITHDRAW_CHOICE, REQUEST_SWAP_CHOICE, SwapTerms, toSwapSettlementId } from '@canton-dex/shared';
 import { AllocationV2 } from '@canton-network/core-token-standard-v2';
-import { IsObject, Value } from '@sinclair/typebox/value';
+import { Value } from '@sinclair/typebox/value';
 import { parseDecimal, requireObject, requireText } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import { getChoiceExercises, type Transaction } from '../canton/ledger.js';
@@ -25,7 +25,7 @@ function requireAllocationSettlement(tx: Transaction, allocation: string, interf
   throw new Error('The swap transaction has no settlement view for its allocation');
 }
 
-/** The venue's pair of a swap exercise, or undefined for another venue's. Throws when the evidence is incomplete. */
+/** The venue's pair of a swap exercise, or undefined for another venue's. A pair it cannot decode stops the scan. */
 function parseSwapPair(tx: Transaction, exercise: SwapExercise, dvv: string, interfaceId: string) {
   const result = requireObject(exercise.exerciseResult);
   const partyId = requireText(result.trader);
@@ -63,31 +63,10 @@ function parseSwapPair(tx: Transaction, exercise: SwapExercise, dvv: string, int
   };
 }
 
-/** The keys an undecodable exercise still shows. If a key is absent, it cannot rule out a concurrent dispatch. */
-function getUnresolvedEvidence({ exerciseResult, actingParties, contractId }: SwapExercise) {
-  const result = IsObject(exerciseResult) ? exerciseResult : {};
-  const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
-  return {
-    partyId: actingParties.length === 1 ? text(actingParties[0]) : null,
-    grantCid: contractId,
-    requestId: IsObject(result.terms) ? text(result.terms.requestId) : null,
-    inputAllocation: text(result.inputAllocation),
-    outputAllocation: text(result.outputAllocation),
-  };
-}
-
 async function saveSwapTransaction(db: Db, tx: Transaction, dvv: string, grantTemplate: string, interfaceId: string) {
   for (const exercise of getChoiceExercises(tx, grantTemplate, REQUEST_SWAP_CHOICE)) {
-    let swap: ReturnType<typeof parseSwapPair>;
-    try {
-      swap = parseSwapPair(tx, exercise, dvv, interfaceId);
-    } catch {
-      const evidence = getUnresolvedEvidence(exercise);
-      await store.saveUnresolvedSwap(db, { dvv, offset: tx.offset, nodeId: exercise.nodeId, ...evidence });
-      continue;
-    }
+    const swap = parseSwapPair(tx, exercise, dvv, interfaceId);
     if (swap) await store.insertSwapRequest(db, swap);
-    await store.clearUnresolvedSwap(db, dvv, tx.offset, exercise.nodeId);
   }
   for (const event of tx.events) {
     if (!('ExercisedEvent' in event)) continue;
@@ -100,25 +79,16 @@ async function saveSwapTransaction(db: Db, tx: Transaction, dvv: string, grantTe
   }
 }
 
-/** A retry replays just one offset under the cursor lock, without advancing the scan. */
-async function scanSwapHistory(db: Db, dvv: string, offset: number, retry = false) {
+async function scanSwapHistory(db: Db, dvv: string, offset: number) {
   const [{ access }, allocation] = await Promise.all([loadPackages(), loadSwapAllocationInterface()]);
   const readers = () => ({ scope: 'parties' as const, parties: [dvv] });
-  const history = await scanHistory(
-    operatorLedger,
-    retry ? offset - 1 : offset,
-    readers,
-    [access.query],
-    () => undefined,
-    {
-      ...(retry ? { endOffset: offset } : {}),
-      interfaces: [allocation.query],
-      savePage: (begin, end, transactions) =>
-        store.saveSwapHistoryPage(db, dvv, retry ? 'retry' : { begin, end }, async (trx) => {
-          for (const tx of transactions) await saveSwapTransaction(trx, tx, dvv, access.id, allocation.id);
-        }),
-    },
-  );
+  const history = await scanHistory(operatorLedger, offset, readers, [access.query], () => undefined, {
+    interfaces: [allocation.query],
+    savePage: (begin, end, transactions) =>
+      store.saveSwapHistoryPage(db, dvv, { begin, end }, async (trx) => {
+        for (const tx of transactions) await saveSwapTransaction(trx, tx, dvv, access.id, allocation.id);
+      }),
+  });
   if (history.outcome === 'incomplete') throw new Error('Swap history is incomplete');
   return history.end;
 }
@@ -143,17 +113,6 @@ export async function reconcileSwapRequests(db: Db, fresh = false): Promise<Swap
   return scan;
 }
 
-/** Reads each due unresolved offset again. */
-export async function retryUnresolvedSwaps(db: Db, { dvv }: SwapHistory, onError: (error: unknown) => void) {
-  for (const offset of await store.listUnresolvedSwapOffsets(db, dvv)) {
-    try {
-      if (await store.claimSwapRetry(db, dvv, offset)) await scanSwapHistory(db, dvv, offset, true);
-    } catch (cause) {
-      onError(new Error(`Could not retry unresolved swap at offset ${String(offset)}`, { cause }));
-    }
-  }
-}
-
 const POLL_INTERVAL_MS = 1_000;
 const RETRY_INTERVAL_MS = 30_000;
 
@@ -167,7 +126,7 @@ export function startSwapDiscovery({ db, log }: Pick<RequestPollingServices, 'db
   async function poll() {
     let delayMs = POLL_INTERVAL_MS;
     try {
-      await retryUnresolvedSwaps(db, await reconcileSwapRequests(db), onError);
+      await reconcileSwapRequests(db);
     } catch (error) {
       onError(error);
       delayMs = RETRY_INTERVAL_MS;
