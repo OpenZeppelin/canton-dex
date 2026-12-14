@@ -1,5 +1,5 @@
 import type { CancelReason, LiquidityRequestState, PoolSummary, Position } from '@canton-dex/client';
-import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from '@canton-dex/shared';
+import { DAML_DECIMAL_PLACES, decimalToUnits, MAX_SETTLEMENT_DEFERRALS, unitsToDecimal } from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
 export const poolsLoadingMessage = 'Loading pools…';
@@ -96,6 +96,10 @@ export const cancelReasonMessages: Record<CancelReason, string> = {
   Terms: 'The request did not match its signed terms.',
 };
 
+/** Why the settlement dry run deferred a request and when it tries again, as its trader and the operator read it. */
+export const formatDeferredRequestMessage = (retryAt: string) =>
+  `The pool cannot settle it within the signed limits at its current state yet. The DEX tries again on ${new Date(retryAt).toLocaleString()}.`;
+
 const fundsLabels = { returning: 'funds returning', returned: 'funds returned', locked: 'funds locked' } as const;
 
 /** Where a listed request's settlement stands, such as `Not settled (BelowMinLpOut), funds returned`. */
@@ -103,6 +107,8 @@ export function formatRequestResult(state: LiquidityRequestState) {
   if (state.status === 'pending') return 'Not started';
   const { result } = state;
   if (result.outcome === 'queued') return 'Queued';
+  if (result.outcome === 'deferred')
+    return `Deferred (${result.cause}), ${String(result.deferrals)} of ${String(MAX_SETTLEMENT_DEFERRALS)}`;
   if (result.outcome === 'settled') return 'Settled';
   return `Not settled (${result.cause}), ${fundsLabels[result.funds]}`;
 }

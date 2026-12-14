@@ -42,18 +42,21 @@ export interface LiquidityRequestFlow<Q, P extends PreparedRequest> {
 export const RESULT_POLL_MS = 2_000;
 
 /**
- * Whether the request can still change: not yet recorded, or recorded and queued or with its funds still returning.
+ * Whether the request can still change: not yet recorded, or recorded and queued, deferred or with its funds still
+ * returning.
  */
 function isUnfinished(status: LiquidityRequestStatus) {
   if (status.outcome !== 'confirmed') return status.outcome === 'pending';
   const { result } = status;
-  return result.outcome === 'queued' || (result.outcome === 'not-settled' && result.funds === 'returning');
+  if (result.outcome === 'not-settled') return result.funds === 'returning';
+  return result.outcome !== 'settled';
 }
 
 /**
  * Prepares, signs and confirms one liquidity request of the pool at a time, then follows its result until it is final
- * and calls `onFinished` once it is, since the trader's balances then changed. The request stays in session storage from before a wallet may submit it until
- * its result is final, so a reload or a later visit to the pool follows it instead of signing another.
+ * and calls `onFinished` once it is, since the trader's balances then changed. The request stays in session storage
+ * from before a wallet may submit it until its result is final, so a reload or a later visit to the pool follows it
+ * instead of signing another.
  */
 export function useLiquidityRequest<Q, P extends PreparedRequest>(
   client: DexClient,

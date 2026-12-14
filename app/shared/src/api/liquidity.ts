@@ -149,3 +149,30 @@ export function calculateRedemption(
     ),
   };
 }
+
+/** The base, quote and LP amounts that one settled deposit or withdrawal moves. */
+export interface LiquidityAmounts extends Redemption {
+  lpAmount: string;
+}
+
+/**
+ * What a deposit with these budgets settles to at the reserves, as `Lib.Liquidity.depositAmounts`: the shares the
+ * smaller budget affords, rounded down, and the base and quote those shares cost, each rounded up to its token's
+ * precision.
+ */
+export function calculateDepositAmounts(
+  reserves: Pick<PoolReserves, 'baseReserve' | 'quoteReserve' | 'lpTokenSupply'>,
+  { maxBaseAmount, maxQuoteAmount }: { maxBaseAmount: string; maxQuoteAmount: string },
+  { baseDecimals, quoteDecimals }: TokenPrecisions,
+): LiquidityAmounts {
+  const { baseReserve, quoteReserve, lpTokenSupply } = reserves;
+  const sharesFor = (budget: string, reserve: string) =>
+    calculateLiquidityRatio(DAML_DECIMAL_PLACES, 'down', budget, lpTokenSupply, reserve);
+  const [baseShares, quoteShares] = [sharesFor(maxBaseAmount, baseReserve), sharesFor(maxQuoteAmount, quoteReserve)];
+  const lpAmount = decimalToUnits(baseShares) < decimalToUnits(quoteShares) ? baseShares : quoteShares;
+  return {
+    baseAmount: calculateLiquidityRatio(baseDecimals, 'up', lpAmount, baseReserve, lpTokenSupply),
+    quoteAmount: calculateLiquidityRatio(quoteDecimals, 'up', lpAmount, quoteReserve, lpTokenSupply),
+    lpAmount,
+  };
+}

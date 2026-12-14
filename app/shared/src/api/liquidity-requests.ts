@@ -71,12 +71,20 @@ export function toSettlementId<K extends LiquidityRequestKind>(
 export type CancelReason = 'Access' | 'Deadline' | 'Limit' | 'Terms';
 
 /**
- * What became of a recorded request: queued until its settlement attempt closes, settled with what it moved, or not
- * settled with the reason, the pool's skip reason or rejection as `cause`, and where its funds stand. Funds whose return
- * the backend gave up stay locked until the trader withdraws them after the deadline.
+ * How many times the settlement dry run defers one request. After that the pool settles the request or skips it, and the
+ * backend returns its funds.
+ */
+export const MAX_SETTLEMENT_DEFERRALS = 3;
+
+/**
+ * What became of a recorded request: queued until its settlement attempt closes, deferred until `retryAt` because the
+ * pool would skip it for `cause` at the current pool state, settled with what it moved, or not settled with the reason,
+ * the pool's skip reason or rejection as `cause`, and where its funds stand. Funds whose return the backend gave up stay
+ * locked until the trader withdraws them after the deadline.
  */
 export type LiquidityRequestResult =
   | { outcome: 'queued' }
+  | { outcome: 'deferred'; cause: string; deferrals: number; retryAt: string }
   | { outcome: 'settled'; baseAmount: string; quoteAmount: string; lpAmount: string; settledAt: string }
   | { outcome: 'not-settled'; reason: CancelReason; cause: string; funds: 'returning' | 'returned' | 'locked' };
 

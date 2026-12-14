@@ -18,14 +18,22 @@ import type {
   StoredRequestPreparations,
   UnsettledRequestResult,
 } from '../platform/database.js';
+import { toIsoInstant } from '../platform/helpers.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
-import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
+import {
+  deferSkippedRequests,
+  insertSettlement,
+  isRetryDue,
+  saveSettlementOffset,
+  saveSettlementResult,
+} from '../settlements/store.js';
+import { getRequestDeadline } from './helpers.js';
 import type { SettlementRequest } from './settlement-ledger.js';
 
 const PAGE_SIZE = 25;
 
 /** The table of each request kind. Both have the columns a page orders and searches by, and those of settlement. */
-const requestTables = { deposit: 'deposit_requests', withdrawal: 'withdrawal_requests' } as const;
+export const requestTables = { deposit: 'deposit_requests', withdrawal: 'withdrawal_requests' } as const;
 
 type LiquidityRequestTable = (typeof requestTables)[LiquidityRequestKind];
 
@@ -38,12 +46,18 @@ export const requestPreparationColumns = [
   recordedColumn,
 ] as const;
 
-/** Whether Canton recorded the request, its stored result and where the return of its funds stands. */
+/**
+ * Whether Canton recorded the request, its stored result, where the return of its funds stands and, until its retry
+ * time, why the settlement dry run deferred it. A request past its retry time is queued again.
+ */
 export const requestStateColumns = [
   recordedColumn,
   'settlement_result as settlementResult',
   sql<boolean>`return_funds_after is not null`.as('returningFunds'),
   'fund_return_failures as fundReturnFailures',
+  'deferral_reason as deferralReason',
+  sql<string | null>`case when deferred_until > now() then deferred_until end`.as('deferredUntil'),
+  'settlement_deferrals as deferrals',
 ] as const;
 
 export interface RequestStateRow {
@@ -51,6 +65,9 @@ export interface RequestStateRow {
   settlementResult: RequestSettlementResult | null;
   returningFunds: boolean;
   fundReturnFailures: number;
+  deferralReason: string | null;
+  deferredUntil: string | null;
+  deferrals: number;
 }
 
 /** The failed fund returns after which the backend gives up and the trader withdraws the funds past the deadline. */
@@ -76,8 +93,14 @@ function toRequestResult({
   settlementResult,
   returningFunds,
   fundReturnFailures,
+  deferralReason,
+  deferredUntil,
+  deferrals,
 }: RequestStateRow): LiquidityRequestResult {
-  if (!settlementResult) return { outcome: 'queued' };
+  if (!settlementResult) {
+    if (deferralReason === null || deferredUntil === null) return { outcome: 'queued' };
+    return { outcome: 'deferred', cause: deferralReason, deferrals, retryAt: toIsoInstant(deferredUntil) };
+  }
   if (settlementResult.outcome === 'settled') {
     const { baseAmount, quoteAmount, lpAmount, settledAt } = settlementResult;
     return { outcome: 'settled', baseAmount, quoteAmount, lpAmount, settledAt };
@@ -256,6 +279,8 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
         .selectFrom(requests)
         .leftJoin('settlements as s', (join) => join.onRef('s.pool_id', '=', 'r.pool_id').on('s.result', 'is', null))
         .where('r.confirmation', 'is not', null)
+        // An open attempt keeps all its requests; without one, a deferred request waits for its retry time.
+        .where((eb) => eb.or([eb('s.command_id', 'is not', null), isRetryDue('r')]))
         // With an open attempt, resume its request. With none, both IDs must be null.
         .whereRef('r.settlement_id', 'is not distinct from', 's.command_id')
         // Without one, an older recorded request of another kind settles first.
@@ -272,6 +297,7 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
                       .whereRef('o.pool_id', '=', 'r.pool_id')
                       .where('o.confirmation', 'is not', null)
                       .where('o.settlement_id', 'is', null)
+                      .where(isRetryDue('o'))
                       .where(sql<boolean>`(o.created_at, o.id) < (r.created_at, r.id)`),
                   ),
                 ),
@@ -282,14 +308,24 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
     );
   }
 
-  /** The open attempt of the pool with its requests, or the next requests of the queue without one. */
-  async function findNextSettlement(db: Db, poolId: string) {
+  /**
+   * The open attempt of the pool with its requests, or the next requests of the queue without one. After selected
+   * requests, only later ones, so the attempt keeps the order the queue reloads it in.
+   */
+  async function findNextSettlement(db: Db, poolId: string, selected: readonly KindSettlementRequest<K>[] = []) {
+    const lastSelectedId = selected.at(-1)?.preparation.requestId;
     const rows = await selectUnsettledRequests(db)
       .select(['r.preparation', 'r.confirmation', 's.command_id', 's.operator_party', 's.begin_offset'])
       .where('r.pool_id', '=', poolId)
+      // Compared in the database, which keeps the microseconds of `created_at`.
+      .$if(lastSelectedId !== undefined, (query) =>
+        query.where(
+          sql<boolean>`(r.created_at, r.id) > (select created_at, id from ${sql.table(table)} where id = ${lastSelectedId})`,
+        ),
+      )
       .orderBy('r.created_at')
       .orderBy('r.id')
-      .limit(MAX_SETTLEMENT_ATTEMPT_SIZE)
+      .limit(MAX_SETTLEMENT_ATTEMPT_SIZE - selected.length)
       .$narrowType<{ confirmation: NotNull }>()
       .execute();
     const [first] = rows;
@@ -362,6 +398,11 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
     insertSettlement: insertRequestSettlement,
     saveSettlementOffset,
     saveSettlementResult: saveRequestSettlementResult,
+    deferRequests: (db, skipped) =>
+      deferSkippedRequests(db, table, skipped, (request) => ({
+        requestId: request.preparation.requestId,
+        deadline: getRequestDeadline(request),
+      })),
   };
 }
 

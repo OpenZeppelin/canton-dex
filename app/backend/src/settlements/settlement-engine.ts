@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { HistoryScan } from '../canton/history.js';
 import type { Db } from '../platform/database.js';
+import type { DryRunSkip } from './dry-run.js';
 import { runWithSettlementPoolLock } from './store.js';
 
 /** One command ID under which the operator settles up to a ledger-capped number of requests of one pool. */
@@ -24,6 +25,13 @@ export type SettlementSubmission<Result> =
 export interface SettlementLedger<Request, Result> {
   loadOperator(): Promise<string>;
   loadLedgerEnd(): Promise<number>;
+  /**
+   * Reads the pool's current state once and returns an off-ledger dry run that lists the skips. Each call continues from
+   * the state the requests of earlier calls left.
+   */
+  loadSettlementDryRun(
+    attempt: SettlementAttempt<Request>,
+  ): Promise<(requests: readonly Request[]) => DryRunSkip<Request>[]>;
   findSettlement(attempt: SettlementAttempt<Request>): Promise<HistoryScan<Result>>;
   submitSettlement(attempt: SettlementAttempt<Request>): Promise<SettlementSubmission<Result>>;
 }
@@ -37,10 +45,23 @@ interface PendingSettlement<Request> {
 
 export interface SettlementStore<Request, Result> {
   listUnsettledPools(db: Db): Promise<{ poolId: string }[]>;
-  findNextSettlement(db: Db, poolId: string): Promise<PendingSettlement<Request> | undefined>;
+  /**
+   * Returns the requests after the last selected one, at most as many as the attempt still has room for, so the attempt
+   * keeps the order the queue reloads it in.
+   */
+  findNextSettlement(
+    db: Db,
+    poolId: string,
+    selected?: readonly Request[],
+  ): Promise<PendingSettlement<Request> | undefined>;
   insertSettlement(db: Db, attempt: SettlementAttempt<Request>): Promise<void>;
   saveSettlementOffset(db: Db, commandId: string, offset: number): Promise<void>;
   saveSettlementResult(db: Db, attempt: SettlementAttempt<Request>, result: Result): Promise<void>;
+  /**
+   * Defers the skipped requests that may still settle later and returns those it deferred, as the objects it was given.
+   * The others go to the pool.
+   */
+  deferRequests(db: Db, skipped: readonly DryRunSkip<Request>[]): Promise<Request[]>;
 }
 
 /** Each poll can start work on new pools while earlier submissions are still in flight. */
@@ -60,7 +81,23 @@ export function createSettlementEngine<Request, Result>(
       operator: pending.operator ?? (await ledger.loadOperator()),
       beginOffset: pending.beginOffset ?? (await ledger.loadLedgerEnd()),
     };
-    if (pending.commandId === null) await store.insertSettlement(connection, attempt);
+    if (pending.commandId === null) {
+      // Only a new attempt leaves out the requests the dry run defers: an open one may already be on ledger. The queue
+      // then fills their places with later requests only, so a restart reloads the attempt in the order it was sent, and
+      // the dry run checks the new requests from the state the selected ones leave.
+      const dryRun = await ledger.loadSettlementDryRun(attempt);
+      const selected: Request[] = [];
+      let next = attempt.requests;
+      while (next.length > 0) {
+        const deferred = await store.deferRequests(connection, dryRun(next));
+        selected.push(...next.filter((request) => !deferred.includes(request)));
+        next =
+          deferred.length > 0 ? ((await store.findNextSettlement(connection, poolId, selected))?.requests ?? []) : [];
+      }
+      if (selected.length === 0) return;
+      attempt.requests = selected;
+      await store.insertSettlement(connection, attempt);
+    }
     const history = await ledger.findSettlement(attempt);
     if (history.outcome === 'incomplete') return;
     if (history.outcome === 'found') {
