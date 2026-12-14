@@ -8,13 +8,13 @@ import {
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
-import { ledgerApiUrl, operatorCredentials } from '../platform/config.js';
+import { configuredSynchronizerId, ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { Ledger, listServiceUserRights, type Contract, type Template } from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
 import { loadPausedPoolIds } from './store.js';
-import { requireObject, requireText } from '../canton/helpers.js';
+import { createCachedLoader, requireObject, requireText } from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
@@ -113,6 +113,16 @@ function toPoolSummary(
     paused: pausedPoolIds.has(poolId),
   };
 }
+
+/** The venue's one synchronizer: the configured one, or else the only one the operator's participant is connected to. */
+export const loadSynchronizerId = createCachedLoader(async () => {
+  if (configuredSynchronizerId) return configuredSynchronizerId;
+  const synchronizers = await operatorLedger.api.listConnectedSynchronizers({
+    party: await operatorLedger.loadPrimaryParty(),
+  });
+  if (synchronizers.length !== 1) throw new HttpError(503, 'Expected exactly one venue synchronizer');
+  return requireText(synchronizers[0]?.synchronizerId);
+});
 
 /** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
 export async function loadVenueDvv(operator: string): Promise<string | null> {

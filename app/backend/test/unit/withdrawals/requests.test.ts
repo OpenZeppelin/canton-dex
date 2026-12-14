@@ -9,7 +9,7 @@ import {
 import { status as grpcStatus } from '@grpc/grpc-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
-import { synchronizerId } from '../../../src/platform/config.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { withdrawalLedger } from '../../../src/withdrawals/withdrawal-ledger.js';
 import * as fixture from '../../deposit-fixture.js';
 import { queued } from '../../settlement-fixture.js';

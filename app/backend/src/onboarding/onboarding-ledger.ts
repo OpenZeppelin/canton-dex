@@ -9,11 +9,10 @@ import {
   listServiceUserRights,
   type Transaction,
 } from '../canton/ledger.js';
-import { synchronizerId } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import type { StoredPartyChallenge } from '../platform/database.js';
 import { loadPackages, type Packages } from '../venue/packages.js';
-import { listDelegatedPools, operatorLedger, isReviewTransferred } from '../venue/pools.js';
+import { listDelegatedPools, operatorLedger, isReviewTransferred, loadSynchronizerId } from '../venue/pools.js';
 import {
   createDuplicatePoolError,
   createOperatorUnavailableError,
@@ -41,7 +40,7 @@ export interface IssuanceRequest {
 
 export interface OnboardingLedger {
   readonly pingTemplateId: string;
-  readonly synchronizerId: string;
+  loadSynchronizerId(): Promise<string>;
   isReviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
   loadPingContext(): Promise<Pick<StoredPartyChallenge, 'operator' | 'beginOffset'>>;
   admitParty(
@@ -153,7 +152,7 @@ async function requirePingPackage() {
 
 export const onboardingLedger: OnboardingLedger = {
   pingTemplateId,
-  synchronizerId,
+  loadSynchronizerId,
   isReviewTransferred,
   async loadPingContext() {
     const operator = await operatorLedger.loadPrimaryParty();
@@ -165,7 +164,7 @@ export const onboardingLedger: OnboardingLedger = {
     const unavailable = new HttpError(503, 'The service cannot read the operator’s Ping history');
     const result = await findPing(operatorLedger, {
       ...createPingArguments(challenge.partyId, challenge.operator, challenge.nonce),
-      synchronizerId,
+      synchronizerId: await loadSynchronizerId(),
       afterOffset: challenge.beginOffset,
       recordedThrough: challenge.expiresAt,
     }).catch(() => {

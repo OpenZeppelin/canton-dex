@@ -23,7 +23,7 @@ import {
   type WithdrawalQuote,
 } from '@canton-dex/shared';
 import { expect } from 'vitest';
-import { synchronizerId } from '../backend/src/platform/config.js';
+import { loadSynchronizerId } from '../backend/src/venue/pools.js';
 import {
   approveTrader,
   createScenarioFunding,
@@ -70,7 +70,7 @@ export async function allocateCip103Party(trader: Session) {
     partyIdHint: createUniqueHint(),
     identityProviderId: realm,
     userId,
-    synchronizerId,
+    synchronizerId: await loadSynchronizerId(),
   });
   return partyDetails.party;
 }

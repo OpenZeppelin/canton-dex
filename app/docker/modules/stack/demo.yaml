@@ -12,7 +12,7 @@ services:
       - ./docker/modules/keycloak/env/app-provider/on/oauth2.env
     environment:
       DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
-      DEX_SYNCHRONIZER_ID: ${DEX_SYNCHRONIZER_ID}
+      DEX_SYNCHRONIZER_ID: ${DEX_SYNCHRONIZER_ID:-}
       DEX_DATABASE_HOST: database
       DEX_DATABASE_PORT: "${DEX_DATABASE_INTERNAL_PORT}"
       DEX_DATABASE_NAME: ${DEX_DATABASE_NAME}

@@ -63,8 +63,8 @@ export const operatorCredentials = {
   clientId: requireEnv('DEX_OPERATOR_CLIENT_ID'),
   clientSecret: requireEnv('DEX_OPERATOR_CLIENT_SECRET'),
 };
-/** The one synchronizer of the venue and its traders: the logical ID of this network's Global Synchronizer. */
-export const synchronizerId = requireEnv('DEX_SYNCHRONIZER_ID');
+/** The logical ID of this network's Global Synchronizer. Unset, the venue uses the one its participant is connected to. */
+export const configuredSynchronizerId = process.env.DEX_SYNCHRONIZER_ID || undefined;
 export const contractDarPath = fileURLToPath(new URL(requireEnv('DEX_CONTRACT_DAR'), appDirectory));
 /** Set on development networks only. Without it the venue has no test-token faucet. */
 export const faucetDarPath =

@@ -1,5 +1,5 @@
 import { REQUEST_LIQUIDITY_DEPOSIT_CHOICE } from '@canton-dex/shared';
-import { afterEach, assert, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, assert, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
 import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import type { SigningParty } from '../../../src/liquidity-requests/request-ledger.js';
@@ -14,6 +14,9 @@ const { allocations, createDepositHolding, depositTerms } = fixture;
 const trader = { accessToken: 'trader-token' } as Caller;
 const party = { wallet: 'cip103', partyId: 'trader', synchronizerId: 'sync' } as const;
 const registeredParty = { ...party, wallet: 'snap', publicKey: 'key' } as const;
+beforeEach(() => {
+  vi.spyOn(venue, 'loadSynchronizerId').mockResolvedValue('sync');
+});
 afterEach(() => vi.restoreAllMocks());
 
 async function prepareDeposit(signer: SigningParty = party) {

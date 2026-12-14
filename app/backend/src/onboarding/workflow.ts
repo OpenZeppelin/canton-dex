@@ -82,11 +82,20 @@ const createReplacedChallengeError = (options?: ErrorOptions) =>
 const createExpiredChallengeError = () =>
   new HttpError(409, 'The link request expired. Link the party again.', 'PARTY_CHALLENGE_EXPIRED');
 
-function toPublicChallenge(
+async function toPublicChallenge(
   { partyId, operator, nonce, expiresAt, preparationId }: NonNullable<ReturnType<typeof store.parseChallenge>>,
-  { pingTemplateId: templateId, synchronizerId }: OnboardingLedger,
-): PartyChallenge {
-  return { partyId, operator, synchronizerId, templateId, challenge: nonce, expiresAt, preparationId };
+  ledger: OnboardingLedger,
+): Promise<PartyChallenge> {
+  const synchronizerId = await ledger.loadSynchronizerId();
+  return {
+    partyId,
+    operator,
+    synchronizerId,
+    templateId: ledger.pingTemplateId,
+    challenge: nonce,
+    expiresAt,
+    preparationId,
+  };
 }
 
 async function admitOrReopenReview(
@@ -118,7 +127,7 @@ export async function challengeParty(
   if (prior?.partyId === partyId && !isPreparationExpired(prior.expiresAt)) {
     try {
       await admitOrReopenReview(services, row, prior, review.approvedPoolIds);
-      return toPublicChallenge(prior, ledger);
+      return await toPublicChallenge(prior, ledger);
     } catch (error) {
       if (!(error instanceof HttpError) || error.code !== 'PARTY_CHALLENGE_REPLACED') throw error;
     }
@@ -193,7 +202,7 @@ export async function discardPartyChallenge(
     (await store.discardPartyChallenge(db, accountId, id, preparationId)) ??
     (await store.selectOwnOnboarding(db, accountId, id).executeTakeFirstOrThrow(NotFound));
   const proof = row.party_status === 'PREPARED' && store.parseChallenge(row);
-  return store.toOnboarding(row, proof ? toPublicChallenge(proof, ledger) : null);
+  return store.toOnboarding(row, proof ? await toPublicChallenge(proof, ledger) : null);
 }
 
 export async function retryIssuance(
@@ -374,7 +383,7 @@ export async function loadOwnOnboarding(
   if (!row && id !== undefined) throw new NotFound();
   if (row?.party_status === 'PREPARED') {
     const proof = store.parseChallenge(row);
-    if (proof) return store.toOnboarding(row, toPublicChallenge(proof, services.ledger));
+    if (proof) return store.toOnboarding(row, await toPublicChallenge(proof, services.ledger));
   }
   return row ? reconcileOnboarding(services, trader, row) : null;
 }

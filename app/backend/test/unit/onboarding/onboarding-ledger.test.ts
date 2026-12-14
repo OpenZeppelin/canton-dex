@@ -10,7 +10,7 @@ import * as topology from '../../../src/onboarding/party-topology.js';
 import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
-import { synchronizerId } from '../../../src/platform/config.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { createActAs, createReadAs } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
@@ -99,6 +99,7 @@ const expectedIssuance = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(catalogue, 'loadSynchronizerId').mockResolvedValue(synchronizerId);
   vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue(venueTemplates);
 });
 
@@ -429,7 +430,7 @@ describe('proving a venue-hosted party', () => {
     expect(registered).toHaveBeenCalledExactlyOnceWith(catalogue.operatorLedger.api, ping.pingPackageId);
 
     await expect(admit()).resolves.toBe('venue');
-    expect(lookup).toHaveBeenCalledWith(TRADER);
+    expect(lookup).toHaveBeenCalledWith(TRADER, synchronizerId);
     registered.mockResolvedValue(false);
     await expect(onboardingLedger.loadPingContext()).rejects.toMatchObject({
       status: 503,

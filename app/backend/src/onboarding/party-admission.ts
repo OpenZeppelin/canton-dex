@@ -3,10 +3,9 @@ import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-l
 import { listMissingVettedPackages, loadParticipantId } from '../canton/external-parties.js';
 import { findActiveContractPackageId } from '../canton/ledger.js';
 import { pingPackageId } from '../canton/ping.js';
-import { synchronizerId } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import { listDeployedDarPackages, loadPackages, getRegistryFactoryPackages } from '../venue/packages.js';
-import { listDelegatedPools, operatorLedger } from '../venue/pools.js';
+import { listDelegatedPools, loadSynchronizerId, operatorLedger } from '../venue/pools.js';
 import { createDuplicatePoolError, createReviewAuthorityChangedError } from './errors.js';
 import { loadEffectiveParty } from './party-topology.js';
 import { requireObject, requireText } from '../canton/helpers.js';
@@ -53,7 +52,11 @@ export async function admitParty(
   operator: string,
   poolIds: readonly string[],
 ): Promise<'venue' | 'remote'> {
-  const [venue, mapping] = await Promise.all([loadParticipantId(operatorLedger.api), loadEffectiveParty(partyId)]);
+  const synchronizerId = await loadSynchronizerId();
+  const [venue, mapping] = await Promise.all([
+    loadParticipantId(operatorLedger.api),
+    loadEffectiveParty(partyId, synchronizerId),
+  ]);
   const active = mapping?.participants.filter(isHostActive) ?? [];
   const { CONFIRMATION, SUBMISSION } = v30.Enums_ParticipantPermission;
   const confirming = active.filter(({ permission }) => permission === CONFIRMATION || permission === SUBMISSION);

@@ -7,7 +7,8 @@ import * as packageManifest from '../../../src/venue/packages.js';
 import * as partyTopology from '../../../src/onboarding/party-topology.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
-import { dexIdentityProviderId, synchronizerId } from '../../../src/platform/config.js';
+import { dexIdentityProviderId } from '../../../src/platform/config.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 import { createFakeLedger, type Routes, createCantonError, createActAs } from '../../ledger-fixture.js';
 import { createRegistration, createWalletKey, createWalletSignature } from '../../topology-fixture.js';
@@ -40,6 +41,7 @@ function connect(traderRoutes: Routes, operatorRoutes: Routes = {}) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(catalogue, 'loadSynchronizerId').mockResolvedValue(synchronizerId);
   vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue({ dexId: DEX_PACKAGE } as packageManifest.Packages);
 });
 
@@ -132,7 +134,7 @@ describe('preparing a party', () => {
       expect(await externalParties.prepare(trader, 'dex_acme', key.publicKey)).toEqual(topology);
       expect(forCaller).toHaveBeenCalledWith(expect.any(String), 'trader-token');
       expect(operatorTransport.get).not.toHaveBeenCalled();
-      expect(absent).toHaveBeenCalledExactlyOnceWith(topology.partyId);
+      expect(absent).toHaveBeenCalledExactlyOnceWith(topology.partyId, synchronizerId);
       expect(traderTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/parties/external/generate-topology', {
         body: {
           synchronizer: synchronizerId,

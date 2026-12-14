@@ -12,9 +12,9 @@ import { createLedgerForCaller, listUserRights } from '../canton/ledger.js';
 import { computeSigningIdentity } from '../canton/party-topology.js';
 import { ensureDexLedgerUser } from '../iam/ledger-user.js';
 import type { Caller } from '../iam/authentication.js';
-import { dexIdentityProviderId, ledgerApiUrl, synchronizerId } from '../platform/config.js';
+import { dexIdentityProviderId, ledgerApiUrl } from '../platform/config.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { operatorLedger } from '../venue/pools.js';
+import { loadSynchronizerId, operatorLedger } from '../venue/pools.js';
 import { loadPackages } from '../venue/packages.js';
 import { loadEffectiveParty, throwTopologyError, verifyEffectiveParty } from './party-topology.js';
 
@@ -44,7 +44,8 @@ export const externalParties = {
     const traderLedger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
     const participant = await loadParticipantId(traderLedger);
     const partyId = formatExternalPartyId(partyHint, signer.fingerprint);
-    if (await loadEffectiveParty(partyId)) {
+    const synchronizerId = await loadSynchronizerId();
+    if (await loadEffectiveParty(partyId, synchronizerId)) {
       throw new HttpError(409, 'This party is already registered on the synchronizer', 'PARTY_ALREADY_EXISTS');
     }
     return generatePartyTopology(traderLedger, synchronizerId, partyHint, signer.algorithm, {
@@ -60,7 +61,7 @@ export const externalParties = {
     try {
       await allocateExternalParty(
         () => createLedgerForCaller(ledgerApiUrl, trader.accessToken),
-        synchronizerId,
+        await loadSynchronizerId(),
         party,
         signature,
         trader.account.subject,
@@ -84,8 +85,9 @@ export const externalParties = {
    */
   async isRegistered(trader: Caller, party: PartyTopology): Promise<boolean> {
     const traderLedger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
+    const synchronizerId = await loadSynchronizerId();
     const [mapping, rights] = await Promise.all([
-      loadEffectiveParty(party.partyId),
+      loadEffectiveParty(party.partyId, synchronizerId),
       listUserRights(traderLedger, trader.account.subject),
     ]);
     if (rights.some(({ kind }) => kind && ('IdentityProviderAdmin' in kind || 'ParticipantAdmin' in kind)))

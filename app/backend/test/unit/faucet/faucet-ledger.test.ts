@@ -5,7 +5,7 @@ import type { Contract, LedgerApi, Transaction } from '../../../src/canton/ledge
 import * as packageManifest from '../../../src/faucet/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
-import { synchronizerId } from '../../../src/platform/config.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { faucetTemplates } from '../../faucet-fixture.js';
 import { createContract } from '../../ledger-fixture.js';
 import { createRegistration, createWalletKey } from '../../topology-fixture.js';
@@ -68,6 +68,7 @@ async function loadFaucet(recipient?: typeof asTrader): Promise<Faucet> {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(catalogue, 'loadSynchronizerId').mockResolvedValue(synchronizerId);
   vi.spyOn(packageManifest, 'loadFaucetPackages').mockResolvedValue(faucetTemplates);
 });
 

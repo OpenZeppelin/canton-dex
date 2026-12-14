@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Faucet } from '../../../src/faucet/faucet-ledger.js';
 import { HttpError } from '../../../src/platform/errors.js';
 import { faucetTemplates } from '../../faucet-fixture.js';
+import { venueSynchronizerId } from '../../venue-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
 const BASE = { instrumentId: 'BASE', decimals: 6, defaultAmount: '1000', maxAmount: '100000' };
@@ -426,7 +427,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     expect(prepared).toMatchObject({
       partyId,
       amounts,
-      synchronizerId: faucet.synchronizerId,
+      synchronizerId: venueSynchronizerId,
       grantContractId: 'grant-contract',
       registry: { createdEventBlob: 'blob' },
     });

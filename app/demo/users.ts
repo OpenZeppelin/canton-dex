@@ -8,8 +8,9 @@ import { findOrCreateAccount } from '../backend/src/iam/store.js';
 import { onboardingLedger } from '../backend/src/onboarding/onboarding-ledger.js';
 import * as store from '../backend/src/onboarding/store.js';
 import { retryIssuance } from '../backend/src/onboarding/workflow.js';
-import { dexIdentityProviderId, keycloakIssuer, requireEnv, synchronizerId } from '../backend/src/platform/config.js';
+import { dexIdentityProviderId, keycloakIssuer, requireEnv } from '../backend/src/platform/config.js';
 import type { Db } from '../backend/src/platform/database.js';
+import { loadSynchronizerId } from '../backend/src/venue/pools.js';
 import { ensureDemoLogin, type keycloakAdmin } from './identities.js';
 
 interface DemoUsers {
@@ -30,7 +31,12 @@ async function ensureDemoParty(administrator: Ledger, partyHint: string, subject
   const query = { 'identity-provider-id': identityProviderId, 'filter-party': partyId };
   const localMetadata = { annotations: { [owner]: subject } };
   const { partyDetails } = await administrator.api.get('/v2/parties', { query });
-  const body = { partyIdHint: partyHint, identityProviderId, synchronizerId, localMetadata };
+  const body = {
+    partyIdHint: partyHint,
+    identityProviderId,
+    synchronizerId: await loadSynchronizerId(),
+    localMetadata,
+  };
   const party =
     partyDetails.find(({ party }) => party === partyId) ??
     (await administrator.api.post('/v2/parties', { body })).partyDetails;

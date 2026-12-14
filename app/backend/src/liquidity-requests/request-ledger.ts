@@ -21,10 +21,10 @@ import {
   type Transaction,
 } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
-import { ledgerApiUrl, synchronizerId } from '../platform/config.js';
+import { ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import { loadPackages } from '../venue/packages.js';
-import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
+import { listVenueContracts, loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 
 /** The trader holds no single available holding that covers the amount of the request kind. */
 export const createHoldingMissing = (kind: LiquidityRequestKind, amount: string, instrumentId: string) =>
@@ -122,7 +122,7 @@ async function loadRequestCommand(party: SigningParty, pool: RequestPool): Promi
   );
   return {
     partyId: party.partyId,
-    synchronizerId,
+    synchronizerId: await loadSynchronizerId(),
     grantTemplateId: pool.grant.templateId,
     grantContractId: pool.grant.contractId,
     disclosedContracts: [...[pool.grant, pool.pool, pool.config].map(toDisclosedContract), ...factories],
@@ -157,7 +157,7 @@ async function prepareSnapRequest(
   const expiresAt = new Date(Math.min(Date.now() + signingWindowMs, Date.parse(settlementDeadline))).toISOString();
   const snap = await prepareSubmission(
     api,
-    synchronizerId,
+    command.synchronizerId,
     party,
     [exercise],
     command.disclosedContracts,
@@ -245,5 +245,6 @@ export const requestLedger = {
     prepared: string,
     signature: string,
   ) => executeSubmission(createLedgerForCaller(ledgerApiUrl, trader.accessToken), party, prepared, signature),
-  isRecordTimePast: (deadline: string) => isRecordTimePast(operatorLedger.api, synchronizerId, deadline),
+  isRecordTimePast: async (deadline: string) =>
+    isRecordTimePast(operatorLedger.api, await loadSynchronizerId(), deadline),
 };

@@ -12,7 +12,7 @@ import { status as grpcStatus } from '@grpc/grpc-js';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
-import { synchronizerId } from '../../../src/platform/config.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import { savePoolPause } from '../../../src/venue/store.js';
 import * as fixture from '../../deposit-fixture.js';

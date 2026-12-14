@@ -15,8 +15,8 @@ import {
   type Contract,
 } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
-import { ledgerApiUrl, synchronizerId } from '../platform/config.js';
-import { operatorLedger, loadVenueDvv } from '../venue/pools.js';
+import { ledgerApiUrl } from '../platform/config.js';
+import { operatorLedger, loadSynchronizerId, loadVenueDvv } from '../venue/pools.js';
 import { loadFaucetPackages, type FaucetPackages } from './packages.js';
 import { requireList, requireObject, requireText, parseDecimal } from '../canton/helpers.js';
 
@@ -44,8 +44,8 @@ export interface Faucet {
  * trader, and the ledger is the faucet's only store.
  */
 export const faucetLedger = {
-  /** The synchronizer a CIP-0103 wallet submits its claim to. */
-  synchronizerId,
+  /** Loads the synchronizer a CIP-0103 wallet submits its claim to. */
+  loadSynchronizerId,
 
   /**
    * Reads the faucet the DVV approved for this operator. With a recipient it adds that party's
@@ -136,11 +136,11 @@ export const faucetLedger = {
    * disclosed, since the trader is not one of its stakeholders. Returns the transaction and the
    * base64 hash the wallet signs. The participant refuses the transaction after `expiresAt`.
    */
-  prepareClaim(trader: Caller, party: PartyTopology, faucet: Faucet, grantCid: string, expiresAt: string) {
+  async prepareClaim(trader: Caller, party: PartyTopology, faucet: Faucet, grantCid: string, expiresAt: string) {
     const claim = createExerciseCommand(faucet.templates.grant, grantCid, FAUCET_CLAIM_CHOICE, {});
     return prepareSubmission(
       createLedgerForCaller(ledgerApiUrl, trader.accessToken),
-      synchronizerId,
+      await loadSynchronizerId(),
       party,
       [claim],
       [faucet.rules],

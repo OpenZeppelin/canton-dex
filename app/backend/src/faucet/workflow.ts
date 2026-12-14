@@ -128,7 +128,7 @@ export async function prepareWalletGrant(
     grantId,
     amounts,
     partyId,
-    synchronizerId: ledger.synchronizerId,
+    synchronizerId: await ledger.loadSynchronizerId(),
     grantContractId: grantCid,
     grantTemplateId: faucet.templates.grant.id,
     registry: { templateId, contractId, createdEventBlob },

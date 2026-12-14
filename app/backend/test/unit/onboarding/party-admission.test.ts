@@ -1,5 +1,5 @@
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as parties from '../../../src/canton/external-parties.js';
 import * as ledger from '../../../src/canton/ledger.js';
 import { pingPackageId } from '../../../src/canton/ping.js';
@@ -7,7 +7,11 @@ import { admitParty } from '../../../src/onboarding/party-admission.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
 import * as manifests from '../../../src/venue/packages.js';
 import * as venue from '../../../src/venue/pools.js';
-import { synchronizerId } from '../../../src/platform/config.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
+
+beforeEach(() => {
+  vi.spyOn(venue, 'loadSynchronizerId').mockResolvedValue(synchronizerId);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -53,7 +57,7 @@ it('keeps a party hosted only at the venue on the local path', async () => {
     v30.PartyToParticipant.create({ participants: [createHost('venue')], threshold: 1 }),
   );
   await expect(check()).resolves.toBe('venue');
-  expect(lookup).toHaveBeenCalledWith(trader);
+  expect(lookup).toHaveBeenCalledWith(trader, synchronizerId);
   expect(catalogue).not.toHaveBeenCalled();
 });
 
