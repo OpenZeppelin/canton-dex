@@ -9,6 +9,7 @@ import type {
   SwapTerms,
 } from '@canton-dex/client';
 import { toSwapRecoveryCommandId, toSwapSettlementId } from '@canton-dex/shared';
+import { signer } from './onboarding';
 
 export const swapTerms: SwapTerms = {
   requestId: '6f39b35d-2852-480f-a329-376411350d3e',
@@ -124,5 +125,6 @@ export async function createSwapRecoveryPreparationForTest(
     ...recovery,
     commandId: await toSwapRecoveryCommandId(recovery.disclosedContract.contractId),
     snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: '2026-12-09T12:10:00.000Z' },
+    signerFingerprint: signer.fingerprint,
   };
 }

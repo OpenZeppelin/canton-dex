@@ -203,6 +203,8 @@ export interface SwapRecovery extends SwapRecoveryQuery {
 export interface SwapRecoveryPreparation extends SwapRecovery {
   commandId: `withdraw-swap-${string}`;
   snap: requests.SnapPreparation;
+  /** The fingerprint of the owner's active signing key, which the Snap key must match. */
+  signerFingerprint: string;
 }
 
 /** Checks the venue's recovery against the listed swap and returns the allocation to withdraw. */

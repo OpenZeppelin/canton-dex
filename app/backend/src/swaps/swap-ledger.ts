@@ -13,7 +13,7 @@ import {
 } from '../canton/helpers.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import { createLedgerForCaller, findActiveContractEvent, type Command } from '../canton/ledger.js';
-import { verifyWalletSignature } from '../canton/party-topology.js';
+import { computeSigningIdentity, verifyWalletSignature } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
 import {
   getFactoryCids,
@@ -123,7 +123,8 @@ export async function loadRecoverySigner(partyId: string) {
   });
   const key = mapping && getSingleProtocolSigningKey(mapping);
   if (!key) throw new HttpError(409, 'The allocation owner has no single active protocol signing key');
-  return { partyId, publicKey: Buffer.from(key).toString('base64') };
+  const publicKey = Buffer.from(key).toString('base64');
+  return { partyId, publicKey, fingerprint: (await computeSigningIdentity(publicKey)).fingerprint };
 }
 
 export async function findRecoveryAllocation(cid: string, disclose: boolean, knownDvv?: string) {

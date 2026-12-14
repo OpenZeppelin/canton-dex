@@ -545,6 +545,17 @@ it('withdraws with the chosen Snap key and applies confirmation directly from su
   expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledOnce();
 });
 
+it('stops a Snap withdrawal signed with another key before sending it to the venue', async () => {
+  const { client, snapWallet } = await renderSnapActivity(lockedSwap);
+  snapWallet.signSwapRecovery.mockResolvedValueOnce({ signature: 'signature', fingerprint: '1220other' });
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Wallet key index' }), { target: { value: '1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Withdraw 10 dCBTC' }));
+
+  await screen.findByText('The Snap key at index 1 does not match your registered party.');
+  expect(client.swaps.submitSwapRecovery).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Withdraw 10 dCBTC' })).toBeDefined();
+});
+
 it.each([
   ['the trader rejects the Snap signature', 'sign', 'You rejected the request in MetaMask.'],
   ['the venue does not prepare the withdrawal', 'prepare', 'The allocation is no longer open.'],

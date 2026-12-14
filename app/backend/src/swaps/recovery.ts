@@ -71,11 +71,12 @@ export async function prepareSwapRecovery(
   const leg = await requireOwnSwapLeg(db, trader, query);
   const recovery = await loadRecoveryAllocation(leg, query);
   const { cid, preparation, partyId } = leg;
-  const commandId = await api.toSwapRecoveryCommandId(cid);
+  const [commandId, signer] = await Promise.all([api.toSwapRecoveryCommandId(cid), ledger.loadRecoverySigner(partyId)]);
   const toPreparation = ({ preparedTransaction, hash, expiresAt }: StoredSwapRecoveryPreparation) => ({
     ...recovery,
     commandId,
     snap: { preparedTransaction, hash, expiresAt },
+    signerFingerprint: signer.fingerprint,
     reportedAtMs: Date.now(),
   });
   if (preparation && !api.isPreparationExpired(preparation.expiresAt)) return toPreparation(preparation);

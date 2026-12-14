@@ -14,6 +14,7 @@ import {
   parseSnapKeyIndex,
   poolLoadErrorMessage,
   type SwapLeg,
+  verifySnapFingerprint,
 } from './helpers';
 import { useRequestPages } from './useRequestPages';
 import { SnapKeyIndexField } from './SnapKeyIndexField';
@@ -175,8 +176,10 @@ function SwapActivityItem({
       if (keyIndex === undefined) return;
       const preparation = await client.swaps.prepareSwapRecovery(swap.inputAllocation, leg);
       verifyCurrentWallet();
-      const { signature } = await session.wallet.signSwapRecovery(preparation, swap, leg, swap.partyId, keyIndex);
+      const signed = await session.wallet.signSwapRecovery(preparation, swap, leg, swap.partyId, keyIndex);
+      verifySnapFingerprint(signed.fingerprint, preparation.signerFingerprint, keyIndex);
       verifyCurrentWallet();
+      const { signature } = signed;
       const result = await client.swaps.submitSwapRecovery(preparation, { signature }).catch((cause: unknown) => {
         if (!isRejectedSignature(cause)) markPending('unknown');
         throw cause;

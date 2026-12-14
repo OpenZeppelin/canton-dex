@@ -113,6 +113,7 @@ async function createPreparedSwapRecovery(leg: 'input' | 'output', changes: Chan
     allocationInterfaceId: qualified(allocationInterface),
     disclosedContract: { contractId: allocationCid, templateId: qualified(allocation), createdEventBlob: 'disclosure' },
     snap: { preparedTransaction, hash, expiresAt },
+    signerFingerprint: '1220signer',
   };
 }
 

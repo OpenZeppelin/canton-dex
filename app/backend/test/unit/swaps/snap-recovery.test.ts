@@ -12,6 +12,7 @@ import {
 } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 import { venueSynchronizerId } from '../../venue-fixture.js';
+import { computeSigningIdentity } from '../../../src/canton/party-topology.js';
 
 describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
   const app = useOnboardingApp();
@@ -40,7 +41,8 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
   it('allows the owner to withdraw an expired allocation while the pool is paused', async () => {
     const t = await setupRecovery('snap-recovery-paused');
     await pauseSwapPool(app.db);
-    const { snap } = await t.prepare();
+    const { snap, signerFingerprint } = await t.prepare();
+    expect(signerFingerprint).toBe((await computeSigningIdentity(t.signer.publicKey)).fingerprint);
     const signature = t.signer.signHash(Buffer.from(snap.hash, 'base64'));
     expect((await t.submit(signature)).json()).toMatchObject({ outcome: 'pending' });
     expect(t.execute).toHaveBeenCalledOnce();
