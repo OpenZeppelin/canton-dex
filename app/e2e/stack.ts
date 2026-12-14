@@ -10,17 +10,29 @@ import {
   DexClientError,
   type DexClient,
   type Onboarding,
+  type LiquidityRequestKind,
+  type LiquidityRequestResult,
   type OnboardingDocument,
   type PoolSummary,
 } from '@canton-dex/client';
-import { decimalToUnits, type DepositQuote, type WithdrawalQuote } from '@canton-dex/shared';
+import {
+  decimalToUnits,
+  PREPARED_TRANSACTION_HASHING_SCHEME,
+  unitsToDecimal,
+  type CancelReason,
+  type DepositQuote,
+  type WithdrawalQuote,
+} from '@canton-dex/shared';
 import { verifyPreparedDeposit, verifyPreparedWithdrawal } from '@canton-dex/shared/prepared-request';
 import {
   computeSigningKeyFingerprint,
   verifyPreparedTopology,
   type SigningAlgorithm,
 } from '@canton-dex/shared/topology';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
+import { requireText } from '../backend/src/canton/helpers.js';
+import { toLedgerSignature } from '../backend/src/canton/party-topology.js';
+import { loadVenueSynchronizer, operatorLedger } from '../backend/src/venue/pools.js';
 import { createDemoPoolSpecs, toLpSymbol } from '../demo/pool-catalog.js';
 
 const env = Object.assign(
@@ -38,7 +50,7 @@ function requireSetting(name: string, fallback?: string): string {
 }
 
 const keycloakUrl = `http://keycloak.localhost:${requireSetting('KEYCLOAK_PORT')}`;
-const realm = requireSetting('KEYCLOAK_REALM');
+export const realm = requireSetting('KEYCLOAK_REALM');
 const realmUrl = `${keycloakUrl}/realms/${realm}`;
 const clientId = requireSetting('KEYCLOAK_CLIENT_ID');
 const redirectUri = `http://localhost:${requireSetting('FRONTEND_PORT', requireSetting('FRONTEND_INTERNAL_PORT'))}/`;
@@ -250,6 +262,16 @@ export async function registerFundedTrader(
 
 export type FundedTrader = Awaited<ReturnType<typeof registerFundedTrader>>;
 
+/** What a scenario funds a trader with: a few deposits' worth of the pool's tokens. */
+export const createScenarioFunding = ({ baseSymbol, quoteSymbol }: PoolSummary) => [
+  { instrumentId: baseSymbol, amount: '0.2' },
+  { instrumentId: quoteSymbol, amount: '30000' },
+];
+
+/** A Snap trader approved for the pool and funded for its scenarios. */
+export const registerSnapPoolTrader = (operator: Session, pool: PoolSummary) =>
+  registerFundedTrader(operator, pool.poolId, createScenarioFunding(pool));
+
 /** How long a recorded request takes at most to settle. */
 export const settlementTimeoutMs = 30_000;
 
@@ -276,17 +298,7 @@ export const quoteDeposit = (
 export const quoteWithdrawal = ({ client }: Session, { poolId }: PoolSummary, lpAmount: string) =>
   client.withdrawalRequests.quoteWithdrawal({ poolId, lpAmount, toleranceBps: defaultToleranceBps });
 
-/** Signs and submits the deposit, which Canton records, and returns its request ID. */
-export async function submitSignedDeposit(trader: FundedTrader, quote: DepositQuote) {
-  const requestId = randomUUID();
-  const { signature } = await signDeposit(trader, requestId, quote);
-  await expect(trader.client.depositRequests.submitDeposit(requestId, { signature })).resolves.toMatchObject({
-    outcome: 'confirmed',
-    requestId,
-  });
-  return requestId;
-}
-
+/** Prepares the withdrawal and signs the hash the trader verified, as the web app does with the Snap. */
 export async function signWithdrawal(trader: FundedTrader, requestId: string, quote: WithdrawalQuote) {
   const prepared = await trader.client.withdrawalRequests.prepareWithdrawal(requestId, quote);
   if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap') throw new Error(noSnapPreparationMessage);
@@ -294,16 +306,42 @@ export async function signWithdrawal(trader: FundedTrader, requestId: string, qu
   return { prepared, signature: trader.wallet.sign(Buffer.from(hash).toString('base64')) };
 }
 
-/** Signs and submits the withdrawal, which Canton records, and returns its request ID. */
-export async function submitSignedWithdrawal(trader: FundedTrader, quote: WithdrawalQuote) {
+/**
+ * Signs the deposit and returns its submission, which hands it to Canton and returns the request Canton recorded. A
+ * paused pool prepares no new request, so a scenario signs before the pause and submits after it.
+ */
+export async function signDepositSubmission(trader: FundedTrader, quote: DepositQuote) {
+  const requestId = randomUUID();
+  const { signature } = await signDeposit(trader, requestId, quote);
+  return async (): Promise<SubmittedRequest> => {
+    await expect(trader.client.depositRequests.submitDeposit(requestId, { signature })).resolves.toMatchObject({
+      outcome: 'confirmed',
+      requestId,
+    });
+    return { trader, kind: 'deposit', requestId };
+  };
+}
+
+/** Signs the withdrawal and returns its submission, as `signDepositSubmission` does for a deposit. */
+export async function signWithdrawalSubmission(trader: FundedTrader, quote: WithdrawalQuote) {
   const requestId = randomUUID();
   const { signature } = await signWithdrawal(trader, requestId, quote);
-  await expect(trader.client.withdrawalRequests.submitWithdrawal(requestId, { signature })).resolves.toMatchObject({
-    outcome: 'confirmed',
-    requestId,
-  });
-  return requestId;
+  return async (): Promise<SubmittedRequest> => {
+    await expect(trader.client.withdrawalRequests.submitWithdrawal(requestId, { signature })).resolves.toMatchObject({
+      outcome: 'confirmed',
+      requestId,
+    });
+    return { trader, kind: 'withdrawal', requestId };
+  };
 }
+
+/** Signs and submits the deposit, which Canton records, and returns the request. */
+export const submitSignedDeposit = async (trader: FundedTrader, quote: DepositQuote) =>
+  (await signDepositSubmission(trader, quote))();
+
+/** Signs and submits the withdrawal, which Canton records, and returns the request. */
+export const submitSignedWithdrawal = async (trader: FundedTrader, quote: WithdrawalQuote) =>
+  (await signWithdrawalSubmission(trader, quote))();
 
 /** The session's balances that a request still locks. */
 export const listLockedBalances = async ({ client }: Session) =>
@@ -359,3 +397,122 @@ export async function listActiveContracts(trader: Session, party: string) {
     contractEntry?.JsActiveContract ? [contractEntry.JsActiveContract.createdEvent] : [],
   );
 }
+
+/** A request a scenario submitted, as its trader follows it. */
+export interface SubmittedRequest {
+  trader: Session & { readonly partyId: string };
+  kind: LiquidityRequestKind;
+  requestId: string;
+}
+
+/** The request as its trader reads it. */
+export const loadRequestStatus = ({ trader, kind, requestId }: SubmittedRequest) =>
+  kind === 'deposit'
+    ? trader.client.depositRequests.reconcileDeposit(requestId)
+    : trader.client.withdrawalRequests.reconcileWithdrawal(requestId);
+
+/**
+ * How often a scenario reads the venue while it waits. The backend polls every second, and every scenario shares its
+ * per-address rate limit.
+ */
+const pollIntervalMs = 2_000;
+const waitTimeoutMs = 30_000;
+
+/** Retries the check until it passes or the timeout ends, and returns its value. Concurrent scenarios can use it. */
+export const waitUntil = <T>(check: () => Promise<T>, timeoutMs = waitTimeoutMs) =>
+  vi.waitFor(check, { timeout: timeoutMs, interval: pollIntervalMs });
+
+/** Waits until the request's result has the outcome, and returns that result. */
+export const waitForResult = <O extends LiquidityRequestResult['outcome']>(
+  request: SubmittedRequest,
+  outcome: O,
+  timeoutMs = settlementTimeoutMs,
+) =>
+  waitUntil(async () => {
+    const status = await loadRequestStatus(request);
+    const result = status.outcome === 'confirmed' ? status.result : undefined;
+    if (result?.outcome !== outcome)
+      throw new Error(
+        `The ${request.kind} ${request.requestId} is ${result?.outcome ?? status.outcome}, not ${outcome}`,
+      );
+    // The check passed, which TypeScript cannot narrow by a generic.
+    return result as Extract<LiquidityRequestResult, { outcome: O }>;
+  }, timeoutMs);
+
+/** Waits until the request closed unsettled for the reason and cause given, and its funds are back with the trader. */
+export const waitForFundsReturned = (
+  request: SubmittedRequest,
+  { reason, cause }: { reason: CancelReason; cause: string },
+  timeoutMs = settlementTimeoutMs,
+) =>
+  waitUntil(async () => {
+    expect(await loadRequestStatus(request)).toMatchObject({
+      outcome: 'confirmed',
+      result: { outcome: 'not-settled', reason, cause, funds: 'returned' },
+    });
+  }, timeoutMs);
+
+const TOKEN_ALLOCATION_TEMPLATE = ':OpenZeppelin.Token.Cip112.V1.Allocation:TokenAllocation';
+
+interface AllocationState {
+  state: { settlement: { id: string }; allocation: { nextIterationFunding: Record<string, string> | null } };
+}
+
+/**
+ * The request's allocation of the instrument, as the trader's party sees it: its settlement names the request and its
+ * funding names the instrument.
+ */
+export async function requireRequestAllocation({ trader, kind, requestId }: SubmittedRequest, instrumentId: string) {
+  const allocation = (await listActiveContracts(trader, trader.partyId)).find(({ templateId, createArgument }) => {
+    if (!templateId.endsWith(TOKEN_ALLOCATION_TEMPLATE)) return false;
+    const { settlement, allocation } = (createArgument as unknown as AllocationState).state;
+    return settlement.id.startsWith(`${kind}:${requestId}:`) && instrumentId in (allocation.nextIterationFunding ?? {});
+  });
+  if (!allocation) throw new Error(`The ${kind} ${requestId} locked no ${instrumentId} allocation`);
+  return allocation;
+}
+
+/** Executes a transaction prepared for the trader's party with the trader's signature over its hash. */
+export async function executePreparedSnapTransaction(
+  trader: FundedTrader,
+  preparedTransaction: string,
+  signature: string,
+) {
+  await requestLedger(trader, '/v2/interactive-submission/executeAndWait', {
+    preparedTransaction,
+    partySignatures: {
+      signatures: [
+        {
+          party: trader.partyId,
+          signatures: [toLedgerSignature(trader.wallet.algorithm, signature, trader.wallet.fingerprint)],
+        },
+      ],
+    },
+    deduplicationPeriod: { Empty: {} },
+    submissionId: randomUUID(),
+    hashingSchemeVersion: PREPARED_TRANSACTION_HASHING_SCHEME,
+  });
+}
+
+/** Prepares the commands for the trader's party on the venue synchronizer, signs the hash with the trader's key and executes them. */
+export async function executeCommandsWithSnapKey(trader: FundedTrader, commands: readonly object[]) {
+  const { preparedTransaction, preparedTransactionHash } = await requestLedger<{
+    preparedTransaction: string;
+    preparedTransactionHash: string;
+  }>(trader, '/v2/interactive-submission/prepare', {
+    userId: trader.subject,
+    commandId: randomUUID(),
+    actAs: [trader.partyId],
+    synchronizerId: await loadVenueSynchronizer(await operatorLedger.loadPrimaryParty()),
+    packageIdSelectionPreference: [],
+    disclosedContracts: [],
+    hashingSchemeVersion: PREPARED_TRANSACTION_HASHING_SCHEME,
+    commands,
+  });
+  await executePreparedSnapTransaction(trader, preparedTransaction, trader.wallet.sign(preparedTransactionHash));
+}
+
+/** Decimal text as integer units, for comparing amounts. */
+export const toUnits = (amount: unknown) => decimalToUnits(requireText(amount));
+export const addAmounts = (left: string, right: string) => unitsToDecimal(toUnits(left) + toUnits(right));
+export const subtractAmounts = (left: string, right: string) => unitsToDecimal(toUnits(left) - toUnits(right));

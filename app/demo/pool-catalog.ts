@@ -13,6 +13,9 @@ export const demoQuoteInstrumentId = 'cUSDC';
 /** The LP instrument the pool factory issues for a pool. */
 export const toLpSymbol = (poolId: string): `lp:${string}` => `lp:${poolId}`;
 
+/** The registry account the pool factory opens for a pool's reserves. */
+export const toPoolAccountId = (poolId: string): `pool:${string}` => `pool:${poolId}`;
+
 export function createDemoPoolSpecs(prefix: string) {
   return demoReserves.map((reserves) => ({
     poolId: `${prefix}:${reserves.baseInstrumentId}-${demoQuoteInstrumentId}`,
