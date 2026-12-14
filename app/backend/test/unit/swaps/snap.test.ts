@@ -2,7 +2,7 @@ import type { SnapSwapPreparation } from '@canton-dex/shared';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import { describe, expect, it, vi } from 'vitest';
 import { createDepositHolding, depositPoolId as poolId, mockDepositVenue } from '../../deposit-fixture.js';
-import { createSwapRequestRow, createSwapTerms, mockSnapLedger } from '../../swap-fixture.js';
+import { createSwapRequestRow, createSwapTerms, mockSnapLedger, pauseSwapPool } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 describe.skipIf(!hasDatabase)('Snap swap requests', () => {
@@ -21,6 +21,22 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
       app.db.insertInto('swap_requests').values(createSwapRequestRow(signed, signer.partyId)).execute();
     return { ...mockSnapLedger(signer.partyId), signer, terms, prepare, submit, status, record };
   }
+
+  it('blocks first preparations during a pause and accepts an already prepared swap', async () => {
+    const subject = 'swap-paused-snap';
+    const t = await setupSwap(subject);
+    const prepared = (await t.prepare()).json<SnapSwapPreparation>();
+    const signature = t.signer.signHash(Buffer.from(prepared.snap.hash, 'base64'));
+    await pauseSwapPool(app.db);
+    const terms = createSwapTerms({ settlementDeadline: t.terms.settlementDeadline });
+    const path = `/v1/swap-requests/${terms.requestId}/prepare`;
+    const first = await app.request(subject, 'PUT', path, { poolId, grantCid, terms });
+    expect(first.statusCode).toBe(409);
+    expect((await t.prepare()).json()).toEqual(prepared);
+    expect((await t.submit(signature)).json()).toMatchObject({ outcome: 'pending' });
+    expect(t.prepareSnap).toHaveBeenCalledOnce();
+    expect(t.execute).toHaveBeenCalledOnce();
+  });
 
   it('requires one covering holding and reuses a single preparation across tabs', async () => {
     const t = await setupSwap('swap-tabs');

@@ -307,9 +307,9 @@ Example:
 - **Pause and resume a pool.** Can pause or resume a pool.
   **(Required role: `venue_operator`)**
 
-  - **Frontend:** Offers Pause/Resume a pool.
+  - **Frontend:** Offers Pause/Resume a pool. Traders cannot send new requests to a paused pool.
   - **Client:** Changes the pause through the admin API.
-  - **Backend:** Stops new trading and settlements while allowing authorized batches to finish and funds to be recovered. Pause lives only in the backend.
+  - **Backend:** Refuses new quotes and first preparations. Keeps recording the requests that reach the ledger, but settles none of them and starts no fund return until the pool resumes. Pause lives only in the backend.
   - **DAML:** - (no on-ledger pause flag)
 
 ### Authority Management

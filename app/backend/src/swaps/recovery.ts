@@ -102,7 +102,7 @@ export async function submitSwapRecovery(
   trader: Caller,
   query: api.SwapRecoveryQuery,
   { signature }: api.LiquidityRequestSubmission,
-): Promise<api.LiquidityRequestStatus> {
+): Promise<api.SwapRequestStatus> {
   const { cid, withdrawalUpdateId, preparation, partyId, synchronizerId } = await requireOwnSwapLeg(db, trader, query);
   const requestId = await api.toSwapRecoveryCommandId(cid);
   if (withdrawalUpdateId) return { requestId, outcome: 'confirmed' };

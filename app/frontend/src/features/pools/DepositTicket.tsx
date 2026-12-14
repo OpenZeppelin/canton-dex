@@ -16,6 +16,7 @@ import { ErrorBanner } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { focusShownElement } from './helpers';
 import { LocalTime } from './LocalTime';
+import { RequestResult } from './RequestResult';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
 
 const defaultSlippageBps = '50';
@@ -39,13 +40,15 @@ export function DepositTicket({
   pool,
   spotPrice,
   canDeposit,
-  accessStatusId,
+  statusId,
+  onFinished,
 }: {
   client: DexClient;
   pool: PoolSummary;
   spotPrice: string | null;
   canDeposit: boolean;
-  accessStatusId: string;
+  statusId: string;
+  onFinished: () => void;
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -56,13 +59,14 @@ export function DepositTicket({
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
   const [keyIndex, setKeyIndex] = useState('0');
-  const approval = useLiquidityRequest(client, createDepositFlow(client), poolId);
-  const { pendingId, confirmedId } = approval;
+  const approval = useLiquidityRequest(client, createDepositFlow(client), poolId, onFinished);
+  const { pendingId, recorded } = approval;
+  const recordedId = recorded?.requestId;
   const amount = input.amount.trim();
   const validAmount =
     isPositiveDecimal(amount) && isQuantized(amount, input.side === 'base' ? baseDecimals : quoteDecimals);
   const validSlippage = /^\d+$/.test(slippage) && isLiquidityBps(Number(slippage));
-  const needsQuote = canDeposit && validAmount && validSlippage && !pendingId && !confirmedId && !reviewing;
+  const needsQuote = canDeposit && validAmount && validSlippage && !pendingId && !recordedId && !reviewing;
   const canSign =
     canDeposit && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
 
@@ -87,8 +91,8 @@ export function DepositTicket({
   }, [client, poolId, input, amount, slippage, needsQuote]);
 
   useEffect(() => {
-    if (reviewing || pendingId || confirmedId) focusShownElement(heading.current);
-  }, [reviewing, pendingId, confirmedId]);
+    if (reviewing || pendingId || recordedId) focusShownElement(heading.current);
+  }, [reviewing, pendingId, recordedId]);
 
   function onEditAmounts() {
     setReviewing(false);
@@ -124,22 +128,24 @@ export function DepositTicket({
         </LoadingButton>
       </>
     );
-  } else if (confirmedId) {
+  } else if (recorded) {
     panel = (
       <div role="status" className="grid gap-3 text-sm">
-        <p>Deposit request submitted. Funds are locked for settlement.</p>
+        <RequestResult kind="deposit" result={recorded.result} pool={pool} />
         <details>
           <summary className="cursor-pointer">Request reference</summary>
-          <code className="break-all text-xs">{confirmedId}</code>
+          <code className="break-all text-xs">{recorded.requestId}</code>
         </details>
-        <Button
-          variant="outline"
-          onClick={() => {
-            editAmount('baseAmount', '');
-          }}
-        >
-          New deposit
-        </Button>
+        {!approval.following && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              editAmount('baseAmount', '');
+            }}
+          >
+            New deposit
+          </Button>
+        )}
       </div>
     );
   } else if (reviewing && quote) {
@@ -280,7 +286,7 @@ export function DepositTicket({
           type="submit"
           loading={needsQuote && !quote && !quoteError}
           disabled={!needsQuote || !quote}
-          aria-describedby={canDeposit ? undefined : accessStatusId}
+          aria-describedby={canDeposit ? undefined : statusId}
         >
           Review deposit
         </LoadingButton>
@@ -294,6 +300,7 @@ export function DepositTicket({
       </h2>
       {panel}
       <ErrorBanner error={quoteError ?? approval.error} title="Deposit request failed" size="compact" />
+      <ErrorBanner error={approval.followError} title="Could not check the request" size="compact" />
     </>
   );
 }

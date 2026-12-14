@@ -4,8 +4,8 @@ import {
   isSameWithdrawalQuoteInput,
   isSwapSnapshotFor,
   isVenueTime,
-  LiquidityRequestStatus,
   SwapRecoveryStatus,
+  SwapRequestStatus,
   verifyDepositLimits,
   verifyWithdrawalLimits,
 } from '@canton-dex/shared';
@@ -20,6 +20,7 @@ import type {
   FaucetRequest,
   FaucetSubmission,
   LiquidityRequestListQuery,
+  LiquidityRequestStatus,
   LiquidityRequestSubmission,
   Onboarding,
   OnboardingApplication,
@@ -30,6 +31,7 @@ import type {
   PartyConfirmation,
   PartyKey,
   PartySubmission,
+  PoolPause,
   PoolSummary,
   Position,
   ProblemCode,
@@ -201,7 +203,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
   }
   async function verifyStatus(pending: Promise<unknown>, requestId: string) {
     const result = await pending;
-    if (!Value.Check(LiquidityRequestStatus, result) || result.requestId !== requestId)
+    if (!Value.Check(SwapRequestStatus, result) || result.requestId !== requestId)
       throw new DexClientError('response', 'The venue returned an invalid swap status.');
     return result;
   }
@@ -307,7 +309,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     swaps: {
       prepareSnapSwap: async (id: string, input: SwapSnapPrepare, options?: RequestOptions) => {
         const request = { method: 'PUT', body: input } as const;
-        const sent = send<SnapSwapPreparation | LiquidityRequestStatus>(swapPath(id, '/prepare'), options, request);
+        const sent = send<SnapSwapPreparation | SwapRequestStatus>(swapPath(id, '/prepare'), options, request);
         return (await sent).outcome === 'prepared' ? verifyResponse(sent, { requestId: id }) : verifyStatus(sent, id);
       },
       submitSnapSwap: (id: string, grantCid: string, body: LiquidityRequestSubmission, options?: RequestOptions) =>
@@ -414,6 +416,10 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       /** An identical repeat by the same operator returns the saved review; a different one fails with HTTP 409. */
       reviewOnboarding: async (id: string, decision: ReviewDecision, options?: RequestOptions) =>
         send<Onboarding>(`/v1/admin/onboardings/${encodePathSegment(id)}/review`, options, { body: decision }),
+      pausePool: (poolId: string, options?: RequestOptions) =>
+        send<PoolPause>('/v1/admin/pools/pause', options, { body: { poolId } }),
+      resumePool: (poolId: string, options?: RequestOptions) =>
+        send<PoolPause>('/v1/admin/pools/resume', options, { body: { poolId } }),
     },
   };
 }

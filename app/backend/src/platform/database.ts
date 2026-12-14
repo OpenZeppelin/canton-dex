@@ -1,9 +1,11 @@
-import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
+import { readFile } from 'node:fs/promises';
+import { Kysely, PostgresDialect, sql, type ColumnType, type Generated } from 'kysely';
 import pg from 'pg';
 import type {
   Decision,
   DepositPreparation,
   LiquidityRequestKind,
+  LiquidityRequestResult,
   LedgerStep,
   OnboardingApplication,
   PartyRegistrationBlock,
@@ -81,8 +83,10 @@ export interface RecordedLiquidityRequest {
   lpAllocation: string;
 }
 
-/** How the pool settled one request of an attempt: its receipt, or why it skipped the request. */
-export type PoolRequestResult = { outcome: 'settled'; receiptCid: string } | { outcome: 'skipped'; reason: string };
+/** How the pool settled one request of an attempt: its receipt and what it moved, or why it skipped the request. */
+export type PoolRequestResult =
+  | (Extract<LiquidityRequestResult, { outcome: 'settled' }> & { receiptCid: string })
+  | { outcome: 'skipped'; reason: string };
 
 /**
  * Ledger evidence that a request's grant ended or, while its deadline was far enough away that the pool had to read it,
@@ -119,7 +123,14 @@ export interface StoredRequestPreparations {
   withdrawal: StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>;
 }
 
-export interface DepositRequestsTable {
+/** The columns with which the settlement dry run defers a request of any kind. */
+export interface DeferralColumns {
+  deferred_until: Nullable<string>;
+  deferral_reason: Nullable<string>;
+  settlement_deferrals: Generated<number>;
+}
+
+export interface DepositRequestsTable extends DeferralColumns {
   id: string;
   trader_account_id: string;
   pool_id: string;
@@ -135,7 +146,7 @@ export interface DepositRequestsTable {
   created_at: Generated<string>;
 }
 
-export interface WithdrawalRequestsTable {
+export interface WithdrawalRequestsTable extends DeferralColumns {
   id: string;
   trader_account_id: string;
   pool_id: string;
@@ -181,6 +192,10 @@ interface SettlementsTable {
   result: NullableJson<SettlementAttemptResult>;
 }
 
+interface PausedPoolsTable {
+  pool_id: string;
+}
+
 export interface Database {
   accounts: AccountsTable;
   swap_dispatches: {
@@ -210,6 +225,7 @@ export interface Database {
   };
   swap_unindexed_withdrawals: { trader_party: string; allocation_id: string; update_id: string };
   withdrawal_requests: WithdrawalRequestsTable;
+  paused_pools: PausedPoolsTable;
 }
 
 export type Db = Kysely<Database>;
@@ -233,4 +249,12 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   });
   pool.on('error', onError);
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+}
+
+/**
+ * Runs `schema.sql`. Its statements skip what already exists, so a database that an older backend created gains the
+ * tables, columns and indexes it lacks.
+ */
+export async function ensureSchema(db: Kysely<Database>): Promise<void> {
+  await sql.raw(await readFile(new URL('../../db/schema.sql', import.meta.url), 'utf8')).execute(db);
 }

@@ -14,11 +14,10 @@ import {
   loadSeededVenue,
   registerFundedTrader,
   requestLedger,
+  settlementTimeoutMs,
   signDeposit,
   type Session,
 } from './stack.js';
-
-const settlementTimeoutMs = 30_000;
 
 let operator: Session;
 let pool: PoolSummary;
@@ -63,10 +62,11 @@ describe('deposit requests', () => {
     const { offset: beginOffsetExclusive } = await requestLedger<{ offset: number }>(trader, '/v2/state/ledger-end');
     await expect(interrupted.submitDeposit(requestId, { signature })).rejects.toMatchObject({ kind: 'network' });
 
+    // The backend may settle the request between two reads, so its result is checked once settlement ends.
     const confirmed = { outcome: 'confirmed', requestId };
-    await expect.poll(() => depositRequests.reconcileDeposit(requestId)).toEqual(confirmed);
-    await expect(depositRequests.prepareDeposit(requestId, quote)).resolves.toEqual(confirmed);
-    await expect(depositRequests.submitDeposit(requestId, { signature })).resolves.toEqual(confirmed);
+    await expect.poll(() => depositRequests.reconcileDeposit(requestId)).toMatchObject(confirmed);
+    await expect(depositRequests.prepareDeposit(requestId, quote)).resolves.toMatchObject(confirmed);
+    await expect(depositRequests.submitDeposit(requestId, { signature })).resolves.toMatchObject(confirmed);
     const expectSettledBalances = (baseAvailable: string, quoteAvailable: string, mintedLp: string) =>
       expect
         .poll(async () => (await faucet.listBalances()).sort((a, b) => a.instrumentId.localeCompare(b.instrumentId)), {
@@ -80,6 +80,10 @@ describe('deposit requests', () => {
           ].sort((a, b) => a.instrumentId.localeCompare(b.instrumentId)),
         );
     await expectSettledBalances('0.09', '19000', quote.expectedLpAmount);
+    const settled = { outcome: 'settled', baseAmount: '0.01', quoteAmount: '1000', lpAmount: quote.expectedLpAmount };
+    await expect
+      .poll(() => depositRequests.reconcileDeposit(requestId), { timeout: settlementTimeoutMs })
+      .toMatchObject({ ...confirmed, result: settled });
 
     const nextRequestId = randomUUID();
     const nextQuote = await depositRequests.quoteDeposit({ ...quote.input, amount: '0.005' });
@@ -164,7 +168,7 @@ describe('deposit requests', () => {
     expect(await operator.client.pools.listPools()).toContainEqual(expect.objectContaining({ poolId, lpSymbol }));
     await expectProblem(() => depositRequests.listDepositRequests(), 403);
     await expect(operator.client.depositRequests.listDepositRequests({ search: requestId })).resolves.toMatchObject({
-      items: [{ requestId, status: 'confirmed', baseAmount: '0.01', quoteAmount: '1000' }],
+      items: [{ requestId, status: 'confirmed', baseAmount: '0.01', quoteAmount: '1000', result: settled }],
       nextCursor: null,
     });
   });

@@ -26,6 +26,16 @@ export const appProviderDiscoveryUrl = new URL(
   `${keycloakInternalUrl}/realms/AppProvider/.well-known/openid-configuration`,
 );
 
+/** The participant administrator's ledger, with the validator credentials that `setting` reads. */
+export function createAdministratorLedger(setting: (name: string) => string) {
+  return new Ledger(ledgerApiUrl, {
+    configUrl: appProviderDiscoveryUrl,
+    clientId: setting('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_ID'),
+    clientSecret: setting('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_SECRET'),
+    userId: setting('AUTH_APP_PROVIDER_VALIDATOR_USER_ID'),
+  });
+}
+
 async function ensureServiceUserRights(
   administrator: Ledger,
   reader: LedgerApi,

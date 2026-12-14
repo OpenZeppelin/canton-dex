@@ -62,7 +62,7 @@ export async function createApp({
       findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
   registerIamRoutes(app, db);
-  registerVenueRoutes(app, { loadOperatorPools, listTraderPools });
+  registerVenueRoutes(app, { db, loadOperatorPools, listTraderPools });
   registerDepositRequestRoutes(app, { db, loadOperatorPools, listTraderPools });
   registerOnboardingRoutes(app, { db, parties, ledger, loadOperatorPools, log: app.log });
   registerFaucetRoutes(app, { db, ledger: faucet });

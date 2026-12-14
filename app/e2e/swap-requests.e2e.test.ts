@@ -16,7 +16,8 @@ import {
 import type { Balance, LiquidityWalletCommand, SwapTerms } from '@canton-dex/shared';
 import { bytesToBase64 } from '@canton-dex/shared/bytes';
 import { verifyPreparedSwap, verifyPreparedSwapRecovery } from '@canton-dex/shared/prepared-request';
-import type { LedgerApiParams, PrepareExecuteParams } from '@canton-network/core-wallet-dapp-rpc-client';
+import type { DappLedgerRpc } from '@canton-network/core-provider-dapp';
+import type { RequestArgs } from '@canton-network/core-types';
 import { it } from 'vitest';
 import {
   approveTrader,
@@ -40,10 +41,6 @@ const deadlineMarginMs = 1_000;
 type Transaction = Parameters<Cip103Wallet['approveTransaction']>[0];
 type Disclosure = Required<Pick<Transaction, 'synchronizerId' | 'disclosedContracts'>>;
 type Commands = Transaction['commands'];
-type WalletCall =
-  | { method: 'listAccounts' }
-  | { method: 'ledgerApi'; params: LedgerApiParams }
-  | { method: 'prepareExecute'; params: PrepareExecuteParams };
 
 /** Creates the trader's own party and a simulated extension that uses the trader's participant for every call. */
 async function connectCip103Wallet(trader: Session, partyIdHint: string) {
@@ -51,14 +48,17 @@ async function connectCip103Wallet(trader: Session, partyIdHint: string) {
   const body = { partyIdHint, identityProviderId: realm, userId };
   const { partyDetails } = await requestLedger<{ partyDetails: { party: string } }>(trader, '/v2/parties', body);
   const partyId = partyDetails.party;
-  const provider = Object.assign(new EventEmitter(), {
-    async request(call: WalletCall) {
-      if (call.method === 'listAccounts') return [{ partyId, status: 'allocated', primary: true }];
-      if (call.method === 'ledgerApi') return requestLedger(trader, call.params.resource, call.params.body);
-      await requestLedger(trader, '/v2/commands/submit-and-wait', call.params);
-      return null;
-    },
-  });
+  function request<M extends keyof DappLedgerRpc>(
+    call: RequestArgs<DappLedgerRpc, M>,
+  ): Promise<DappLedgerRpc[M]['result']>;
+  async function request(call: RequestArgs<DappLedgerRpc, keyof DappLedgerRpc>) {
+    if (call.method === 'listAccounts') return [{ partyId, status: 'allocated', primary: true }];
+    if (call.method === 'ledgerApi') return requestLedger(trader, call.params.resource, call.params.body);
+    if (call.method !== 'prepareExecute') throw new Error(`Unexpected wallet method: ${call.method}`);
+    await requestLedger(trader, '/v2/commands/submit-and-wait', call.params);
+    return null;
+  }
+  const provider = Object.assign(new EventEmitter(), { request });
   const extension = { kind: 'extension', id: 'e2e', target: provider } as const;
   return { partyId, wallet: await createCip103Wallet(extension, undefined, new AbortController().signal) };
 }

@@ -1,5 +1,7 @@
 import {
   DexClientError,
+  type CancelReason,
+  type LiquidityRequestState,
   type LiquidityRequestSummary,
   type PoolSummary,
   type Position,
@@ -7,7 +9,7 @@ import {
   type SwapRequest,
 } from '@canton-dex/client';
 import { isKeyIndex } from '@canton-dex/client/wallets';
-import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from '@canton-dex/shared';
+import { DAML_DECIMAL_PLACES, decimalToUnits, MAX_SETTLEMENT_DEFERRALS, unitsToDecimal } from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
 export const poolsLoadingMessage = 'Loading pools…';
@@ -15,14 +17,21 @@ export const positionLoadErrorMessage = 'Could not load your position';
 export const swapSnapshotLoadErrorMessage = 'Could not load the pool data';
 export const swapReservesConflictMessage =
   'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.';
+export const poolPausedLabel = 'Paused by the operator: new requests open once it resumes';
+export const operatorPoolPausedLabel = 'Paused: requests queue, nothing settles';
+export const poolRunningLabel = 'Running';
+export const deadlineRangeUnavailableMessage = 'The deadline range appears once you can swap in this pool.';
+export const poolPausedMessage = 'The operator paused this pool, so it settles nothing until the pool resumes.';
 /** The tolerances a trader picks from, in basis points. */
 export const TOLERANCE_PRESETS_BPS = [10, 50, 100] as const;
 /** The tolerance a ticket starts with, in basis points. */
 export const DEFAULT_TOLERANCE_BPS = 50;
 
-export function getPoolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
+/** The trader's status line for the pool: their access, then the operator's pause. */
+export function getPoolStatusLabel({ hasPoolAccess, paused }: PoolSummary, catalogueError?: Error) {
   if (catalogueError) return 'Access unavailable';
-  return hasPoolAccess ? 'Access approved' : 'Access required';
+  if (!hasPoolAccess) return 'Access required';
+  return paused ? poolPausedLabel : 'Access approved';
 }
 
 export function formatPoolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: PoolSummary, catalogueError?: Error) {
@@ -163,3 +172,36 @@ export const getLiquidityRequestIdentity = ({
   reference: requestId,
   trader: traderAccountId,
 });
+
+/** A base and a quote amount in the pool's symbols, such as `0.25 dCBTC + 100.5 cUSDC`. */
+export function formatTokenAmounts(
+  { baseAmount, quoteAmount }: { baseAmount: string; quoteAmount: string },
+  pool: PoolSummary | undefined,
+) {
+  return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
+}
+
+/** Why a request did not settle, as its trader and the operator read it. */
+export const cancelReasonMessages: Record<CancelReason, string> = {
+  Deadline: 'The settlement deadline passed before the pool settled the request.',
+  Limit: 'The pool price moved beyond the signed limits.',
+  Access: 'The pool access grant ended before settlement.',
+  Terms: 'The request did not match its signed terms.',
+};
+
+/** Why the settlement dry run deferred a request and when it tries again, as its trader and the operator read it. */
+export const formatDeferredRequestMessage = (retryAt: string) =>
+  `The pool cannot settle it within the signed limits at its current state yet. The DEX tries again on ${new Date(retryAt).toLocaleString()}.`;
+
+const fundsLabels = { returning: 'funds returning', returned: 'funds returned', locked: 'funds locked' } as const;
+
+/** Where a listed request's settlement stands, such as `Not settled (BelowMinLpOut), funds returned`. */
+export function formatRequestResult(state: LiquidityRequestState) {
+  if (state.status === 'pending') return 'Not started';
+  const { result } = state;
+  if (result.outcome === 'queued') return 'Queued';
+  if (result.outcome === 'deferred')
+    return `Deferred (${result.cause}), ${String(result.deferrals)} of ${String(MAX_SETTLEMENT_DEFERRALS)}`;
+  if (result.outcome === 'settled') return 'Settled';
+  return `Not settled (${result.cause}), ${fundsLabels[result.funds]}`;
+}

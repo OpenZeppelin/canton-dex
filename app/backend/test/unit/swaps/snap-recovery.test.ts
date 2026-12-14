@@ -3,7 +3,13 @@ import { CryptoKeyFormat, SigningKeyUsage, v30_topology as v30 } from '@canton-n
 import { describe, expect, it, vi } from 'vitest';
 import * as topology from '../../../src/onboarding/party-topology.js';
 import { markSwapAllocationWithdrawn } from '../../../src/swaps/store.js';
-import { createSwapRequestRow, createSwapTerms, mockSnapLedger, swapHistoryForTest } from '../../swap-fixture.js';
+import {
+  createSwapRequestRow,
+  createSwapTerms,
+  mockSnapLedger,
+  pauseSwapPool,
+  swapHistoryForTest,
+} from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
@@ -32,6 +38,15 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     const status = () => app.request(subject, 'GET', path + '/status' + query);
     return { ...mockSnapLedger('revoked'), signer, inputAllocation, key, prepare, submit, status };
   }
+
+  it('allows the owner to withdraw an expired allocation while the pool is paused', async () => {
+    const t = await setupRecovery('snap-recovery-paused');
+    await pauseSwapPool(app.db);
+    const { snap } = await t.prepare();
+    const signature = t.signer.signHash(Buffer.from(snap.hash, 'base64'));
+    expect((await t.submit(signature)).json()).toMatchObject({ outcome: 'pending' });
+    expect(t.execute).toHaveBeenCalledOnce();
+  });
 
   it('uses the owner’s active key after revocation and reconciles a lost reply without a second withdrawal', async () => {
     const t = await setupRecovery('snap-returned');

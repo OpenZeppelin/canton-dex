@@ -10,6 +10,7 @@ import { isUserRejection, WalletError, type Cip103Wallet, type SnapWallet } from
 import { useEffect, useRef, useState } from 'react';
 import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
 import { useAction } from '../../app/async';
+import { toError } from '../../app/helpers';
 import { useWalletConnection } from '../../app/walletConnection';
 import { verifySnapFingerprint } from './helpers';
 
@@ -39,16 +40,31 @@ export interface LiquidityRequestFlow<Q, P extends PreparedRequest> {
   requoteCodes: ProblemCode[];
 }
 
+/** How often a ticket checks a recorded request until its result is final. */
+export const RESULT_POLL_MS = 2_000;
+
 /**
- * Prepares, signs and confirms one liquidity request of the pool at a time. The request is marked pending in session
- * storage before a wallet may submit it, so a reload or a later visit to the pool reconciles it instead of signing
- * another. Its ID also stays in this browser's record for the Account activity, unless a refusal proves that it did not
- * reach Canton.
+ * Whether the request can still change: not yet recorded, or recorded and queued, deferred or with its funds still
+ * returning.
+ */
+function isUnfinished(status: LiquidityRequestStatus) {
+  if (status.outcome !== 'confirmed') return status.outcome === 'pending';
+  const { result } = status;
+  if (result.outcome === 'not-settled') return result.funds === 'returning';
+  return result.outcome !== 'settled';
+}
+
+/**
+ * Prepares, signs and confirms one liquidity request of the pool at a time, then follows its result until it is final
+ * and calls `onFinished` once it is, since the trader's balances then changed. The request stays in session storage
+ * from before a wallet may submit it until its result is final, so a reload or a later visit to the pool follows it
+ * instead of signing another. Account activity keeps the ID unless a refusal proves the request never reached Canton.
  */
 export function useLiquidityRequest<Q, P extends PreparedRequest>(
   client: DexClient,
   flow: LiquidityRequestFlow<Q, P>,
   poolId: string,
+  onFinished: () => void,
 ) {
   const { connection, identity, snapSession, cip103Wallet } = useWalletConnection();
   const { kind } = flow;
@@ -74,7 +90,7 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
   function saveRequestStatus(next: LiquidityRequestStatus) {
     if (!mounted.current) return next.outcome;
     if (next.outcome !== 'expired') saveActivityReference(identity, { kind, id: next.requestId });
-    if (next.outcome === 'pending') sessionStorage.setItem(pendingKey, next.requestId);
+    if (isUnfinished(next)) sessionStorage.setItem(pendingKey, next.requestId);
     else clearPendingRequest(next.requestId);
     setStatus(next);
     if (next.outcome === 'expired') throw new Error(`The ${kind} preparation expired. Review a new quote.`);
@@ -82,6 +98,8 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
   }
 
   const pendingId = status?.outcome === 'pending' && status.requestId;
+  const recorded = status?.outcome === 'confirmed' ? status : undefined;
+  const followedId = recorded && isUnfinished(recorded) && recorded.requestId;
   const action = useAction(async (quote?: Q, keyIndex: number = 0) => {
     const reconcileRequest = (id: string) => flow.reconcile(id).then(saveRequestStatus);
     if (pendingId) return reconcileRequest(pendingId);
@@ -145,10 +163,52 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
     if (mounted.current) await reconcileRequest(requestId);
   });
 
+  // A request restored from session storage is checked once on mount.
+  useEffect(() => {
+    if (pendingId) void action.perform();
+  }, []);
+
+  // A recorded request is checked while the tab shows until its result is final. A failed check keeps the shown result.
+  const [followError, setFollowError] = useState<Error>();
+  useEffect(() => {
+    if (!followedId) return;
+    let stopped = false;
+    let checking = false;
+    const timer = setInterval(() => {
+      if (checking || document.visibilityState === 'hidden') return;
+      checking = true;
+      flow
+        .reconcile(followedId)
+        .then((next) => {
+          if (stopped) return;
+          setFollowError(undefined);
+          saveRequestStatus(next);
+        })
+        .catch((cause: unknown) => {
+          if (!stopped) setFollowError(toError(cause));
+        })
+        .finally(() => {
+          checking = false;
+        });
+    }, RESULT_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      setFollowError(undefined);
+    };
+  }, [followedId]);
+
+  const finishedId = recorded && !isUnfinished(recorded) && recorded.requestId;
+  useEffect(() => {
+    if (finishedId) onFinished();
+  }, [finishedId, onFinished]);
+
   return {
     ...action,
+    followError,
+    following: Boolean(followedId),
     pendingId,
-    confirmedId: status?.outcome === 'confirmed' && status.requestId,
+    recorded,
     requiresQuote,
     canSign: Boolean(!requiresQuote && (snapSession || cip103Wallet)),
     needsKeyIndex: Boolean(snapSession),

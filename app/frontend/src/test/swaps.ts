@@ -1,11 +1,11 @@
 import type {
-  LiquidityRequestStatus,
   SnapSwapPreparation,
   SwapRecoveryPreparation,
   SwapAuthorization,
   SwapRecovery,
   SwapRecoveryStatus,
   SwapRequest,
+  SwapRequestStatus,
   SwapTerms,
 } from '@canton-dex/client';
 import { toSwapRecoveryCommandId, toSwapSettlementId } from '@canton-dex/shared';
@@ -20,7 +20,7 @@ export const swapTerms: SwapTerms = {
 
 export const pendingSwapIntent = { requestId: swapTerms.requestId, grantCid: 'grant' };
 export const pendingSwapKey = (poolId: string) => JSON.stringify(['swap-request', 'trader', poolId]);
-export const reportSwapStatus = (outcome: LiquidityRequestStatus['outcome']) => (requestId: string) =>
+export const reportSwapStatus = (outcome: SwapRequestStatus['outcome']) => (requestId: string) =>
   Promise.resolve({ requestId, outcome });
 
 /** A committed swap pair of the trader Alice in `pool`, keyed by its input allocation. Both allocations are open. */

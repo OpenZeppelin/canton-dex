@@ -7,6 +7,10 @@ import { promisify } from 'node:util';
 import { createServiceTokens, type Ledger } from '../backend/src/canton/ledger.js';
 import { ledgerApiUrl, requireEnv } from '../backend/src/platform/config.js';
 
+/** The demo template whose choices seed the venue and add pools. */
+export const BOOTSTRAP_TICKET_TEMPLATE = 'Bootstrap:BootstrapTicket';
+export const ADD_POOL_CHOICE = 'AddPool';
+
 /** The demo DAR: the bootstrap and liquidity scripts, uploaded to the participant by the seed. */
 export const demoArchive = fileURLToPath(new URL('./.daml/dist/canton-dex-demo-0.1.0.dar', import.meta.url));
 

@@ -1,7 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { toDepositTerms } from '@canton-dex/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SETTLE_DEPOSITS_CHOICE, depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
+import {
+  SETTLE_DEPOSITS_CHOICE,
+  depositSettlementLedger,
+  dryRunDeposit,
+} from '../../../src/deposits/settlement-ledger.js';
 import { CANCEL_REQUEST_CHOICE } from '../../../src/liquidity-requests/settlement-ledger.js';
 import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/store.js';
 import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
@@ -14,8 +18,10 @@ import {
   depositTerms,
   mockDepositReader,
   mockDepositVenue,
+  settlementPool,
   stateCid,
 } from '../../deposit-fixture.js';
+import { createLaterDeadline, settledRequest, toRequestWithQuote } from '../../settlement-fixture.js';
 import { createCantonError, createContract, createFakeLedger } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
@@ -79,7 +85,14 @@ it('submits the signed request under the active delegation with both reserve hol
   );
 });
 
-const outcome = { baseAmount: '2', quoteAmount: '6', baseRefund: '0', quoteRefund: '0', lpAmount: '3' };
+const outcome = {
+  baseAmount: '2.0000000000',
+  quoteAmount: '6.0000000000',
+  baseRefund: '0.0000000000',
+  quoteRefund: '0.0000000000',
+  lpAmount: '3.0000000000',
+};
+const { settledAt: effectiveAt } = settledRequest;
 const settled = { stateCid: 'successor', outcomes: [{ tag: 'Settled', value: { receiptCid: 'receipt', outcome } }] };
 const skipped = { stateCid: batch.stateCid, outcomes: [{ tag: 'Skipped', value: { reason: 'BelowMinLpOut' } }] };
 
@@ -90,7 +103,7 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
   const event = {
     ExercisedEvent: { ...exercise, actingParties: ['operator'], choiceArgument: argument, exerciseResult },
   };
-  const tx = { commandId: attempt.commandId, offset: 13, updateId: 'settlement', events: [event] };
+  const tx = { commandId: attempt.commandId, offset: 13, updateId: 'settlement', effectiveAt, events: [event] };
   return vi.spyOn(operatorLedger.api, 'post').mockResolvedValue({
     lowestPageOffsetExclusive: attempt.beginOffset,
     highestPageOffsetInclusive: tx.offset,
@@ -99,7 +112,7 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
 }
 
 it.each([
-  ['settled', settled, 'successor', { outcome: 'settled', receiptCid: 'receipt' }],
+  ['settled', settled, 'successor', settledRequest],
   ['skipped', skipped, batch.stateCid, { outcome: 'skipped', reason: 'BelowMinLpOut' }],
 ])('reads a %s deposit outcome from an exercise without created events', async (_label, result, stateCid, expected) => {
   const post = mockSettlementHistory(result);
@@ -161,7 +174,7 @@ describe('an attempt of two deposits', () => {
         stateCid: 'successor',
         requestResults: {
           [requestId]: { outcome: 'skipped', reason: 'BelowMinLpOut' },
-          'deposit-2': { outcome: 'settled', receiptCid: 'receipt' },
+          'deposit-2': settledRequest,
         },
       },
     });
@@ -383,5 +396,44 @@ describe('returning request funds', () => {
     );
     await depositSettlementLedger.returnRequestFunds(depositPoolId, settlementRequest, 'Deadline');
     expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe('settlement dry run of deposits', () => {
+  it('settles a deposit and adds what it pays and mints to the pool', () => {
+    expect(dryRunDeposit(settlementPool, depositTerms)).toEqual({
+      outcome: 'settled',
+      state: { ...settlementPool, baseReserve: '102', quoteReserve: '306', lpTokenSupply: '153' },
+    });
+  });
+
+  it.each([
+    ['fewer shares than its minimum', settlementPool, { minLpOut: '3.0000000001' }, 'BelowMinLpOut'],
+    [
+      'a price above its band',
+      { ...settlementPool, quoteReserve: '302' },
+      { minLpOut: '0.0000000001' },
+      'RatioOutOfBand',
+    ],
+    [
+      'a price below its band',
+      { ...settlementPool, quoteReserve: '298' },
+      { minLpOut: '0.0000000001' },
+      'RatioOutOfBand',
+    ],
+  ])('skips a deposit with %s', (_label, pool, terms, reason) => {
+    expect(dryRunDeposit(pool, { ...depositTerms, ...terms })).toEqual({ outcome: 'skipped', reason });
+  });
+
+  it('reads the current pool state and returns the deposits the pool would skip', async () => {
+    mockDepositVenue();
+    const settlementDeadline = createLaterDeadline();
+    const requests = [
+      toRequestWithQuote(settlementRequest, { settlementDeadline }, 'settled'),
+      toRequestWithQuote(settlementRequest, { settlementDeadline, minLpOut: '3.0000000001' }, 'skipped'),
+    ];
+    expect((await depositSettlementLedger.loadSettlementDryRun(attempt))(requests)).toEqual([
+      { request: requests[1], reason: 'BelowMinLpOut' },
+    ]);
   });
 });

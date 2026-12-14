@@ -2,6 +2,7 @@ import {
   DexClientError,
   type DepositRequest,
   type DepositRequestPage,
+  type LiquidityRequestResult,
   type LiquidityRequestStatus,
   type Profile,
 } from '@canton-dex/client';
@@ -10,6 +11,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
+import { operatorPoolPausedLabel, poolRunningLabel } from './features/pools/helpers';
+import { RESULT_POLL_MS } from './features/pools/useLiquidityRequest';
 import { createPoolForTest } from './test/client';
 import { clickButton, clientForTest, createOnboardingIn, createParty, selectTab, signer } from './test/onboarding';
 import { createSwapRecoveryForTest, createSwapRecoveryStatusForTest, createSwapRequestForTest } from './test/swaps';
@@ -109,8 +112,25 @@ async function openBitcoinPool() {
   await clickButton('View pool dCBTC/cUSDC');
 }
 
-function createStatusReply(outcome: LiquidityRequestStatus['outcome']) {
-  return (requestId: string) => Promise.resolve({ requestId, outcome });
+const settledResult = {
+  outcome: 'settled',
+  baseAmount: '0.25',
+  quoteAmount: '100.5',
+  lpAmount: '3.25',
+  settledAt: '2030-12-03T13:00:00Z',
+} as const;
+
+const queuedDepositMessage = 'Deposit request submitted. Your funds are locked until the pool settles it.';
+const deferredResult = {
+  outcome: 'deferred',
+  cause: 'BelowMinLpOut',
+  deferrals: 1,
+  retryAt: '2026-12-10T12:00:10Z',
+} as const;
+
+function createStatusReply(outcome: LiquidityRequestStatus['outcome'], result: LiquidityRequestResult = settledResult) {
+  return (requestId: string): Promise<LiquidityRequestStatus> =>
+    Promise.resolve(outcome === 'confirmed' ? { requestId, outcome, result } : { requestId, outcome });
 }
 
 function depositSetup(walletKind: 'snap' | 'cip103' = 'snap') {
@@ -187,39 +207,115 @@ it('uses the backend operator role to open the review queue and can sign out', a
 });
 
 it.each([
-  ['pending', 'Unconfirmed', 'Not started', /starts only after Canton confirms the lock/],
-  ['confirmed', 'Lock confirmed', 'Not reported', /does not report the settlement result/],
-] as const)('shows %s as %s and settlement %s to the operator after retry', async (status, label, settlement, note) => {
+  ['an unconfirmed', 'Unconfirmed', 'Not started', /starts only after Canton confirms the lock/, { status: 'pending' }],
+  [
+    'a queued',
+    'Lock confirmed',
+    'Queued',
+    /waits for its settlement attempt/,
+    { status: 'confirmed', result: { outcome: 'queued' } },
+  ],
+  [
+    'a deferred',
+    'Lock confirmed',
+    'Deferred (BelowMinLpOut), 1 of 3',
+    /^The pool cannot settle it within the signed limits at its current state yet\. The DEX tries again on /,
+    { status: 'confirmed', result: deferredResult },
+  ],
+  [
+    'a settled',
+    'Lock confirmed',
+    'Settled',
+    /^Deposited 0\.25 dCBTC \+ 100\.5 cUSDC for 3\.25 LP on /,
+    { status: 'confirmed', result: settledResult },
+  ],
+  [
+    'a skipped',
+    'Lock confirmed',
+    'Not settled (BelowMinLpOut), funds returned',
+    'The pool price moved beyond the signed limits.',
+    {
+      status: 'confirmed',
+      result: { outcome: 'not-settled', reason: 'Limit', cause: 'BelowMinLpOut', funds: 'returned' },
+    },
+  ],
+] as const)(
+  'shows %s deposit as %s with settlement %s to the operator after retry',
+  async (_label, label, settlement, note, state) => {
+    const { client, show } = operatorSetup();
+    const list = client.depositRequests.listDepositRequests
+      .mockRejectedValueOnce(new Error('Requests unavailable'))
+      .mockResolvedValue({
+        ...createRequestPage('deposit-a'),
+        items: [{ ...createDepositRequest('deposit-a'), ...state }],
+      });
+    show();
+    await clickButton('Deposit requests');
+    await screen.findByText('Requests unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const table = within(await screen.findByRole('table', { name: 'Deposit requests' }));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls[1]?.[0]?.cursor).toBeUndefined();
+    await table.findByRole('cell', { name: bitcoinPool.name });
+    expect(table.getByText(trader.accountId)).toBeDefined();
+    expect(table.getByRole('cell', { name: '0.25 dCBTC + 100.5 cUSDC' })).toBeDefined();
+    expect(table.getByRole('cell', { name: label })).toBeDefined();
+    expect(table.getByRole('cell', { name: settlement })).toBeDefined();
+    fireEvent.click(table.getByRole('button', { name: 'Details for request deposit-a' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Deposit request deposit-a' }));
+    expect(dialog.getByText(label)).toBeDefined();
+    expect(dialog.getByText(settlement)).toBeDefined();
+    expect(dialog.getByText(note)).toBeDefined();
+    expect(dialog.getByText(/^Created/)).toBeDefined();
+    expect(dialog.getByText('deposit-a')).toBeDefined();
+    expect(dialog.getByText(trader.accountId)).toBeDefined();
+    expect(dialog.getByText(bitcoinPool.poolId)).toBeDefined();
+    fireEvent.click(dialog.getByRole('button', { name: /close/i }));
+    expect(client.pools.listPools).not.toHaveBeenCalled();
+  },
+);
+
+it('lets the operator pause a running pool and resume it', async () => {
   const { client, show } = operatorSetup();
-  const list = client.depositRequests.listDepositRequests
-    .mockRejectedValueOnce(new Error('Requests unavailable'))
-    .mockResolvedValue({
-      ...createRequestPage('deposit-a'),
-      items: [{ ...createDepositRequest('deposit-a'), status }],
-    });
+  const { poolId, name } = bitcoinPool;
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  client.admin.pausePool.mockImplementation(() => {
+    client.pools.listPools.mockResolvedValue([{ ...bitcoinPool, paused: true }]);
+    return Promise.resolve({ poolId, paused: true });
+  });
+  client.admin.resumePool.mockImplementation(() => {
+    client.pools.listPools.mockResolvedValue([bitcoinPool]);
+    return Promise.resolve({ poolId, paused: false });
+  });
   show();
-  await clickButton('Deposit requests');
-  await screen.findByText('Requests unavailable');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  const table = within(await screen.findByRole('table', { name: 'Deposit requests' }));
-  expect(list).toHaveBeenCalledTimes(2);
-  expect(list.mock.calls[1]?.[0]?.cursor).toBeUndefined();
-  await table.findByRole('cell', { name: bitcoinPool.name });
-  expect(table.getByText(trader.accountId)).toBeDefined();
-  expect(table.getByRole('cell', { name: '0.25 dCBTC + 100.5 cUSDC' })).toBeDefined();
-  expect(table.getByRole('cell', { name: label })).toBeDefined();
-  expect(table.getByRole('cell', { name: settlement })).toBeDefined();
-  fireEvent.click(table.getByRole('button', { name: 'Details for request deposit-a' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Deposit request deposit-a' }));
-  expect(dialog.getByText(label)).toBeDefined();
-  expect(dialog.getByText(settlement)).toBeDefined();
-  expect(dialog.getByText(note)).toBeDefined();
-  expect(dialog.getByText(/^Created/)).toBeDefined();
-  expect(dialog.getByText('deposit-a')).toBeDefined();
-  expect(dialog.getByText(trader.accountId)).toBeDefined();
-  expect(dialog.getByText(bitcoinPool.poolId)).toBeDefined();
-  fireEvent.click(dialog.getByRole('button', { name: /close/i }));
-  expect(client.pools.listPools).not.toHaveBeenCalled();
+  await clickButton('Pools');
+  const card = within(await screen.findByRole('group', { name }));
+  expect(card.getByText(poolRunningLabel)).toBeDefined();
+
+  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  await card.findByText(operatorPoolPausedLabel);
+  fireEvent.click(card.getByRole('button', { name: `Resume pool ${name}` }));
+  await card.findByText(poolRunningLabel);
+  expect(client.admin.pausePool).toHaveBeenCalledExactlyOnceWith(poolId);
+  expect(client.admin.resumePool).toHaveBeenCalledExactlyOnceWith(poolId);
+});
+
+it('shows no pause and offers no action while the operator’s pool list fails to reload', async () => {
+  const { client, show } = operatorSetup();
+  const { name } = bitcoinPool;
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  client.admin.pausePool.mockImplementation(() => {
+    client.pools.listPools.mockRejectedValue(new Error('Venue unavailable'));
+    return Promise.resolve({ poolId: bitcoinPool.poolId, paused: true });
+  });
+  show();
+  await clickButton('Pools');
+  const card = within(await screen.findByRole('group', { name }));
+
+  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  await card.findByText('Status unavailable');
+  expect(card.getByText('Spot price unavailable')).toBeDefined();
+  expect(card.getByRole<HTMLButtonElement>('button', { name: `Pause pool ${name}` }).disabled).toBe(true);
 });
 
 it('abbreviates IDs in the operator list and shows them in full in the details', async () => {
@@ -506,7 +602,7 @@ it('asks the linked CIP-0103 wallet to submit before confirming the deposit with
   client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('confirmed'));
   await reviewDeposit();
   await clickButton('Sign deposit request');
-  await screen.findByText('Deposit request submitted. Funds are locked for settlement.');
+  await screen.findByText('Deposit settled.');
   const requestId = client.depositRequests.prepareDeposit.mock.calls[0]?.[0];
   expect(cip103Wallet.reserve).toHaveBeenCalledBefore(client.depositRequests.prepareDeposit);
   expect(approve).toHaveBeenCalledOnce();
@@ -571,8 +667,7 @@ it('uses a new request ID when another trader submits the same deposit after a l
   });
   await openBitcoinPool();
   await selectTab('Deposit');
-  await clickButton('Check status');
-  await screen.findByText('Deposit request submitted. Funds are locked for settlement.');
+  await screen.findByText('Deposit settled.');
   expect(reconcile.mock.calls).toEqual([[first?.[0]], [first?.[0]]]);
   expect(wallet.signDeposit).toHaveBeenCalledTimes(2);
   expect(submit).toHaveBeenCalledTimes(2);
@@ -585,7 +680,7 @@ it('preserves the deposit confirmation when the tab returns and the account refr
   const pending = Promise.withResolvers<undefined>();
   const submit = client.depositRequests.submitDeposit.mockImplementationOnce(async (requestId) => {
     await pending.promise;
-    return { requestId, outcome: 'confirmed' };
+    return createStatusReply('confirmed')(requestId);
   });
   await reviewDeposit();
   await clickButton('Sign deposit request');
@@ -604,12 +699,12 @@ it('preserves the deposit confirmation when the tab returns and the account refr
   expect(submit).toHaveBeenCalledOnce();
 });
 
-it('checks the original deposit after the trader navigates away during submission', async () => {
+it('checks the original deposit as soon as the trader returns after navigating away during submission', async () => {
   const { client, reviewDeposit, wallet } = depositSetup();
   const pending = Promise.withResolvers<undefined>();
   const submit = client.depositRequests.submitDeposit.mockImplementationOnce(async (requestId) => {
     await pending.promise;
-    return { requestId, outcome: 'confirmed' };
+    return createStatusReply('confirmed')(requestId);
   });
   client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('confirmed'));
   await reviewDeposit();
@@ -621,11 +716,129 @@ it('checks the original deposit after the trader navigates away during submissio
 
   await openBitcoinPool();
   await selectTab('Deposit');
-  await clickButton('Check status');
-  await screen.findByText('Deposit request submitted. Funds are locked for settlement.');
+  await screen.findByText('Deposit settled.');
   expect(client.depositRequests.reconcileDeposit).toHaveBeenCalledExactlyOnceWith(submit.mock.calls[0]?.[0]);
   expect(wallet.signDeposit).toHaveBeenCalledOnce();
   expect(submit).toHaveBeenCalledOnce();
+});
+
+it('shows what a settled deposit moved and reloads the position', async () => {
+  const { client, reviewDeposit } = depositSetup();
+  client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed'));
+  await reviewDeposit();
+  const positionReads = client.positions.listPositions.mock.calls.length;
+  await clickButton('Sign deposit request');
+  await screen.findByText('Deposit settled.');
+  expect(screen.getByText('0.25 dCBTC + 100.5 cUSDC')).toBeDefined();
+  expect(screen.getByText('3.25 LP')).toBeDefined();
+  await waitFor(() => {
+    expect(client.positions.listPositions).toHaveBeenCalledTimes(positionReads + 1);
+  });
+  expect(client.depositRequests.reconcileDeposit).not.toHaveBeenCalled();
+});
+
+it('follows a deposit the pool did not settle through a failed check until its funds are back, then reloads the position', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { client, reviewDeposit } = depositSetup();
+    const skipped = { outcome: 'not-settled', reason: 'Limit', cause: 'BelowMinLpOut' } as const;
+    client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed', { outcome: 'queued' }));
+    const reconcile = client.depositRequests.reconcileDeposit
+      .mockImplementationOnce(createStatusReply('confirmed', { ...skipped, funds: 'returning' }))
+      .mockRejectedValueOnce(new Error('Venue unavailable'))
+      .mockImplementation(createStatusReply('confirmed', { ...skipped, funds: 'returned' }));
+    await reviewDeposit();
+    const positionReads = client.positions.listPositions.mock.calls.length;
+    await clickButton('Sign deposit request');
+    await screen.findByText(queuedDepositMessage);
+    expect(reconcile).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
+    await screen.findByText('Returning your funds…');
+    expect(
+      screen.getByText('Deposit request not settled. The pool price moved beyond the signed limits.'),
+    ).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
+    await screen.findByText('Venue unavailable');
+    expect(screen.getByText('Returning your funds…')).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
+    await screen.findByText('Your funds are back in your wallet.');
+    expect(screen.queryByText('Venue unavailable')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(5 * RESULT_POLL_MS));
+    expect(reconcile).toHaveBeenCalledTimes(3);
+    expect(client.positions.listPositions).toHaveBeenCalledTimes(positionReads + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('follows a deposit the dry run deferred until the pool settles it', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { client, reviewDeposit } = depositSetup();
+    client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed', deferredResult));
+    const reconcile = client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('confirmed'));
+    await reviewDeposit();
+    await clickButton('Sign deposit request');
+    await screen.findByText(
+      /^Deposit request deferred\. The pool cannot settle it within the signed limits at its current state yet\. The DEX tries again on .+\. Your funds stay locked meanwhile\.$/,
+    );
+
+    await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
+    await screen.findByText('Deposit settled.');
+    expect(reconcile).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+async function leaveAndReopenBitcoinPool() {
+  fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+  await screen.findByRole('heading', { name: 'Trader home' });
+  await openBitcoinPool();
+}
+
+it('resumes following a queued deposit when the trader returns to the pool', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { client, reviewDeposit } = depositSetup();
+    client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed', { outcome: 'queued' }));
+    const reconcile = client.depositRequests.reconcileDeposit
+      .mockImplementationOnce(createStatusReply('confirmed', { outcome: 'queued' }))
+      .mockImplementation(createStatusReply('confirmed'));
+    await reviewDeposit();
+    await clickButton('Sign deposit request');
+    await screen.findByText(queuedDepositMessage);
+
+    await leaveAndReopenBitcoinPool();
+    await selectTab('Deposit');
+    await screen.findByText(queuedDepositMessage);
+    await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
+    await screen.findByText('Deposit settled.');
+    expect(reconcile).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('offers a new deposit only once the recorded one is final', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { client, reviewDeposit } = depositSetup();
+    client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed', { outcome: 'queued' }));
+    client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('confirmed'));
+    await reviewDeposit();
+    await clickButton('Sign deposit request');
+    await screen.findByText(queuedDepositMessage);
+    expect(screen.queryByRole('button', { name: 'New deposit' })).toBeNull();
+
+    await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
+    await screen.findByText('Deposit settled.');
+    await clickButton('New deposit');
+    await screen.findByRole('heading', { name: 'Amounts' });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('reuses the Snap preparation after a declined signature and requires a new quote when it expires', async () => {
@@ -690,14 +903,20 @@ function withdrawalSetup(walletKind: 'snap' | 'cip103' = 'snap') {
   return { ...setup, client, reviewWithdrawal };
 }
 
-it('signs the reviewed withdrawal with the Snap wallet and reports the LP locked', async () => {
+it('signs the reviewed withdrawal with the Snap wallet, reports what it paid out and reloads the position', async () => {
   const { client, wallet, partyId, reviewWithdrawal } = withdrawalSetup();
-  client.withdrawalRequests.submitWithdrawal.mockImplementation(createStatusReply('confirmed'));
-  client.withdrawalRequests.reconcileWithdrawal.mockImplementation(createStatusReply('confirmed'));
+  const settled = { ...settledResult, baseAmount: '0.2', quoteAmount: '80', lpAmount: '2' };
+  client.withdrawalRequests.submitWithdrawal.mockImplementation(createStatusReply('confirmed', settled));
   await reviewWithdrawal();
   expect(screen.getByText('0.199 dCBTC + 79.6 cUSDC')).toBeDefined();
+  const positionReads = client.positions.listPositions.mock.calls.length;
   await clickButton('Sign withdrawal request');
-  await screen.findByText('Withdrawal request submitted. LP tokens are locked for settlement.');
+  await screen.findByText('Withdrawal settled.');
+  expect(screen.getByText('2 LP')).toBeDefined();
+  expect(screen.getByText('0.2 dCBTC + 80 cUSDC')).toBeDefined();
+  await waitFor(() => {
+    expect(client.positions.listPositions).toHaveBeenCalledTimes(positionReads + 1);
+  });
   const [requestId, quote] = client.withdrawalRequests.prepareWithdrawal.mock.calls[0] ?? [];
   expect(quote?.input).toEqual({ poolId: bitcoinPool.poolId, lpAmount: '2', toleranceBps: 50 });
   expect(wallet.signWithdrawal.mock.lastCall?.slice(1)).toEqual([quote, partyId, 0]);
@@ -717,7 +936,7 @@ it('asks the linked CIP-0103 wallet to submit before confirming the withdrawal w
   client.withdrawalRequests.reconcileWithdrawal.mockImplementation(createStatusReply('confirmed'));
   await reviewWithdrawal();
   await clickButton('Sign withdrawal request');
-  await screen.findByText('Withdrawal request submitted. LP tokens are locked for settlement.');
+  await screen.findByText('Withdrawal settled.');
   const requestId = client.withdrawalRequests.prepareWithdrawal.mock.calls[0]?.[0];
   expect(approve).toHaveBeenCalledOnce();
   expect(approve.mock.lastCall?.[3]).toBe(partyId);
@@ -755,7 +974,7 @@ it.each([
     });
 
     await resolveInAct(signature, { signature: 'signed', fingerprint: signer.fingerprint });
-    await screen.findByText(/^\w+ request submitted\./);
+    await screen.findByText(kind === 'deposit' ? 'Deposit settled.' : 'Withdrawal settled.');
     expect(document.activeElement).toBe(swapTab);
     expect(sign).toHaveBeenCalledOnce();
     expect(submit).toHaveBeenCalledOnce();
@@ -840,7 +1059,7 @@ it('submits a deposit that this browser cannot record for the Account activity',
   });
   await reviewDeposit();
   await clickButton('Sign deposit request');
-  await screen.findByText('Deposit request submitted. Funds are locked for settlement.');
+  await screen.findByText('Deposit settled.');
   expect(client.depositRequests.submitDeposit).toHaveBeenCalledOnce();
 });
 

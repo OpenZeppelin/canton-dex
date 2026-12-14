@@ -3,7 +3,7 @@ import { ledgerTimeToleranceMs, requireText, toDisclosedContract } from '../cant
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import { requestLedger, type RequestPool, type SigningParty } from '../liquidity-requests/request-ledger.js';
-import { requireSigningParty } from '../liquidity-requests/workflow.js';
+import { requireRunningPool, requireSigningParty } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
@@ -15,7 +15,7 @@ type DeadlineRange = Pick<api.SwapAuthorization, 'minDeadlineMs' | 'maxDeadlineM
 
 /** Checks the trader's grant and reads the reserves from the same ledger snapshot. Swap terms stay on the client. */
 export async function loadSwapSnapshot(db: Db, trader: Caller, poolId: string): Promise<api.SwapSnapshot> {
-  const { pool } = await requireSwapPool(db, trader, poolId);
+  const { pool } = await requirePoolForNewSwap(db, trader, poolId);
   return {
     poolId,
     stateCid: pool.stateCid,
@@ -37,6 +37,12 @@ async function requireSwapPool(db: Db, trader: Caller, poolId: string) {
   return { party, pool };
 }
 
+async function requirePoolForNewSwap(db: Db, trader: Caller, poolId: string) {
+  const access = await requireSwapPool(db, trader, poolId);
+  await requireRunningPool(db, 'swap', poolId);
+  return access;
+}
+
 function getSwapIntent(party: SigningParty, pool: RequestPool, grantCid: string, terms: api.LiquidityRequestTerms) {
   if (pool.grant.contractId !== grantCid) throw new HttpError(409, 'Pool access changed. Review the swap again.');
   const { requestId, settlementDeadline } = terms;
@@ -44,7 +50,7 @@ function getSwapIntent(party: SigningParty, pool: RequestPool, grantCid: string,
 }
 
 export async function loadSwapAuthorization(db: Db, trader: Caller, poolId: string): Promise<api.SwapAuthorization> {
-  const { party, pool } = await requireSwapPool(db, trader, poolId);
+  const { party, pool } = await requirePoolForNewSwap(db, trader, poolId);
   const instruments = {
     base: { admin: pool.base.admin, id: pool.base.id },
     quote: { admin: pool.quote.admin, id: pool.quote.id },
@@ -65,7 +71,7 @@ function requireSwapHistory(db: Db, fresh = false) {
 /** Reserves the request ID before a CIP-0103 wallet submits the swap, from the ledger end the venue has scanned. */
 export async function claimSwapDispatch(db: Db, trader: Caller, requestId: string, dispatch: api.SwapDispatch) {
   const { poolId, grantCid, settlementDeadline } = dispatch;
-  const { party, pool } = await requireSwapPool(db, trader, poolId);
+  const { party, pool } = await requirePoolForNewSwap(db, trader, poolId);
   if (party.wallet !== 'cip103') throw new HttpError(409, 'Prepare this swap with the Snap wallet.');
   const intent = getSwapIntent(party, pool, grantCid, { requestId, settlementDeadline });
   const [range, history] = await Promise.all([ledger.loadSwapDeadlineRange(pool), requireSwapHistory(db, true)]);
@@ -83,7 +89,7 @@ export async function prepareSnapSwap(
   trader: Caller,
   requestId: string,
   { poolId, grantCid, terms }: api.SwapSnapPrepare,
-): Promise<api.SnapSwapPreparation | api.LiquidityRequestStatus> {
+): Promise<api.SnapSwapPreparation | api.SwapRequestStatus> {
   if (terms.requestId !== requestId)
     throw new HttpError(400, 'The swap terms carry a different request ID', 'INVALID_REQUEST');
   const { party, pool } = await requireSwapPool(db, trader, poolId);
@@ -95,6 +101,7 @@ export async function prepareSnapSwap(
   if (!saved) {
     const state = await inspectSwap(db, intent, saved, terms);
     if (state.beginOffset === undefined) return state.status;
+    await requireRunningPool(db, 'swap', poolId);
     const signing = await ledger.loadSwapSigningInputs(party, pool);
     requireSwapDeadline(settlementDeadline, signing);
     const { inputHoldingCid, snap } = await ledger.prepareSwap(trader, signing.command, pool, terms);
@@ -179,7 +186,7 @@ async function inspectSwap(
   intent: store.SwapIntentKey,
   dispatch: store.SwapDispatchRow | undefined,
   review?: api.SwapTerms,
-): Promise<{ status: api.LiquidityRequestStatus; beginOffset?: number }> {
+): Promise<{ status: api.SwapRequestStatus; beginOffset?: number }> {
   const { requestId } = intent;
   const terms = review ?? dispatch?.terms;
   const confirmed = { status: { requestId, outcome: 'confirmed' } } as const;

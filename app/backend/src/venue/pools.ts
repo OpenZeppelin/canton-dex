@@ -4,6 +4,7 @@ import {
   unitsToDecimal,
   type PoolReserves,
   type PoolSummary,
+  type TokenPrecisions,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
@@ -12,6 +13,7 @@ import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { Ledger, listServiceUserRights, type Contract, type Template } from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
+import { loadPausedPoolIds } from './store.js';
 import { requireObject, requireText } from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
@@ -54,8 +56,7 @@ function calculateSpotPrice(state: Contract | undefined): string | null {
 }
 
 /** The reserves and supplies as the ledger writes them, without trailing zeros. */
-function toPoolReserves(pool: Record<string, unknown>, state: Contract | undefined): PoolReserves | null {
-  if (!state) return null;
+function parsePoolReserves(pool: Record<string, unknown>, state: Contract): PoolReserves {
   const parseAmount = (value: unknown) => unitsToDecimal(decimalToUnits(requireText(value)));
   return {
     baseReserve: parseAmount(state.value.baseReserve),
@@ -73,11 +74,24 @@ function parseTokenDecimals(token: unknown): number {
   return decimals;
 }
 
+/** A pool's reserves, LP supplies and token precisions: what its settlement reads and changes. */
+export type PoolLiquidity = PoolReserves & TokenPrecisions;
+
+/** The pool's liquidity at its current state. */
+export function parsePoolLiquidity(pool: Record<string, unknown>, state: Contract): PoolLiquidity {
+  return {
+    ...parsePoolReserves(pool, state),
+    baseDecimals: parseTokenDecimals(pool.baseToken),
+    quoteDecimals: parseTokenDecimals(pool.quoteToken),
+  };
+}
+
 function toPoolSummary(
   poolId: string,
   pool: Record<string, unknown>,
   hasPoolAccess: boolean,
   states: readonly Contract[] | undefined,
+  pausedPoolIds: ReadonlySet<string>,
 ): PoolSummary {
   const parseInstrument = (token: unknown) => requireObject(requireObject(token).instrument);
   const baseSymbol = requireText(parseInstrument(pool.baseToken).id);
@@ -95,7 +109,8 @@ function toPoolSummary(
     spotPrice: calculateSpotPrice(state),
     lpSymbol: requireText(lpInstrument.id),
     lpAdmin: requireText(lpInstrument.admin),
-    reserves: toPoolReserves(pool, state),
+    reserves: state ? parsePoolReserves(pool, state) : null,
+    paused: pausedPoolIds.has(poolId),
   };
 }
 
@@ -182,10 +197,13 @@ export type OperatorPools = (operator: Caller) => Promise<OperatorPoolsResult>;
 export async function loadOperatorPools(db: Db, caller: Caller): Promise<OperatorPoolsResult> {
   const party = await loadAccountParty(db, caller.account.id);
   if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
-  const catalogue = await loadVenueCatalogue(party, { includePoolState: true });
+  const [catalogue, pausedPoolIds] = await Promise.all([
+    loadVenueCatalogue(party, { includePoolState: true }),
+    loadPausedPoolIds(db),
+  ]);
   if (!catalogue) return { outcome: 'not-delegated' };
   const pools = catalogue.delegated.map(({ poolId, pool }) =>
-    toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId)),
+    toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId), pausedPoolIds),
   );
   return { outcome: 'delegated', pools };
 }
@@ -194,10 +212,11 @@ export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
 
 /** Reads the venue's pools and the trader's current grants from one DVV snapshot. */
 export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSummary[]> {
-  const [traderParty, dvv, templates] = await Promise.all([
+  const [traderParty, dvv, templates, pausedPoolIds] = await Promise.all([
     loadAccountParty(db, caller.account.id),
     operatorLedger.loadPrimaryParty().then(loadVenueDvv),
     loadPackages(),
+    loadPausedPoolIds(db),
   ]);
   if (dvv === null) throw new HttpError(503, 'The venue service cannot act as its operator');
 
@@ -213,6 +232,6 @@ export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSumma
   return contracts
     .filter(({ templateId }) => templateId === templates.pool.id)
     .map(({ contractId, value }) =>
-      toPoolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId)),
+      toPoolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId), pausedPoolIds),
     );
 }
