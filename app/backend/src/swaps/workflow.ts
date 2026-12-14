@@ -203,8 +203,7 @@ export async function listOwnSwapRequests(
   trader: Caller,
   query: api.SwapListQuery,
 ): Promise<api.OwnSwapRequestPage> {
-  const partyId = await loadAccountParty(db, trader.account.id);
-  if (!partyId) return { items: [], nextCursor: null, reportedAtMs: Date.now(), requiresParty: true };
+  const partyId = await requireOwnerParty(db, trader);
   return { ...(await store.loadSwapRequestPage(db, { partyId }, query)), reportedAtMs: Date.now() };
 }
 

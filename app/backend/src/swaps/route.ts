@@ -46,9 +46,6 @@ export function registerSwapRoutes(
   get(leg, owner, api.SwapRecoveryQuery, async (caller, query) =>
     (await recovery()).loadSwapRecovery(db, caller, query),
   );
-  get(leg + '/status', owner, api.SwapRecoveryQuery, async (caller, query) =>
-    (await recovery()).loadSwapRecoveryStatus(db, caller, query),
-  );
 
   app.get<{ Querystring: api.SwapListQuery }>(
     requests,

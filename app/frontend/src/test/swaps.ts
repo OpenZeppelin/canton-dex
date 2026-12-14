@@ -3,7 +3,6 @@ import type {
   SwapRecoveryPreparation,
   SwapAuthorization,
   SwapRecovery,
-  SwapRecoveryStatus,
   SwapRequest,
   SwapRequestStatus,
   SwapTerms,
@@ -80,19 +79,6 @@ export function createSwapRecoveryForTest(request: SwapRequest, leg: SwapRecover
     allocationInterfaceId: 'allocation-interface',
     synchronizerId: 'sync',
     disclosedContract: { templateId: 'pkg:Allocation', contractId, createdEventBlob: 'blob' },
-  };
-}
-
-export function createSwapRecoveryStatusForTest(
-  swap: SwapRequest,
-  leg: SwapRecovery['leg'],
-  outcome: SwapRecoveryStatus['outcome'] = 'confirmed',
-): SwapRecoveryStatus {
-  return {
-    inputAllocation: swap.inputAllocation,
-    leg,
-    allocationCid: leg === 'input' ? swap.inputAllocation : swap.outputAllocation,
-    outcome,
   };
 }
 

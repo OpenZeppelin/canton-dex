@@ -47,6 +47,12 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
     expect(auth.command.disclosedContracts.map((c) => c.contractId)).toEqual([grantCid, poolId, 'config', 'a', 'b']);
   });
 
+  it('asks for a verified party before listing the trader’s swaps', async () => {
+    const response = await app.request('swap-without-party', 'GET', requests + '/mine');
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'PARTY_REQUIRED' });
+  });
+
   it('paginates committed pairs in ledger order when several share a transaction and request ID', async () => {
     const { partyId } = await app.registerSigner('swap-page');
     const row = createSwapRequestRow(createSwapTerms(), partyId);

@@ -1,9 +1,9 @@
 import * as api from '@canton-dex/shared';
 import { toDisclosedContract } from '../canton/helpers.js';
 import type { Caller } from '../iam/authentication.js';
-import type { Db, StoredSwapRecoveryPreparation } from '../platform/database.js';
+import type { Db } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
-import { loadSynchronizerId, operatorLedger } from '../venue/pools.js';
+import { loadSynchronizerId } from '../venue/pools.js';
 import { reconcileSwapRequests } from './discovery.js';
 import { findOwnSwapLeg, saveRecoveryPreparation } from './store.js';
 import * as ledger from './swap-ledger.js';
@@ -53,16 +53,7 @@ export async function loadSwapRecovery(
   return loadRecoveryAllocation(await requireOwnSwapLeg(db, trader, query), query);
 }
 
-export async function loadSwapRecoveryStatus(
-  db: Db,
-  trader: Caller,
-  query: api.SwapRecoveryQuery,
-): Promise<api.SwapRecoveryStatus> {
-  const { cid, withdrawalUpdateId } = await requireOwnSwapLeg(db, trader, query);
-  return { ...query, allocationCid: cid, outcome: withdrawalUpdateId ? 'confirmed' : 'pending' };
-}
-
-/** Prepares the withdrawal of the leg once per signing window, from the ledger end the venue observed before it. */
+/** Prepares the withdrawal of the leg once per signing window. */
 export async function prepareSwapRecovery(
   db: Db,
   trader: Caller,
@@ -72,7 +63,7 @@ export async function prepareSwapRecovery(
   const recovery = await loadRecoveryAllocation(leg, query);
   const { cid, preparation, partyId } = leg;
   const [commandId, signer] = await Promise.all([api.toSwapRecoveryCommandId(cid), ledger.loadRecoverySigner(partyId)]);
-  const toPreparation = ({ preparedTransaction, hash, expiresAt }: StoredSwapRecoveryPreparation) => ({
+  const toPreparation = ({ preparedTransaction, hash, expiresAt }: api.SnapPreparation) => ({
     ...recovery,
     commandId,
     snap: { preparedTransaction, hash, expiresAt },
@@ -80,7 +71,6 @@ export async function prepareSwapRecovery(
     reportedAtMs: Date.now(),
   });
   if (preparation && !api.isPreparationExpired(preparation.expiresAt)) return toPreparation(preparation);
-  const beginOffset = await operatorLedger.loadLedgerEnd().catch(() => undefined);
   const exercise = api.createSwapRecoveryExercise(recovery.allocationInterfaceId, cid, partyId);
   const command = {
     partyId,
@@ -88,19 +78,14 @@ export async function prepareSwapRecovery(
     disclosedContracts: [recovery.disclosedContract],
   };
   const snap = await ledger.prepareSwapSubmission(trader, command, exercise, commandId);
-  const saved = await saveRecoveryPreparation(
-    db,
-    partyId,
-    query,
-    beginOffset === undefined ? snap : { ...snap, beginOffset },
-  );
+  const saved = await saveRecoveryPreparation(db, partyId, query, snap);
   if (!saved) throw createAllocationWithdrawnError();
   return toPreparation(saved.preparation);
 }
 
 /**
  * Executes the signed withdrawal once its key is verified. Expired only after the synchronizer passed the signing window
- * and a complete scan from before the preparation still shows the allocation.
+ * and a scan that started afterwards still shows the allocation.
  */
 export async function submitSwapRecovery(
   db: Db,
@@ -128,7 +113,6 @@ export async function submitSwapRecovery(
   const expiryConfirmed =
     expired &&
     latest.history !== undefined &&
-    preparation.beginOffset !== undefined &&
     latest.preparation?.hash === preparation.hash &&
     (await ledger.findRecoveryAllocation(cid, false, latest.history.dvv).then(Boolean, () => false));
   return { requestId, outcome: expiryConfirmed ? 'expired' : 'pending' };

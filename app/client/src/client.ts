@@ -3,7 +3,6 @@ import {
   isSameWithdrawalQuoteInput,
   isSwapSnapshotFor,
   isVenueTime,
-  SwapRecoveryStatus,
   SwapRequestStatus,
   verifyDepositLimits,
   verifyWithdrawalLimits,
@@ -335,11 +334,6 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       loadSwapRecovery: (inputAllocation: string, leg: SwapRecovery['leg'], options?: RequestOptions) => {
         const query = { inputAllocation, leg };
         return verifyVenueTime(send<SwapRecovery>(`${recoveryRoute}?${toQuery(query)}`, options), query);
-      },
-      loadSwapRecoveryStatus: (inputAllocation: string, leg: SwapRecovery['leg'], options?: RequestOptions) => {
-        const query = { inputAllocation, leg };
-        const status = send<SwapRecoveryStatus>(`${recoveryRoute}/status?${toQuery(query)}`, options);
-        return verifyResponse(status, query, SwapRecoveryStatus, 'The venue returned a mismatched withdrawal status.');
       },
       /** Sends only the pool ID to the venue. The client prices the swap from the returned swap snapshot. */
       loadSwapSnapshot: async (poolId: string, options?: RequestOptions) => {

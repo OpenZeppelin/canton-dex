@@ -1,10 +1,4 @@
-import {
-  DexClientError,
-  type OwnSwapRequestPage,
-  type PoolSummary,
-  type SwapRecoveryStatus,
-  type SwapRequest,
-} from '@canton-dex/client';
+import { DexClientError, type OwnSwapRequestPage, type PoolSummary, type SwapRequest } from '@canton-dex/client';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
@@ -14,7 +8,6 @@ import { clickButton, signer } from '../../test/onboarding';
 import {
   createSwapRecoveryPreparationForTest,
   createSwapRecoveryForTest,
-  createSwapRecoveryStatusForTest,
   createSwapRequestForTest,
   swapTerms,
 } from '../../test/swaps';
@@ -48,10 +41,21 @@ const createPage = (
   reportedAtMs = Date.now(),
 ): OwnSwapRequestPage => ({ items, nextCursor, reportedAtMs });
 
-function deferRecoveryStatus(client: ClientForTest) {
-  const status = Promise.withResolvers<SwapRecoveryStatus>();
-  client.swaps.loadSwapRecoveryStatus.mockReturnValueOnce(status.promise);
-  return status;
+/** The pair as the list shows it once the venue indexes the withdrawal of `leg`. */
+const markWithdrawn = (swap: SwapRequest, leg: 'input' | 'output'): SwapRequest =>
+  leg === 'input' ? { ...swap, inputReturned: true } : { ...swap, outputReleased: true };
+
+/** What follows the request ID in the swap ID, which the check of a submitted leg searches for. */
+const searchOf = ({ swapId, terms }: SwapRequest) => swapId.slice(`swap:${terms.requestId}`.length);
+
+const listSearches = (client: ClientForTest) =>
+  client.swaps.listOwnSwapRequests.mock.calls.map(([query]) => query?.search);
+
+/** Holds the next check of a submitted leg until the test answers with the pair the list shows. */
+function deferRecoveryCheck(client: ClientForTest) {
+  const check = Promise.withResolvers<SwapRequest>();
+  client.swaps.listOwnSwapRequests.mockImplementationOnce(async () => createPage([await check.promise]));
+  return check;
 }
 
 type ClientForTest = ReturnType<typeof createClientForTest>;
@@ -82,11 +86,6 @@ function renderActivity(
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   client.swaps.listOwnSwapRequests.mockResolvedValue(createPage(items, null, reportedAtMs));
-  client.swaps.loadSwapRecoveryStatus.mockImplementation((inputAllocation, leg) => {
-    const swap = items.find((item) => item.inputAllocation === inputAllocation);
-    if (!swap) throw new Error('Unexpected allocation status check');
-    return Promise.resolve(createSwapRecoveryStatusForTest(swap, leg, 'pending'));
-  });
   listPages?.(client.swaps.listOwnSwapRequests);
   const connection = createWalletConnectionForTest('trader');
   const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
@@ -245,7 +244,7 @@ it.each([
     client.swaps.loadSwapRecovery.mockImplementation((_inputAllocation, chosen) =>
       Promise.resolve(createSwapRecoveryForTest(swap, chosen)),
     );
-    const status = deferRecoveryStatus(client);
+    const check = deferRecoveryCheck(client);
     await clickButton(action);
 
     await screen.findByText(submittedNote);
@@ -253,8 +252,8 @@ it.each([
     expect(card.getByRole('heading')).toBe(document.activeElement);
     expect(card.getByText(leg === 'input' ? 'Locked' : 'Open')).toBeDefined();
     await act(async () => {
-      status.resolve(createSwapRecoveryStatusForTest(swap, leg));
-      await status.promise;
+      check.resolve(markWithdrawn(swap, leg));
+      await check.promise;
     });
     expect(card.getByText(leg === 'input' ? 'Returned' : 'Released')).toBeDefined();
     expect(card.queryByText(submittedNote)).toBeNull();
@@ -268,10 +267,7 @@ it.each([
       [cip103Wallet, createSwapRecoveryForTest(swap, leg), swap, leg, 'Alice', expect.any(Function)],
     ]);
     expect(cip103Wallet.release).toHaveBeenCalledAfter(recover);
-    expect(client.swaps.loadSwapRecoveryStatus.mock.calls.map(([allocation, leg]) => [allocation, leg])).toEqual([
-      [swap.inputAllocation, leg],
-    ]);
-    expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledOnce();
+    expect(listSearches(client)).toEqual([undefined, searchOf(swap)]);
   },
 );
 
@@ -292,7 +288,7 @@ it('withdraws only the pair the trader chose when two pairs share a request ID',
   expect(recover.mock.calls.map(([, , swap]) => swap)).toEqual([repeatedSwap]);
 });
 
-it('checks a submitted leg again when its status is pending or belongs to another allocation', async () => {
+it('checks a submitted leg again until the list shows the withdrawal of its own pair', async () => {
   const { client } = renderActivity([lockedSwap, repeatedSwap]);
   const recover = vi
     .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
@@ -301,10 +297,10 @@ it('checks a submitted leg again when its status is pending or belongs to anothe
   await screen.findByText('2 swaps loaded');
   const [firstRow, secondRow] = screen.getAllByRole('group');
   const target = within(secondRow ?? document.body);
-  client.swaps.loadSwapRecoveryStatus
-    .mockResolvedValueOnce(createSwapRecoveryStatusForTest(repeatedSwap, 'input', 'pending'))
-    .mockResolvedValueOnce({ ...createSwapRecoveryStatusForTest(repeatedSwap, 'input'), allocationCid: 'input-A' })
-    .mockResolvedValueOnce(createSwapRecoveryStatusForTest(repeatedSwap, 'input'));
+  client.swaps.listOwnSwapRequests
+    .mockResolvedValueOnce(createPage([lockedSwap, repeatedSwap]))
+    .mockResolvedValueOnce(createPage([markWithdrawn(lockedSwap, 'input'), repeatedSwap]))
+    .mockResolvedValueOnce(createPage([lockedSwap, markWithdrawn(repeatedSwap, 'input')]));
 
   const withdraw = target.getByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
   vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
@@ -320,12 +316,7 @@ it('checks a submitted leg again when its status is pending or belongs to anothe
   expect(target.getByText('Returned')).toBeDefined();
 
   expect(within(firstRow ?? document.body).getByText('Locked')).toBeDefined();
-  expect(client.swaps.loadSwapRecoveryStatus.mock.calls.map(([allocation, leg]) => [allocation, leg])).toEqual([
-    ['input-E', 'input'],
-    ['input-E', 'input'],
-    ['input-E', 'input'],
-  ]);
-  expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledOnce();
+  expect(listSearches(client)).toEqual([undefined, ...Array<string>(3).fill(searchOf(repeatedSwap))]);
   expect(recover).toHaveBeenCalledOnce();
 });
 
@@ -335,7 +326,7 @@ it.each(['pending', 'hanging'] as const)('allows retry after the status deadline
     .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
     .mockResolvedValue(undefined);
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
-  if (check === 'hanging') deferRecoveryStatus(client);
+  if (check === 'hanging') deferRecoveryCheck(client);
   const withdraw = await screen.findByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
   vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
 
@@ -348,7 +339,7 @@ it.each(['pending', 'hanging'] as const)('allows retry after the status deadline
     await vi.advanceTimersByTimeAsync(30_000);
   });
   expect(withdraw.disabled).toBe(false);
-  if (check === 'hanging') expect(client.swaps.loadSwapRecoveryStatus.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
+  if (check === 'hanging') expect(client.swaps.listOwnSwapRequests.mock.calls[1]?.[0]?.signal?.aborted).toBe(true);
   expect(screen.getByText(/Canton has not confirmed this withdrawal/)).toBeDefined();
   expect(recover).toHaveBeenCalledOnce();
 
@@ -400,15 +391,15 @@ it('keeps a withdrawal rejected by a late wallet event out of the pending state'
     .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
     .mockResolvedValue(undefined);
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
-  const status = deferRecoveryStatus(client);
+  const check = deferRecoveryCheck(client);
   await clickButton('Withdraw 10 dCBTC');
   await screen.findByText(submittedNote);
   const onLateFailure = recover.mock.calls[0]?.[5];
   expect(onLateFailure).toBeTypeOf('function');
   await act(async () => {
     onLateFailure?.(createUserRejection());
-    status.resolve(createSwapRecoveryStatusForTest(lockedSwap, 'input', 'pending'));
-    await status.promise;
+    check.resolve(lockedSwap);
+    await check.promise;
   });
   expect(screen.getByText('You rejected the request in your wallet.')).toBeDefined();
   expect(screen.queryByText(submittedNote)).toBeNull();
@@ -444,8 +435,9 @@ it('asks for a verified party and refreshes the list after verification', async 
   });
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: afterDeadline });
   await act(async () => {
-    prerequisite.resolve({ ...createPage([]), requiresParty: true });
-    await prerequisite.promise;
+    const problem = { code: 'PARTY_REQUIRED' } as const;
+    prerequisite.reject(new DexClientError('http', 'Verify your party to see your swaps', { status: 409, problem }));
+    await prerequisite.promise.catch(() => undefined);
   });
   expect(screen.getByText(/Verify your party to see your swaps/)).toBeDefined();
   expect(screen.queryByText('Could not load swap activity')).toBeNull();
@@ -541,7 +533,6 @@ it('withdraws with the chosen Snap key and applies confirmation directly from su
   expect(client.swaps.submitSwapRecovery.mock.calls).toEqual([[preparation, { signature: 'signature' }]]);
   expect(client.onboarding.loadOwnOnboarding).not.toHaveBeenCalled();
   expect(client.swaps.loadSwapRecovery).not.toHaveBeenCalled();
-  expect(client.swaps.loadSwapRecoveryStatus).not.toHaveBeenCalled();
   expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledOnce();
 });
 
@@ -573,7 +564,6 @@ it.each([
 
   await screen.findByText(message);
   expect(screen.queryByText(unknownNote)).toBeNull();
-  expect(client.swaps.loadSwapRecoveryStatus).not.toHaveBeenCalled();
   await clickButton('Withdraw 10 dCBTC');
   await screen.findByText(venueNote);
   expect(client.swaps.prepareSwapRecovery).toHaveBeenCalledTimes(2);
@@ -584,7 +574,7 @@ it.each([
   ['a request timeout', new DexClientError('http', 'Request Timeout', { status: 408 })],
 ])('checks the same allocation after %s to a sent withdrawal', async (_case, failure) => {
   const { client, snapWallet } = await renderSnapActivity(lockedSwap);
-  const status = deferRecoveryStatus(client);
+  const check = deferRecoveryCheck(client);
   client.swaps.submitSwapRecovery.mockRejectedValueOnce(failure);
   const withdraw = screen.getByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
   fireEvent.click(withdraw);
@@ -593,11 +583,11 @@ it.each([
   expect(screen.getByText(failure.message)).toBeDefined();
   expect(withdraw.disabled).toBe(true);
   await act(async () => {
-    status.resolve(createSwapRecoveryStatusForTest(lockedSwap, 'input'));
-    await status.promise;
+    check.resolve(markWithdrawn(lockedSwap, 'input'));
+    await check.promise;
   });
   expect(screen.getByText('Returned')).toBeDefined();
   expect(snapWallet.signSwapRecovery).toHaveBeenCalledOnce();
   expect(client.swaps.submitSwapRecovery).toHaveBeenCalledOnce();
-  expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledOnce();
+  expect(listSearches(client)).toEqual([undefined, searchOf(lockedSwap)]);
 });

@@ -1,5 +1,6 @@
 import type {
   PoolSummary,
+  SnapPreparation,
   SnapSwapPreparation,
   SwapListQuery,
   SwapRecoveryQuery,
@@ -9,7 +10,7 @@ import type {
 } from '@canton-dex/shared';
 import { toSwapSettlementId } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
-import type { Db, StoredSwapRecoveryPreparation } from '../platform/database.js';
+import type { Db } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import { toIsoInstant } from '../platform/helpers.js';
 
@@ -91,7 +92,7 @@ export function saveRecoveryPreparation(
   db: Db,
   partyId: string,
   { inputAllocation, leg }: SwapRecoveryQuery,
-  preparation: StoredSwapRecoveryPreparation,
+  preparation: SnapPreparation,
 ) {
   const prior = sql.ref(`${leg}_recovery_preparation`);
   return db
@@ -103,7 +104,7 @@ export function saveRecoveryPreparation(
       [`${leg}_recovery_preparation`]: sql`case when (${prior}->>'expiresAt')::timestamptz > clock_timestamp()
       then ${prior} else ${JSON.stringify(preparation)}::jsonb end`,
     })
-    .returning(sql<StoredSwapRecoveryPreparation>`${prior}`.as('preparation'))
+    .returning(sql<SnapPreparation>`${prior}`.as('preparation'))
     .executeTakeFirst();
 }
 

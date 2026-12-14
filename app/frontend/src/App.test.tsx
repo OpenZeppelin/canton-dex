@@ -15,7 +15,7 @@ import { operatorPoolPausedLabel, poolRunningLabel } from './features/pools/help
 import { RESULT_POLL_MS } from './features/pools/useLiquidityRequest';
 import { createPoolForTest } from './test/client';
 import { clickButton, clientForTest, createOnboardingIn, createParty, selectTab, signer } from './test/onboarding';
-import { createSwapRecoveryForTest, createSwapRecoveryStatusForTest, createSwapRequestForTest } from './test/swaps';
+import { createSwapRecoveryForTest, createSwapRequestForTest } from './test/swaps';
 import {
   createCip103WalletForTest,
   createPartySetupWizardForTest,
@@ -1180,7 +1180,6 @@ it('opens the Account activity from a link, on reload and on back, and withdraws
   client.swaps.loadSwapRecovery.mockImplementation((_inputAllocation, leg) =>
     Promise.resolve(createSwapRecoveryForTest(swap, leg)),
   );
-  client.swaps.loadSwapRecoveryStatus.mockResolvedValue(createSwapRecoveryStatusForTest(swap, 'input'));
   const recover = vi
     .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
     .mockResolvedValue(undefined);

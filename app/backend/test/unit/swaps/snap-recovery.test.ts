@@ -34,8 +34,8 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     const query = `?inputAllocation=${inputAllocation}&leg=input`;
     const submit = (signature: string, as = subject) =>
       app.request(as, 'POST', path + '/submit' + query, { signature });
-    const status = () => app.request(subject, 'GET', path + '/status' + query);
-    return { ...mockSnapLedger('revoked'), signer, inputAllocation, key, prepare, submit, status };
+    const list = () => app.request(subject, 'GET', '/v1/swap-requests/mine');
+    return { ...mockSnapLedger('revoked'), signer, inputAllocation, key, prepare, submit, list };
   }
 
   it('allows the owner to withdraw an expired allocation while the pool is paused', async () => {
@@ -70,20 +70,17 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     });
     const confirmed = { outcome: 'confirmed', requestId: first.commandId };
     expect((await t.submit(signature)).json()).toEqual(confirmed);
-    expect((await t.status()).json()).toEqual({
-      inputAllocation: t.inputAllocation,
-      leg: 'input',
-      allocationCid: t.inputAllocation,
-      outcome: 'confirmed',
+    expect((await t.list()).json()).toMatchObject({
+      items: [{ inputAllocation: t.inputAllocation, inputReturned: true }],
     });
     expect((await t.submit(signature)).json()).toEqual(confirmed);
     expect(t.execute).toHaveBeenCalledOnce();
   });
 
-  it('requires continuous history, an active allocation and the same preparation to prove expiry', async () => {
+  it('requires a fresh scan, an active allocation and the same preparation to prove expiry', async () => {
     const t = await setupRecovery('snap-expiry');
     const { snap, commandId } = await t.prepare();
-    const expired = { ...snap, expiresAt: '2020-01-01T00:00:00Z', beginOffset: 10 };
+    const expired = { ...snap, expiresAt: '2020-01-01T00:00:00Z' };
     await app.db
       .updateTable('swap_requests')
       .set({ input_recovery_preparation: JSON.stringify(expired) })

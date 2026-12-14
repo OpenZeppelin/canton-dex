@@ -161,8 +161,6 @@ export interface WithdrawalRequestsTable extends DeferralColumns {
   created_at: Generated<string>;
 }
 
-export type StoredSwapRecoveryPreparation = SnapPreparation & { beginOffset?: number };
-
 export interface SwapRequestsTable {
   input_allocation: string;
   output_allocation: string;
@@ -177,8 +175,8 @@ export interface SwapRequestsTable {
   created_at: string;
   input_withdrawal_update_id: Nullable<string>;
   output_withdrawal_update_id: Nullable<string>;
-  input_recovery_preparation: NullableJson<StoredSwapRecoveryPreparation>;
-  output_recovery_preparation: NullableJson<StoredSwapRecoveryPreparation>;
+  input_recovery_preparation: NullableJson<SnapPreparation>;
+  output_recovery_preparation: NullableJson<SnapPreparation>;
 }
 
 interface SettlementsTable {

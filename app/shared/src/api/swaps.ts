@@ -177,7 +177,7 @@ export const SwapListQuery = Type.Object(
 export type SwapListQuery = Static<typeof SwapListQuery>;
 
 export type SwapRequestPage = { items: SwapRequest[]; nextCursor: string | null };
-export type OwnSwapRequestPage = SwapRequestPage & { reportedAtMs: number; requiresParty?: true };
+export type OwnSwapRequestPage = SwapRequestPage & { reportedAtMs: number };
 export type OperatorSwapRequestPage = SwapRequestPage & { pools: PoolSummary[] };
 
 export const SwapRecoveryQuery = Type.Object(
@@ -185,13 +185,6 @@ export const SwapRecoveryQuery = Type.Object(
   { additionalProperties: false },
 );
 export type SwapRecoveryQuery = Static<typeof SwapRecoveryQuery>;
-
-export const SwapRecoveryStatus = Type.Object({
-  ...SwapRecoveryQuery.properties,
-  allocationCid: contractIdText,
-  outcome: Type.Union([Type.Literal('pending'), Type.Literal('confirmed')]),
-});
-export type SwapRecoveryStatus = Static<typeof SwapRecoveryStatus>;
 
 export interface SwapRecovery extends SwapRecoveryQuery {
   reportedAtMs: number;

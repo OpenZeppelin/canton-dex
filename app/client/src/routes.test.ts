@@ -196,11 +196,11 @@ it('addresses recovery by allocation and leg, and checks the receipt against its
   expect(calls[1]?.url).toContain(`/recovery/submit?inputAllocation=${encodedId}&leg=input`);
 });
 
-it('encodes an opaque recovery ID and correlates the receipt to its leg', async () => {
-  const status = { inputAllocation: id, leg: 'output', allocationCid: 'output', outcome: 'confirmed' };
-  const { client, calls } = createClientWith(status);
-  await expect(client.swaps.loadSwapRecoveryStatus(id, 'output')).resolves.toEqual(status);
-  expect(calls[0]?.url).toContain(`/recovery/status?inputAllocation=${encodedId}&leg=output`);
+it('encodes an opaque recovery ID and correlates the allocation to its leg', async () => {
+  const recovery = { inputAllocation: id, leg: 'output', reportedAtMs: 1 };
+  const { client, calls } = createClientWith(recovery);
+  await expect(client.swaps.loadSwapRecovery(id, 'output')).resolves.toEqual(recovery);
+  expect(calls[0]?.url).toContain(`/recovery?inputAllocation=${encodedId}&leg=output`);
 });
 
 describe('withdrawal requests', () => {
