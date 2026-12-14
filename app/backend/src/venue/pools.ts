@@ -67,7 +67,7 @@ function parsePoolReserves(pool: Record<string, unknown>, state: Contract): Pool
 }
 
 /** A pool token's precision. The ledger writes a Daml `Int` as text. */
-function parseTokenDecimals(token: unknown): number {
+export function parseTokenDecimals(token: unknown): number {
   const decimals = Number(requireText(requireObject(token).decimals));
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > DAML_DECIMAL_PLACES)
     throw new Error(`Expected a token precision of at most ${String(DAML_DECIMAL_PLACES)} in the contract payload`);

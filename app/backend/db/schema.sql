@@ -68,15 +68,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
 
 CREATE TABLE IF NOT EXISTS settlements (
     command_id UUID PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('deposit', 'withdrawal')),
+    kind TEXT NOT NULL CHECK (kind IN ('deposit', 'withdrawal', 'swap')),
     pool_id TEXT NOT NULL,
     operator_party TEXT NOT NULL,
     begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0),
-    result JSONB
+    result JSONB,
+    swap_input_allocation TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS settlements_open_pool
     ON settlements (pool_id) WHERE result IS NULL;
+
+CREATE INDEX IF NOT EXISTS settlements_pool_latest
+    ON settlements (pool_id, created_at DESC, command_id DESC);
 
 CREATE TABLE IF NOT EXISTS deposit_requests (
     id UUID PRIMARY KEY,
@@ -171,6 +176,8 @@ CREATE TABLE IF NOT EXISTS swap_requests (
     output_withdrawal_update_id TEXT,
     input_recovery_preparation JSONB,
     output_recovery_preparation JSONB,
+    settlement_id UUID REFERENCES settlements(command_id),
+    cancel_reason TEXT CHECK (cancel_reason IN ('Access', 'Terms', 'Deadline', 'Limit')),
     UNIQUE (update_id, node_id)
 );
 

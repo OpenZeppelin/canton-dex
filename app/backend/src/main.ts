@@ -1,9 +1,8 @@
 import { createRemoteJWKSet } from 'jose';
-import { startDepositPolling } from './deposits/deposit-polling.js';
-import { startWithdrawalPolling } from './withdrawals/withdrawal-polling.js';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
+import { startSettlementPolling } from './settlements/polling.js';
 import { loadOperatorPools, listTraderPools } from './venue/pools.js';
 import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, requirePort } from './platform/config.js';
 import { createDatabase, ensureSchema } from './platform/database.js';
@@ -30,7 +29,7 @@ const app = await createApp({
 });
 
 const settlementDb = createBackendDatabase();
-const stopPolling = [startDepositPolling, startWithdrawalPolling, startSwapDiscovery].map((start) =>
+const stopPolling = [startSettlementPolling, startSwapDiscovery].map((start) =>
   start({ db, settlementDb, log: app.log }),
 );
 app.addHook('preClose', async () => {

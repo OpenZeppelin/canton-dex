@@ -268,7 +268,7 @@ export type KindSettlementRequest<K extends LiquidityRequestKind> = SettlementRe
  */
 export function createSettlementStore<K extends LiquidityRequestKind>(
   kind: K,
-): SettlementStore<KindSettlementRequest<K>, ClosedSettlementAttempt> {
+): Required<SettlementStore<KindSettlementRequest<K>, ClosedSettlementAttempt>> {
   type Attempt = SettlementAttempt<KindSettlementRequest<K>>;
   const table: LiquidityRequestTable = requestTables[kind];
   const requests = sql<SettlementRow<StoredRequestPreparations[K]>>`${sql.table(table)}`.as('r');

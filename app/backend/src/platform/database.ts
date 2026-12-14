@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { Kysely, PostgresDialect, sql, type ColumnType, type Generated } from 'kysely';
 import pg from 'pg';
 import type {
+  CancelReason,
   Decision,
   DepositPreparation,
   LiquidityRequestKind,
@@ -82,6 +83,8 @@ export interface RecordedLiquidityRequest {
   lpAllocation: string;
 }
 
+export type SettlementKind = LiquidityRequestKind | 'swap';
+
 /** How the pool settled one request of an attempt: its receipt and what it moved, or why it skipped the request. */
 export type PoolRequestResult =
   | (Extract<LiquidityRequestResult, { outcome: 'settled' }> & { receiptCid: string })
@@ -115,6 +118,15 @@ export type SettlementAttemptResult =
 export type ClosedSettlementAttempt =
   | (Extract<SettlementAttemptResult, { outcome: 'committed' }> & { requestResults: Record<string, PoolRequestResult> })
   | (Extract<SettlementAttemptResult, { outcome: 'rejected' }> & { requestResults: Record<string, RequestRejection> });
+
+export type SwapSettlementResult =
+  | (RequestRejection & { outcome: 'grant-archived' | 'grant-inactive' })
+  | { outcome: 'settled'; updateId: string; receiptCid: string; stateCid: string; amountOut: string }
+  | { outcome: 'skipped'; updateId: string; stateCid: string; configCid: string; reason: string }
+  | { outcome: 'returned'; updateId: string }
+  | { outcome: 'allocation-inactive'; contractId: string; ledgerOffset: number };
+
+export type StoredSettlementResult = SettlementAttemptResult | SwapSettlementResult;
 
 /** The preparation each request kind stores. */
 export interface StoredRequestPreparations {
@@ -177,15 +189,19 @@ export interface SwapRequestsTable {
   output_withdrawal_update_id: Nullable<string>;
   input_recovery_preparation: NullableJson<SnapPreparation>;
   output_recovery_preparation: NullableJson<SnapPreparation>;
+  settlement_id: Nullable<string>;
+  cancel_reason: Nullable<CancelReason>;
 }
 
 interface SettlementsTable {
-  kind: LiquidityRequestKind;
+  kind: SettlementKind;
   pool_id: string;
   command_id: string;
   operator_party: string;
   begin_offset: string;
-  result: NullableJson<SettlementAttemptResult>;
+  result: NullableJson<StoredSettlementResult>;
+  swap_input_allocation: Nullable<string>;
+  created_at: Generated<string>;
 }
 
 interface PausedPoolsTable {

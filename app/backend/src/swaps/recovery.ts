@@ -14,9 +14,11 @@ import { isPastSwapDeadline, requireOwnerParty } from './workflow.js';
 async function requireOwnSwapLeg(db: Db, trader: Caller, query: api.SwapRecoveryQuery, fresh = false) {
   const partyId = await requireOwnerParty(db, trader);
   const recorded = await findOwnSwapLeg(db, partyId, query);
+  if (recorded?.settlementResult?.outcome === 'settled') throw new HttpError(409, 'This swap has already settled');
   if (recorded?.withdrawalUpdateId) return { ...recorded, history: undefined };
   const history = await reconcileSwapRequests(db, fresh).catch((cause: unknown) => ({ cause }));
   const row = await findOwnSwapLeg(db, partyId, query);
+  if (row?.settlementResult?.outcome === 'settled') throw new HttpError(409, 'This swap has already settled');
   if (row) return { ...row, history: 'cause' in history ? undefined : history };
   if ('cause' in history)
     throw new HttpError(503, 'Swap history unavailable. Cannot verify this allocation.', undefined, history);
