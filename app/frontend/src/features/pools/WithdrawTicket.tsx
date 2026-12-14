@@ -8,6 +8,7 @@ import { toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
 import { DEFAULT_TOLERANCE_BPS, formatTolerance, type PositionRead } from './helpers';
 import { LocalTime } from './LocalTime';
+import { RequestResult } from './RequestResult';
 import { TolerancePicker } from './TolerancePicker';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
 
@@ -37,12 +38,14 @@ export function WithdrawTicket({
   positionRead,
   canWithdraw,
   accessStatusId,
+  onFinished,
 }: {
   client: DexClient;
   pool: PoolSummary;
   positionRead: PositionRead;
   canWithdraw: boolean;
   accessStatusId: string;
+  onFinished: () => void;
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -54,8 +57,9 @@ export function WithdrawTicket({
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
   const [keyIndex, setKeyIndex] = useState('0');
-  const approval = useLiquidityRequest(client, createWithdrawalFlow(client), poolId);
-  const { pendingId, confirmedId } = approval;
+  const approval = useLiquidityRequest(client, createWithdrawalFlow(client), poolId, onFinished);
+  const { pendingId, recorded } = approval;
+  const recordedId = recorded?.requestId;
   const position = positionRead.outcome === 'current' ? positionRead.position : undefined;
   // Known only while the last read is current, so neither Max nor the limit uses a stale position.
   const lpAvailable = positionRead.outcome === 'current' ? (position?.lpAvailable ?? '0') : undefined;
@@ -67,7 +71,7 @@ export function WithdrawTicket({
   const limit = lpAvailable === undefined ? '' : ` up to ${lpAvailable} LP`;
   // A request needs a known balance: an amount checked only for its form could exceed it.
   const valid = isWellFormed && lpAvailable !== undefined && !exceedsAvailable;
-  const needsQuote = canWithdraw && valid && !pendingId && !confirmedId && !reviewing;
+  const needsQuote = canWithdraw && valid && !pendingId && !recordedId && !reviewing;
   const canSign =
     canWithdraw && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
 
@@ -91,8 +95,8 @@ export function WithdrawTicket({
   }, [client, poolId, amount, toleranceBps, needsQuote]);
 
   useEffect(() => {
-    if (reviewing || pendingId || confirmedId) heading.current?.focus();
-  }, [reviewing, pendingId, confirmedId]);
+    if (reviewing || pendingId || recordedId) heading.current?.focus();
+  }, [reviewing, pendingId, recordedId]);
 
   function editTerms(change: () => void) {
     change();
@@ -123,24 +127,26 @@ export function WithdrawTicket({
         </LoadingButton>
       </>
     );
-  } else if (confirmedId) {
+  } else if (recorded) {
     panel = (
       <div role="status" className="grid gap-3 text-sm">
-        <p>Withdrawal request submitted. LP tokens are locked for settlement.</p>
+        <RequestResult kind="withdrawal" result={recorded.result} pool={pool} />
         <details>
           <summary className="cursor-pointer">Request reference</summary>
-          <code className="break-all text-xs">{confirmedId}</code>
+          <code className="break-all text-xs">{recorded.requestId}</code>
         </details>
-        <Button
-          variant="outline"
-          onClick={() => {
-            editTerms(() => {
-              setLpAmount('');
-            });
-          }}
-        >
-          New withdrawal
-        </Button>
+        {!approval.following && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              editTerms(() => {
+                setLpAmount('');
+              });
+            }}
+          >
+            New withdrawal
+          </Button>
+        )}
       </div>
     );
   } else if (reviewing && quote && payouts) {
@@ -276,6 +282,7 @@ export function WithdrawTicket({
       </h2>
       {panel}
       <ErrorBanner error={quoteError ?? approval.error} title="Withdrawal request failed" size="compact" />
+      <ErrorBanner error={approval.followError} title="Could not check the request" size="compact" />
     </Card>
   );
 }

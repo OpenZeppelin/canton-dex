@@ -67,11 +67,29 @@ export function toSettlementId<K extends LiquidityRequestKind>(
   return `${kind}:${[terms.requestId, ...amounts.map(decimalToUnits), deadline].join(':')}`;
 }
 
-/** Where a prepared liquidity request stands: locked by Canton, still open, or past the time it could commit. */
-export interface LiquidityRequestStatus {
-  outcome: 'confirmed' | 'pending' | 'expired';
-  requestId: string;
-}
+/** The documented reasons, as `CancelReason` in `app/contracts/daml/Lib/Tokens.daml`, that a request did not settle. */
+export type CancelReason = 'Access' | 'Deadline' | 'Limit' | 'Terms';
+
+/**
+ * What became of a recorded request: queued until its settlement attempt closes, settled with what it moved, or not
+ * settled with the reason, the pool's skip reason or rejection as `cause`, and where its funds stand. Funds whose return
+ * the backend gave up stay locked until the trader withdraws them after the deadline.
+ */
+export type LiquidityRequestResult =
+  | { outcome: 'queued' }
+  | { outcome: 'settled'; baseAmount: string; quoteAmount: string; lpAmount: string; settledAt: string }
+  | { outcome: 'not-settled'; reason: CancelReason; cause: string; funds: 'returning' | 'returned' | 'locked' };
+
+/**
+ * Where a prepared liquidity request stands: locked by Canton with its result, still open, or past the time it could
+ * commit.
+ */
+export type LiquidityRequestStatus =
+  | { outcome: 'confirmed'; requestId: string; result: LiquidityRequestResult }
+  | { outcome: 'pending' | 'expired'; requestId: string };
+
+/** Whether Canton recorded a listed request and, once it did, its result. */
+export type LiquidityRequestState = { status: 'pending' } | { status: 'confirmed'; result: LiquidityRequestResult };
 
 export interface PoolInstrument {
   admin: string;

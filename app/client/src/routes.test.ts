@@ -180,7 +180,7 @@ describe('withdrawal requests', () => {
   const withdrawalQuote = cip103Withdrawal.quote;
 
   it('sends the reviewed withdrawal quote unchanged, then checks the status of the same request', async () => {
-    const confirmed = { requestId, outcome: 'confirmed' };
+    const confirmed = { requestId, outcome: 'confirmed', result: { outcome: 'queued' } };
     const { client, calls } = createClientAnswering(({ url }) =>
       createJsonResponse(200, url.endsWith('/quote') ? withdrawalQuote : confirmed),
     );
@@ -223,7 +223,8 @@ describe('deposit requests', () => {
   };
 
   it('sends the reviewed quote unchanged, then checks the status of the same request', async () => {
-    const confirmed = { requestId, outcome: 'confirmed' };
+    const settled = { baseAmount: '1', quoteAmount: '2', lpAmount: '3', settledAt: onboarding.createdAt };
+    const confirmed = { requestId, outcome: 'confirmed', result: { outcome: 'settled', ...settled } };
     const { client, calls } = createClientAnswering(({ url }) =>
       createJsonResponse(200, url.endsWith('/quote') ? quote : confirmed),
     );

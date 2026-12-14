@@ -1,29 +1,40 @@
 import { randomUUID } from 'node:crypto';
-import type { LiquidityRequestKind, Profile } from '@canton-dex/shared';
+import type { LiquidityRequestKind, LiquidityRequestPage, LiquidityRequestSummary, Profile } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveDepositPreparation } from '../../../src/deposits/store.js';
-import { createSettlementStore, saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
+import {
+  createSettlementStore,
+  FUND_RETURN_MAX_FAILURES,
+  saveRecordedRequest,
+} from '../../../src/liquidity-requests/store.js';
 import { returnUnsettledRequestFunds } from '../../../src/liquidity-requests/workflow.js';
 import type { PoolRequestResult, RequestRejection } from '../../../src/platform/database.js';
 import { saveWithdrawalPreparation } from '../../../src/withdrawals/store.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
-import { createCommittedSettlement, settledRequest } from '../../settlement-fixture.js';
+import { createCommittedSettlement, queued, settledRequest, settledResult } from '../../settlement-fixture.js';
 import { createStoredWithdrawalPreparation } from '../../withdrawal-fixture.js';
-import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
+import { createReviewablePool, hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
+
+vi.mock(import('../../../src/deposits/deposit-ledger.js'));
+vi.mock(import('../../../src/withdrawals/withdrawal-ledger.js'));
 
 const recorded = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'lock' };
 const tables = { deposit: 'deposit_requests', withdrawal: 'withdrawal_requests' } as const;
+const requestPaths = { deposit: '/v1/deposit-requests', withdrawal: '/v1/withdrawal-requests' } as const;
+const expired = { outcome: 'skipped', reason: 'Expired' } as const;
 
 describe.skipIf(!hasDatabase)('returning request funds', () => {
   const app = useOnboardingApp();
   const ledger = { returnRequestFunds: vi.fn<(...args: unknown[]) => Promise<void>>() };
   const onError = vi.fn();
+  let trader: string;
   let traderAccountId: string;
 
   beforeEach(async ({ task }) => {
     await sql`TRUNCATE withdrawal_requests, deposit_requests, settlements CASCADE`.execute(app.db);
-    traderAccountId = (await app.request(task.name, 'GET', '/v1/me')).json<Profile>().accountId;
+    trader = task.name;
+    traderAccountId = (await app.request(trader, 'GET', '/v1/me')).json<Profile>().accountId;
     ledger.returnRequestFunds.mockReset().mockResolvedValue(undefined);
     onError.mockClear();
   });
@@ -179,6 +190,65 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     });
     await returnFunds('deposit');
     expect(held).toEqual([{ id, delay: 300 }]);
+  });
+
+  const notSettled = { outcome: 'not-settled', reason: 'Deadline', cause: 'Expired' } as const;
+  const seedSkippedRequest = (kind: LiquidityRequestKind) => seedCommittedRequest(kind, expired);
+
+  it.each([
+    ['a queued deposit', 'deposit', seedRecordedRequest, queued],
+    ['a settled deposit', 'deposit', (kind) => seedCommittedRequest(kind, settledRequest), settledResult],
+    ['a settled withdrawal', 'withdrawal', (kind) => seedCommittedRequest(kind, settledRequest), settledResult],
+    [
+      'a skipped deposit whose funds are returning',
+      'deposit',
+      seedSkippedRequest,
+      { ...notSettled, funds: 'returning' },
+    ],
+    [
+      'a skipped withdrawal whose funds returned',
+      'withdrawal',
+      async (kind) => {
+        const id = await seedSkippedRequest(kind);
+        await returnFunds(kind);
+        return id;
+      },
+      { ...notSettled, funds: 'returned' },
+    ],
+    [
+      'a skipped deposit whose return was given up',
+      'deposit',
+      async (kind) => {
+        const id = await seedSkippedRequest(kind);
+        await app.db
+          .updateTable(tables[kind])
+          .set({ return_funds_after: null, fund_return_failures: FUND_RETURN_MAX_FAILURES })
+          .where('id', '=', id)
+          .execute();
+        return id;
+      },
+      { ...notSettled, funds: 'locked' },
+    ],
+    [
+      'a deposit rejected because its grant ended',
+      'deposit',
+      () => seedRejectedDeposit({ outcome: 'grant-archived', contractId: 'grant', ledgerOffset: 1 }),
+      { outcome: 'not-settled', reason: 'Access', cause: 'grant-archived', funds: 'returning' },
+    ],
+  ] as const satisfies readonly [
+    string,
+    LiquidityRequestKind,
+    (kind: LiquidityRequestKind) => Promise<string>,
+    object,
+  ][])('reports the result of %s to its trader and the operator', async (_label, kind, seed, result) => {
+    const requestId = await seed(kind);
+    app.loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [createReviewablePool('pool')] });
+    const status = await app.request(trader, 'GET', `${requestPaths[kind]}/${requestId}`);
+    const page = await app.request('operator', 'GET', requestPaths[kind]);
+    expect([status.json(), page.json<LiquidityRequestPage<LiquidityRequestSummary>>().items]).toEqual([
+      { outcome: 'confirmed', requestId, result },
+      [expect.objectContaining({ requestId, status: 'confirmed', result })],
+    ]);
   });
 
   it('gives up a return after five failures and reports it', async () => {

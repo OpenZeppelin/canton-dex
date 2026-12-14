@@ -84,6 +84,7 @@ export function TraderPoolPage({
             canDeposit={canDeposit}
             accessStatusId={accessStatusId}
             client={client}
+            onFinished={positions.reload}
           />
           <WithdrawTicket
             client={client}
@@ -91,6 +92,7 @@ export function TraderPoolPage({
             positionRead={positionRead}
             canWithdraw={canDeposit}
             accessStatusId={accessStatusId}
+            onFinished={positions.reload}
           />
         </div>
       </div>

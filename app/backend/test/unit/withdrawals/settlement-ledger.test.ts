@@ -6,6 +6,7 @@ import { SETTLE_WITHDRAWALS_CHOICE, withdrawalSettlementLedger } from '../../../
 import { allocations, depositPoolId, mockDepositReader, mockDepositVenue, stateCid } from '../../deposit-fixture.js';
 import { createStoredWithdrawalPreparation, createWithdrawalQuote } from '../../withdrawal-fixture.js';
 import { createContract, createFakeLedger } from '../../ledger-fixture.js';
+import { settledRequest } from '../../settlement-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
 const { operatorLedger } = venue;
@@ -53,7 +54,8 @@ it('submits the signed withdrawal terms under the active delegation', async () =
   });
 });
 
-const outcome = { baseAmount: '2', quoteAmount: '6', lpAmount: '3' };
+const outcome = { baseAmount: '2.0000000000', quoteAmount: '6.0000000000', lpAmount: '3.0000000000' };
+const { settledAt: effectiveAt } = settledRequest;
 const settled = { stateCid: 'successor', outcomes: [{ tag: 'Settled', value: { receiptCid: 'receipt', outcome } }] };
 
 function mockSettlementHistory(exerciseResult: object, argument = choiceArgument) {
@@ -63,7 +65,7 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
   const event = {
     ExercisedEvent: { ...exercise, actingParties: ['operator'], choiceArgument: argument, exerciseResult },
   };
-  const tx = { commandId: attempt.commandId, offset: 13, updateId: 'settlement', events: [event] };
+  const tx = { commandId: attempt.commandId, offset: 13, updateId: 'settlement', effectiveAt, events: [event] };
   vi.spyOn(operatorLedger.api, 'post').mockResolvedValue({
     lowestPageOffsetExclusive: attempt.beginOffset,
     highestPageOffsetInclusive: tx.offset,
@@ -80,7 +82,7 @@ it('reads a settled withdrawal from the delegated exercise', async () => {
       outcome: 'committed',
       updateId: 'settlement',
       stateCid: 'successor',
-      requestResults: { [requestId]: { outcome: 'settled', receiptCid: 'receipt' } },
+      requestResults: { [requestId]: settledRequest },
     },
   });
 });

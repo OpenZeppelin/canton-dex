@@ -1,4 +1,4 @@
-import type { PoolSummary, Position } from '@canton-dex/client';
+import type { CancelReason, LiquidityRequestState, PoolSummary, Position } from '@canton-dex/client';
 import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
@@ -79,3 +79,30 @@ export function truncateMiddle(value: string, { headLength, tailLength }: { head
 
 /** A request or pool ID shortened for a table cell. */
 export const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });
+
+/** A base and a quote amount in the pool's symbols, such as `0.25 dCBTC + 100.5 cUSDC`. */
+export function formatTokenAmounts(
+  { baseAmount, quoteAmount }: { baseAmount: string; quoteAmount: string },
+  pool: PoolSummary | undefined,
+) {
+  return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
+}
+
+/** Why a request did not settle, as its trader and the operator read it. */
+export const cancelReasonMessages: Record<CancelReason, string> = {
+  Deadline: 'The settlement deadline passed before the pool settled the request.',
+  Limit: 'The pool price moved beyond the signed limits.',
+  Access: 'The pool access grant ended before settlement.',
+  Terms: 'The request did not match its signed terms.',
+};
+
+const fundsLabels = { returning: 'funds returning', returned: 'funds returned', locked: 'funds locked' } as const;
+
+/** Where a listed request's settlement stands, such as `Not settled (BelowMinLpOut), funds returned`. */
+export function formatRequestResult(state: LiquidityRequestState) {
+  if (state.status === 'pending') return 'Not started';
+  const { result } = state;
+  if (result.outcome === 'queued') return 'Queued';
+  if (result.outcome === 'settled') return 'Settled';
+  return `Not settled (${result.cause}), ${fundsLabels[result.funds]}`;
+}

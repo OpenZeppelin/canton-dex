@@ -10,7 +10,7 @@ import {
   type HoldingCandidate,
   type LiquidityRequestPage,
   type LiquidityRequestSummary,
-  type LiquidityRequestStatus,
+  type LiquidityRequestState,
   type LiquidityPreparation,
   type PoolInstrument,
   type SettlementId,
@@ -115,10 +115,10 @@ export type DepositPreparation = LiquidityPreparation<
   DepositHoldings
 >;
 
-/** A prepared deposit request as the operator lists it: both token amounts and whether Canton locked them. */
-export interface DepositRequest extends LiquidityRequestSummary, Pick<DepositQuote, 'baseAmount' | 'quoteAmount'> {
-  status: Exclude<LiquidityRequestStatus['outcome'], 'expired'>;
-}
+/** A prepared deposit request as the operator lists it: both token amounts, whether Canton locked them and the result. */
+export type DepositRequest = LiquidityRequestSummary &
+  Pick<DepositQuote, 'baseAmount' | 'quoteAmount'> &
+  LiquidityRequestState;
 
 export type DepositRequestPage = LiquidityRequestPage<DepositRequest>;
 

@@ -1,7 +1,8 @@
-import type { LiquidityPreparation, LiquidityRequestTerms } from '@canton-dex/shared';
+import type { CancelReason, LiquidityPreparation, LiquidityRequestTerms } from '@canton-dex/shared';
 import {
   isContractEventsNotFound,
   ledgerTimeToleranceMs,
+  parseDecimal,
   requireList,
   requireObject,
   requireText,
@@ -29,9 +30,6 @@ import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 import { listLiquidityTokenDisclosures } from './request-ledger.js';
 
-/** The documented reasons, as `CancelReason` in `app/contracts/daml/Lib/Tokens.daml`, the backend returns funds for. */
-export type CancelReason = 'Access' | 'Deadline' | 'Limit' | 'Terms';
-
 export const CANCEL_REQUEST_CHOICE = 'VenueDelegation_CancelRequest';
 
 const emptyExtraArgs = { context: { values: {} }, meta: { values: {} } };
@@ -49,13 +47,24 @@ export interface SettlementRequest<Quote> {
   allocations: Pick<RecordedLiquidityRequest, 'baseAllocation' | 'quoteAllocation' | 'lpAllocation'>;
 }
 
-/** One request's outcome in a committed settlement: its receipt, or why the pool skipped it. */
-function parseRequestResult(value: unknown): PoolRequestResult {
+/**
+ * One request's outcome in a committed settlement: its receipt and the amounts it moved, settled when the settlement
+ * took effect, or why the pool skipped it. A deposit's and a withdrawal's outcome both carry the three amounts.
+ */
+function parseRequestResult(value: unknown, settledAt: string): PoolRequestResult {
   const { tag, value: fields } = requireObject(value);
   const outcome = requireObject(fields);
-  if (tag === 'Settled') return { outcome: 'settled', receiptCid: requireText(outcome.receiptCid) };
   if (tag === 'Skipped') return { outcome: 'skipped', reason: requireText(outcome.reason) };
-  throw new Error('Invalid request outcome in liquidity settlement');
+  if (tag !== 'Settled') throw new Error('Invalid request outcome in liquidity settlement');
+  const { baseAmount, quoteAmount, lpAmount } = requireObject(outcome.outcome);
+  return {
+    outcome: 'settled',
+    receiptCid: requireText(outcome.receiptCid),
+    baseAmount: parseDecimal(baseAmount),
+    quoteAmount: parseDecimal(quoteAmount),
+    lpAmount: parseDecimal(lpAmount),
+    settledAt,
+  };
 }
 
 /** Requires exactly one match for a settlement dependency in the venue's active contracts. */
@@ -250,8 +259,12 @@ export function createSettlementLedger<Quote extends { settlementDeadline: strin
     const result = requireObject(exercise.exerciseResult);
     const outcomes = requireList(result.outcomes);
     if (outcomes.length !== items.length) throw new Error('Expected one settlement outcome per request');
+    const settledAt = requireText(tx.effectiveAt);
     const requestResults = Object.fromEntries(
-      attempt.requests.map(({ preparation }, index) => [preparation.requestId, parseRequestResult(outcomes[index])]),
+      attempt.requests.map(({ preparation }, index) => [
+        preparation.requestId,
+        parseRequestResult(outcomes[index], settledAt),
+      ]),
     );
     const stateCid = requireText(result.stateCid);
     const settled = Object.values(requestResults).some(({ outcome }) => outcome === 'settled');

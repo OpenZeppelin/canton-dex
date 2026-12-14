@@ -16,6 +16,7 @@ import {
   mockDepositVenue,
   stateCid,
 } from '../../deposit-fixture.js';
+import { settledRequest } from '../../settlement-fixture.js';
 import { createCantonError, createContract, createFakeLedger } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
@@ -79,7 +80,14 @@ it('submits the signed request under the active delegation with both reserve hol
   );
 });
 
-const outcome = { baseAmount: '2', quoteAmount: '6', baseRefund: '0', quoteRefund: '0', lpAmount: '3' };
+const outcome = {
+  baseAmount: '2.0000000000',
+  quoteAmount: '6.0000000000',
+  baseRefund: '0.0000000000',
+  quoteRefund: '0.0000000000',
+  lpAmount: '3.0000000000',
+};
+const { settledAt: effectiveAt } = settledRequest;
 const settled = { stateCid: 'successor', outcomes: [{ tag: 'Settled', value: { receiptCid: 'receipt', outcome } }] };
 const skipped = { stateCid: batch.stateCid, outcomes: [{ tag: 'Skipped', value: { reason: 'BelowMinLpOut' } }] };
 
@@ -90,7 +98,7 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
   const event = {
     ExercisedEvent: { ...exercise, actingParties: ['operator'], choiceArgument: argument, exerciseResult },
   };
-  const tx = { commandId: attempt.commandId, offset: 13, updateId: 'settlement', events: [event] };
+  const tx = { commandId: attempt.commandId, offset: 13, updateId: 'settlement', effectiveAt, events: [event] };
   return vi.spyOn(operatorLedger.api, 'post').mockResolvedValue({
     lowestPageOffsetExclusive: attempt.beginOffset,
     highestPageOffsetInclusive: tx.offset,
@@ -99,7 +107,7 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
 }
 
 it.each([
-  ['settled', settled, 'successor', { outcome: 'settled', receiptCid: 'receipt' }],
+  ['settled', settled, 'successor', settledRequest],
   ['skipped', skipped, batch.stateCid, { outcome: 'skipped', reason: 'BelowMinLpOut' }],
 ])('reads a %s deposit outcome from an exercise without created events', async (_label, result, stateCid, expected) => {
   const post = mockSettlementHistory(result);
@@ -161,7 +169,7 @@ describe('an attempt of two deposits', () => {
         stateCid: 'successor',
         requestResults: {
           [requestId]: { outcome: 'skipped', reason: 'BelowMinLpOut' },
-          'deposit-2': { outcome: 'settled', receiptCid: 'receipt' },
+          'deposit-2': settledRequest,
         },
       },
     });
