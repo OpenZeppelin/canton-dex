@@ -3,14 +3,21 @@ import type { Static, TSchema } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller, type Caller } from '../iam/authentication.js';
 import type { Db } from '../platform/database.js';
+import type { PoolQueries } from '../venue/workflow.js';
 
 const swaps = () => import('./workflow.js');
+const recovery = () => import('./recovery.js');
 
-export function registerSwapRoutes(app: FastifyInstance, db: Db) {
+export function registerSwapRoutes(
+  app: FastifyInstance,
+  services: { db: Db } & Pick<PoolQueries, 'loadOperatorPools'>,
+) {
+  const { db } = services;
   const trader = { access: 'TRADER' } as const;
   const owner = { access: 'authenticated' } as const;
   const requests = '/v1/swap-requests';
   const request = requests + '/:requestId';
+  const leg = requests + '/recovery';
   const params = api.LiquidityRequestPath;
   const body = api.LiquidityRequestSubmission;
   const querystring = api.SwapStatusQuery;
@@ -33,6 +40,21 @@ export function registerSwapRoutes(app: FastifyInstance, db: Db) {
   get('/v1/swaps/authorization', trader, api.SwapSnapshotQuery, async (caller, { poolId }) =>
     (await swaps()).loadSwapAuthorization(db, caller, poolId),
   );
+  get(requests + '/mine', owner, api.SwapListQuery, async (caller, query) =>
+    (await swaps()).listOwnSwapRequests(db, caller, query),
+  );
+  get(leg, owner, api.SwapRecoveryQuery, async (caller, query) =>
+    (await recovery()).loadSwapRecovery(db, caller, query),
+  );
+  get(leg + '/status', owner, api.SwapRecoveryQuery, async (caller, query) =>
+    (await recovery()).loadSwapRecoveryStatus(db, caller, query),
+  );
+
+  app.get<{ Querystring: api.SwapListQuery }>(
+    requests,
+    { config: { access: 'OPERATOR' }, schema: { querystring: api.SwapListQuery } },
+    async (req) => (await swaps()).listSwapRequests(services, requireCaller(req), req.query),
+  );
   app.put<{ Params: api.LiquidityRequestPath; Body: api.SwapDispatch }>(
     request + '/dispatch',
     { config: trader, schema: { params, body: api.SwapDispatch } },
@@ -53,5 +75,15 @@ export function registerSwapRoutes(app: FastifyInstance, db: Db) {
     { config: trader, schema: { params, querystring, body } },
     async (req) =>
       (await swaps()).submitSnapSwap(db, requireCaller(req), req.params.requestId, req.query.grantCid, req.body),
+  );
+  app.post<{ Body: api.SwapRecoveryQuery }>(
+    leg + '/prepare',
+    { config: owner, schema: { body: api.SwapRecoveryQuery } },
+    async (req) => (await recovery()).prepareSwapRecovery(db, requireCaller(req), req.body),
+  );
+  app.post<{ Querystring: api.SwapRecoveryQuery; Body: api.LiquidityRequestSubmission }>(
+    leg + '/submit',
+    { config: owner, schema: { querystring: api.SwapRecoveryQuery, body } },
+    async (req) => (await recovery()).submitSwapRecovery(db, requireCaller(req), req.query, req.body),
   );
 }

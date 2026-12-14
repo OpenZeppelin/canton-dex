@@ -6,6 +6,7 @@ import { requestLedger, type RequestPool, type SigningParty } from '../liquidity
 import { requireRunningPool, requireSigningParty } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
+import type { PoolQueries } from '../venue/workflow.js';
 import { reconcileSwapRequests } from './discovery.js';
 import * as store from './store.js';
 import * as ledger from './swap-ledger.js';
@@ -193,4 +194,24 @@ async function inspectSwap(
   if (pair === 'different' && review) throw createSwapIdConflict();
   if (expired) return { status: { requestId, outcome: 'expired' } };
   return { status: { requestId, outcome: 'pending' }, beginOffset: history.endOffset };
+}
+
+export async function listOwnSwapRequests(
+  db: Db,
+  trader: Caller,
+  query: api.SwapListQuery,
+): Promise<api.OwnSwapRequestPage> {
+  const partyId = await loadAccountParty(db, trader.account.id);
+  if (!partyId) return { items: [], nextCursor: null, reportedAtMs: Date.now(), requiresParty: true };
+  return { ...(await store.loadSwapRequestPage(db, { partyId }, query)), reportedAtMs: Date.now() };
+}
+
+export async function listSwapRequests(
+  { db, loadOperatorPools }: { db: Db } & Pick<PoolQueries, 'loadOperatorPools'>,
+  operator: Caller,
+  query: api.SwapListQuery,
+): Promise<api.OperatorSwapRequestPage> {
+  const result = await loadOperatorPools(operator);
+  const pools = result.outcome === 'delegated' ? result.pools : [];
+  return { ...(await store.loadSwapRequestPage(db, { pools }, query)), pools };
 }

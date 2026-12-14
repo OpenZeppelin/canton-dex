@@ -4,6 +4,7 @@
  */
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { URL as NodeURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import {
   createDexClient,
@@ -38,7 +39,7 @@ import { createDemoPoolSpecs, toLpSymbol } from '../demo/pool-catalog.js';
 const env = Object.assign(
   {},
   ...['.env.example', '.env', '.env.local'].map((file) => {
-    const path = new URL(`../${file}`, import.meta.url);
+    const path = new NodeURL(`../${file}`, import.meta.url);
     return existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {};
   }),
 ) as Record<string, string | undefined>;
@@ -119,6 +120,16 @@ export function signInAsOperator(): Promise<Session> {
   );
 }
 
+export async function signInAsOperatorService(): Promise<Pick<Session, 'accessToken'>> {
+  const body = new URLSearchParams({ grant_type: 'client_credentials' });
+  body.set('client_id', requireSetting('DEX_OPERATOR_CLIENT_ID'));
+  body.set('client_secret', requireSetting('DEX_OPERATOR_CLIENT_SECRET'));
+  const response = await fetch(`${realmUrl}/protocol/openid-connect/token`, { method: 'POST', body });
+  if (!response.ok) throw new Error(`Keycloak refused the operator service (HTTP ${String(response.status)})`);
+  const { access_token: accessToken } = (await response.json()) as { access_token: string };
+  return { accessToken };
+}
+
 /** The demo pools' LP instruments, which leave out a pool that a stopped scenario left behind. */
 const demoLpSymbols = new Set<string>(createDemoPoolSpecs(partyPrefix).map(({ poolId }) => toLpSymbol(poolId)));
 
@@ -139,7 +150,7 @@ export async function loadSeededVenue() {
 }
 
 /** Registers a new user in the DEX realm through Keycloak's admin API and signs them in. */
-export async function signUpTrader(): Promise<Session & { readonly name: string }> {
+export async function signUpTrader() {
   const name = `e2e-${randomUUID().slice(0, 8)}`;
   const password = randomUUID();
   const admin = await fetch(`${keycloakUrl}/realms/master/protocol/openid-connect/token`, {
@@ -166,7 +177,7 @@ export async function signUpTrader(): Promise<Session & { readonly name: string 
     }),
   });
   if (created.status !== 201) throw new Error(`Keycloak did not create ${name} (HTTP ${String(created.status)})`);
-  return { ...(await signIn(name, password)), name };
+  return { ...(await signIn(name, password)), name, signInAgain: () => signIn(name, password) };
 }
 
 export interface Wallet {
@@ -360,7 +371,7 @@ export async function expectProblem(call: () => Promise<unknown>, status: number
 }
 
 /** Calls the participant's JSON Ledger API with the session's own token, as a wallet or script would. */
-export async function requestLedger<T>(session: Session, path: string, body?: object): Promise<T> {
+export async function requestLedger<T>(session: Pick<Session, 'accessToken'>, path: string, body?: object): Promise<T> {
   const response = await fetch(`${ledgerUrl}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { authorization: `Bearer ${session.accessToken}`, 'content-type': 'application/json' },
@@ -380,7 +391,7 @@ interface ActiveContract {
 }
 
 /** Reads the party's active contracts from the participant with the trader's own token. */
-export async function listActiveContracts(trader: Session, party: string) {
+export async function listActiveContracts(trader: Pick<Session, 'accessToken'>, party: string) {
   const { offset } = await requestLedger<{ offset: number }>(trader, '/v2/state/ledger-end');
   const contracts = await requestLedger<ActiveContract[]>(trader, '/v2/state/active-contracts', {
     activeAtOffset: offset,

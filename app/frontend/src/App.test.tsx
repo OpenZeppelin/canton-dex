@@ -15,6 +15,7 @@ import { operatorPoolPausedLabel, poolRunningLabel } from './features/pools/help
 import { RESULT_POLL_MS } from './features/pools/useLiquidityRequest';
 import { createPoolForTest } from './test/client';
 import { clickButton, clientForTest, createOnboardingIn, createParty, selectTab, signer } from './test/onboarding';
+import { createSwapRecoveryForTest, createSwapRecoveryStatusForTest, createSwapRequestForTest } from './test/swaps';
 import {
   createCip103WalletForTest,
   createPartySetupWizardForTest,
@@ -26,6 +27,7 @@ const approvedOnboarding = createOnboardingIn('AWAITING_PARTY');
 
 afterEach(() => {
   window.history.replaceState(null, '', '/');
+  vi.useRealTimers();
 });
 
 function createSignedInState(subject: string): AuthState {
@@ -1160,3 +1162,78 @@ it.each(['Faucet', 'Account', 'Pools'])(
     expect(screen.getByRole('button', { name: 'Connect wallet' })).toBeDefined();
   },
 );
+
+it('opens the Account activity from a link, on reload and on back, and withdraws a swap without access', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-09T12:00:00.000Z') });
+  const { client, show } = traderSetup();
+  const party = createParty('CONFIRMED');
+  const swap = createSwapRequestForTest('input-A', { partyId: party.partyId, poolId: bitcoinPool.poolId });
+  client.onboarding.loadOwnOnboarding.mockResolvedValue({
+    ...createOnboardingIn('REJECTED'),
+    party,
+    verifiedPartyId: party.partyId,
+  });
+  client.pools.listPools.mockResolvedValue([{ ...bitcoinPool, hasPoolAccess: false }]);
+  client.swaps.listOwnSwapRequests
+    .mockResolvedValueOnce({ items: [swap], nextCursor: null, reportedAtMs: Date.now() })
+    .mockResolvedValue({ items: [{ ...swap, inputReturned: true }], nextCursor: null, reportedAtMs: Date.now() });
+  client.swaps.loadSwapRecovery.mockImplementation((_inputAllocation, leg) =>
+    Promise.resolve(createSwapRecoveryForTest(swap, leg)),
+  );
+  client.swaps.loadSwapRecoveryStatus.mockResolvedValue(createSwapRecoveryStatusForTest(swap, 'input'));
+  const recover = vi
+    .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
+    .mockResolvedValue(undefined);
+  const connection = createWalletConnectionForTest();
+  const cip103Wallet = createCip103WalletForTest();
+  connection.setSnapshot({ cip103Wallet });
+  vi.mocked(createWalletConnection).mockReturnValue(connection);
+  const { unmount } = show();
+  const navigation = within(await screen.findByRole('navigation', { name: 'Trader navigation' }));
+  expect(navigation.getAllByRole('link').map(({ textContent }) => textContent)).toEqual(['Account', 'Faucet', 'Pools']);
+  const activity = await screen.findByRole('heading', { level: 2, name: 'Activity' });
+  expect(activity).not.toBe(document.activeElement);
+
+  act(() => {
+    window.location.hash = '#account-activity';
+  });
+  await waitFor(() => {
+    expect(activity).toBe(document.activeElement);
+  });
+  expect(navigation.getByRole('link', { name: 'Account' }).getAttribute('aria-current')).toBe('page');
+  await clickButton('Withdraw 10 dCBTC');
+  await screen.findByText('Returned');
+  expect(recover.mock.calls).toEqual([
+    [cip103Wallet, createSwapRecoveryForTest(swap, 'input'), swap, 'input', party.partyId, expect.any(Function)],
+  ]);
+  expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
+
+  fireEvent.click(navigation.getByRole('link', { name: 'Pools' }));
+  await screen.findByRole('heading', { level: 1, name: 'Pools' });
+  act(() => {
+    window.history.back();
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('heading', { level: 2, name: 'Activity' })).toBe(document.activeElement);
+  });
+
+  unmount();
+  show();
+  await waitFor(() => {
+    expect(screen.getByRole('heading', { level: 2, name: 'Activity' })).toBe(document.activeElement);
+  });
+  expect(window.location.hash).toBe('#account-activity');
+});
+
+it('shows the swap requests of the delegated pools in the operator workspace', async () => {
+  const { client, show } = operatorSetup();
+  const swap = createSwapRequestForTest('input-A', { poolId: bitcoinPool.poolId });
+  client.swaps.listSwapRequests.mockResolvedValue({ items: [swap], nextCursor: null, pools: [bitcoinPool] });
+  show();
+  await clickButton('Swap requests');
+
+  const table = within(await screen.findByRole('table', { name: 'Swap requests' }));
+  expect(screen.getByRole('button', { name: 'Swap requests' }).getAttribute('aria-current')).toBe('page');
+  expect(table.getByText('10 dCBTC for at least 20 cUSDC')).toBeDefined();
+  expect(client.swaps.listSwapRequests).toHaveBeenCalledOnce();
+});

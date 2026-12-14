@@ -3,6 +3,7 @@ import {
   type DepositPreparation,
   type PartyChallenge,
   type SnapSwapPreparation,
+  type SwapRecoveryPreparation,
   type SwapRequest,
   toSwapSettlementId,
   type WithdrawalPreparation,
@@ -74,6 +75,7 @@ export function createFakeSnapWallet<T extends Partial<SnapWallet> = object>(ove
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signDeposit: vi.fn<SnapWallet['signDeposit']>(),
     signSwap: vi.fn<SnapWallet['signSwap']>(),
+    signSwapRecovery: vi.fn<SnapWallet['signSwapRecovery']>(),
     signWithdrawal: vi.fn<SnapWallet['signWithdrawal']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
@@ -205,3 +207,14 @@ export const recordedSwap: SwapRequest = {
   swapId: toSwapSettlementId(snapSwap.terms),
   createdAt: '2026-01-01T00:00:00Z',
 };
+const allocation = { templateId: 'registry:Token:Allocation', createdEventBlob: 'allocation' };
+export const snapRecovery = {
+  inputAllocation: recordedSwap.inputAllocation,
+  leg: 'input',
+  reportedAtMs: Date.parse('2026-01-01T00:00:00Z'),
+  commandId: 'withdraw-swap-hash',
+  snap: snapDeposit.snap,
+  synchronizerId: snapSwap.command.synchronizerId,
+  allocationInterfaceId: 'pkg:Token:Allocation',
+  disclosedContract: { ...allocation, contractId: recordedSwap.inputAllocation },
+} satisfies SwapRecoveryPreparation;

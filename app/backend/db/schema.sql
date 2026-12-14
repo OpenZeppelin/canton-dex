@@ -170,8 +170,13 @@ CREATE TABLE IF NOT EXISTS swap_requests (
     created_at TIMESTAMPTZ NOT NULL,
     input_withdrawal_update_id TEXT,
     output_withdrawal_update_id TEXT,
+    input_recovery_preparation JSONB,
+    output_recovery_preparation JSONB,
     UNIQUE (update_id, node_id)
 );
+
+CREATE INDEX IF NOT EXISTS swap_requests_trader_order ON swap_requests (trader_party, ledger_offset DESC, node_id);
+CREATE INDEX IF NOT EXISTS swap_requests_pool_order ON swap_requests (pool_id, ledger_offset DESC, node_id);
 
 CREATE TABLE IF NOT EXISTS swap_history_cursors (
     dvv TEXT PRIMARY KEY,

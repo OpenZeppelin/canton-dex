@@ -2,9 +2,10 @@ import { verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
 import {
   verifyPreparedDeposit,
   verifyPreparedSwap,
+  verifyPreparedSwapRecovery,
   verifyPreparedWithdrawal,
 } from '@canton-dex/shared/prepared-request';
-import { reviewedSwap, snapDeposit, snapSwap, snapWithdrawal } from '../test-support.js';
+import { recordedSwap, reviewedSwap, snapDeposit, snapRecovery, snapSwap, snapWithdrawal } from '../test-support.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSnapWallet, SNAP_VERSION_RANGE, type SnapWallet } from './snap-wallet.js';
 import { MIN_SNAP_VERSION, SNAP_ID } from './snap-protocol.js';
@@ -16,6 +17,7 @@ vi.mock('@canton-dex/shared/prepared-request', () => ({
   verifyPreparedDeposit: vi.fn(),
   verifyPreparedWithdrawal: vi.fn(),
   verifyPreparedSwap: vi.fn(),
+  verifyPreparedSwapRecovery: vi.fn(),
 }));
 
 const installed = { id: SNAP_ID, version: MIN_SNAP_VERSION, blocked: false, enabled: true };
@@ -671,11 +673,29 @@ it('checks the review after verification and provider discovery, before opening 
   expect(provider.request).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['input', 'Withdraw swap input', '10 BASE'],
+  ['output', 'Release swap receipt permission', ''],
+] as const)('describes the %s leg to the signer', async (leg, operation, amount) => {
+  const { wallet, provider } = await connectWallet();
+  const disclosedContract = { ...snapRecovery.disclosedContract, contractId: leg };
+  const recovery = { ...snapRecovery, leg, disclosedContract };
+  vi.mocked(verifyPreparedSwapRecovery).mockResolvedValueOnce({ hash: verified.hash, amounts: amount ? amounts : [] });
+  provider.request.mockResolvedValueOnce(signature);
+  await wallet.signSwapRecovery(recovery, recordedSwap, leg, command.partyId, 2);
+  expect(verifyPreparedSwapRecovery).toHaveBeenCalledExactlyOnceWith(recovery, recordedSwap, leg, command.partyId);
+  const metadata = { recipient: command.partyId, operation, amount };
+  expect(provider.request.mock.calls).toMatchObject([[{ params: { request: { params: { metadata } } } }]]);
+});
+
 it.each<[string, (wallet: SnapWallet) => Promise<unknown>]>([
   ['swap', (wallet) => wallet.signSwap(snapSwap, reviewedSwap, command.partyId, 0)],
+  ['swap recovery', (wallet) => wallet.signSwapRecovery(snapRecovery, recordedSwap, 'input', command.partyId, 0)],
 ])('does not request a Snap signature when %s verification fails', async (operation, sign) => {
   const { wallet, provider } = await connectWallet();
-  vi.mocked(verifyPreparedSwap).mockRejectedValueOnce(new Error('invalid'));
+  vi.mocked(operation === 'swap' ? verifyPreparedSwap : verifyPreparedSwapRecovery).mockRejectedValueOnce(
+    new Error('invalid'),
+  );
   const message = `The prepared transaction does not match this ${operation}.`;
   await expect(sign(wallet)).rejects.toMatchObject({ kind: 'response', message });
   expect(provider.request).not.toHaveBeenCalled();

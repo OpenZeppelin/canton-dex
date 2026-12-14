@@ -5,7 +5,7 @@
  */
 import type { Identifier, Value } from '@canton-network/core-ledger-proto';
 import { toTimestampMicros } from './api/helpers.js';
-import { DECIMAL, isSameAmount } from './api/amounts.js';
+import { DECIMAL, isPositiveDecimal, isSameAmount, type TokenAmount } from './api/amounts.js';
 import {
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   toDepositTerms,
@@ -21,6 +21,8 @@ import {
   type WithdrawalQuote,
 } from './api/withdrawals.js';
 import {
+  ALLOCATION_INTERFACE_ID,
+  ALLOCATION_WITHDRAW_CHOICE,
   POOL_TEMPLATES,
   verifyLiquidityCommand,
   type LiquidityRequestKind,
@@ -291,4 +293,107 @@ export async function verifyPreparedSwap(
     amounts: [{ instrumentId: input, amount: amountIn }],
     minimums: [{ instrumentId: output, amount: minOut }],
   };
+}
+
+const getOptional = (value: Value | undefined) =>
+  value?.sum.oneofKind === 'optional' ? value.sum.optional.value : undefined;
+
+/** Checks a prepared withdrawal of one allocation of the listed swap. Returns the hash and the input it returns. */
+export async function verifyPreparedSwapRecovery(
+  preparation: swaps.SwapRecoveryPreparation,
+  reviewed: swaps.SwapRequest,
+  leg: swaps.SwapRecovery['leg'],
+  partyId: string,
+): Promise<{ hash: Uint8Array<ArrayBuffer>; amounts: TokenAmount[] }> {
+  const getVenueTimeMs = swaps.createVenueClock(preparation.reportedAtMs);
+  const contractId = swaps.verifySwapRecovery(preparation, reviewed, leg, partyId, getVenueTimeMs());
+  const { snap, commandId, synchronizerId, allocationInterfaceId, disclosedContract } = preparation;
+  const { root, metadata, inputs, consumedInputs, hash } = await verifyPreparedExercise(snap, partyId, 'swap recovery');
+  const expires = toTimestampMicros(snap.expiresAt);
+  verifyPreparedValue(
+    metadata.maxRecordTime === expires && expires > BigInt(getVenueTimeMs()) * 1000n,
+    'The swap recovery signing window has expired or differs from the venue response',
+  );
+  const args = getRecordFields(root.chosenValue);
+  const actors = args.get('actors')?.sum;
+  const allocation = inputs.find((input) => input.contractId === contractId);
+  const { interfaceId } = root;
+  verifyPreparedValue(
+    commandId === (await swaps.toSwapRecoveryCommandId(contractId)) &&
+      metadata.submitterInfo?.commandId === commandId &&
+      isPreparedSynchronizer(metadata.synchronizerId, synchronizerId) &&
+      root.contractId === contractId &&
+      root.choiceId === ALLOCATION_WITHDRAW_CHOICE &&
+      !root.consuming &&
+      interfaceId &&
+      ALLOCATION_INTERFACE_ID.endsWith(`:${interfaceId.moduleName}:${interfaceId.entityName}`) &&
+      toQualifiedId(interfaceId) === allocationInterfaceId &&
+      toQualifiedId(root.templateId) === disclosedContract.templateId &&
+      toQualifiedId(allocation?.templateId) === disclosedContract.templateId &&
+      allocation &&
+      isOnlyParty(root.actingParties, partyId) &&
+      actors?.oneofKind === 'list' &&
+      isOnlyParty(
+        actors.list.elements.map((actor) => getScalar(actor, 'party') ?? ''),
+        partyId,
+      ) &&
+      args.size === 2 &&
+      isEmptyAllocationArgs(args.get('extraArgs')),
+    'The transaction does not withdraw the selected allocation as this trader',
+  );
+
+  const state = getRecordFields(getRecordFields(allocation.argument).get('state'));
+  const settlement = getRecordFields(state.get('settlement'));
+  const spec = getRecordFields(state.get('allocation'));
+  const committed = spec.get('committed')?.sum;
+  verifyPreparedValue(
+    getScalar(settlement.get('id'), 'text') === reviewed.swapId &&
+      getScalar(getOptional(settlement.get('cid')), 'contractId') === reviewed.poolId &&
+      getScalar(getOptional(getRecordFields(spec.get('authorizer')).get('owner')), 'party') === partyId &&
+      committed?.oneofKind === 'bool' &&
+      committed.bool &&
+      getScalar(getOptional(spec.get('settlementDeadline')), 'timestamp') ===
+        String(toTimestampMicros(reviewed.terms.settlementDeadline)),
+    'The registry allocation does not match the reviewed swap',
+  );
+  const sender = leg === 'input';
+  const sides = spec.get('transferLegSides')?.sum;
+  const locked = state.get('lockedHoldingCids')?.sum;
+  verifyPreparedValue(
+    sides?.oneofKind === 'list' &&
+      sides.list.elements.length === (sender ? 1 : 0) &&
+      locked?.oneofKind === 'list' &&
+      Boolean(locked.list.elements.length) === sender,
+    'The allocation does not match the selected input or receipt',
+  );
+
+  // Allocation_Withdraw archives the allocation and unlocks each of its holdings in child exercises.
+  const expected = new Set([contractId]);
+  for (const holding of locked.list.elements) {
+    const cid = getScalar(holding, 'contractId');
+    verifyPreparedValue(cid && !expected.has(cid), 'The allocation lists an invalid locked holding');
+    expected.add(cid);
+  }
+  verifyPreparedValue(
+    consumedInputs.every(({ contractId: cid, choiceId }) => choiceId === 'Archive' && expected.delete(cid)) &&
+      expected.size === 0,
+    'The recovery must archive only the allocation and its locked holdings',
+  );
+  if (!sender) return { hash, amounts: [] };
+
+  const fixedLeg = getRecordFields(sides.list.elements[0]);
+  const side = fixedLeg.get('side')?.sum;
+  const amount = getScalar(fixedLeg.get('amount'), 'numeric');
+  const instrumentId = getScalar(fixedLeg.get('instrumentId'), 'text');
+  verifyPreparedValue(
+    side?.oneofKind === 'enum' &&
+      side.enum.constructor === swaps.ALLOCATION_SENDER_SIDE &&
+      getScalar(fixedLeg.get('transferLegId'), 'text') === 'input-swap' &&
+      instrumentId &&
+      amount &&
+      isPositiveDecimal(amount) &&
+      isSameAmount(amount, reviewed.terms.amountIn),
+    'The input allocation does not carry the reviewed swap amount',
+  );
+  return { hash, amounts: [{ instrumentId, amount: reviewed.terms.amountIn }] };
 }

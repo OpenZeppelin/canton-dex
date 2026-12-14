@@ -1,4 +1,5 @@
 import * as api from '@canton-dex/shared';
+import { getSingleProtocolSigningKey } from '@canton-dex/shared/topology';
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { loadDarManifest, requireNamedPackage } from '../canton/dar.js';
@@ -20,10 +21,10 @@ import {
   type RequestPool,
   type SigningParty,
 } from '../liquidity-requests/request-ledger.js';
-import { throwTopologyError } from '../onboarding/party-topology.js';
+import { loadEffectiveParty, throwTopologyError } from '../onboarding/party-topology.js';
 import { contractDarPath, ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
-import { loadSynchronizerId, operatorLedger } from '../venue/pools.js';
+import { loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 
 export const maximumTtlMissingMessage = 'The allocation factory has no usable maximum TTL';
 
@@ -113,6 +114,25 @@ export async function prepareSwap(
   const deadline = Date.parse(terms.settlementDeadline);
   const snap = await prepareSwapSubmission(trader, command, exercise, terms.requestId, deadline);
   return { inputHoldingCid, snap };
+}
+
+/** A verified party keeps its exit after pool access or onboarding approval is revoked. */
+export async function loadRecoverySigner(partyId: string) {
+  const mapping = await loadEffectiveParty(partyId, await loadSynchronizerId()).catch((cause: unknown) => {
+    throw new HttpError(503, 'The venue cannot verify the allocation owner’s active signing key', undefined, { cause });
+  });
+  const key = mapping && getSingleProtocolSigningKey(mapping);
+  if (!key) throw new HttpError(409, 'The allocation owner has no single active protocol signing key');
+  return { partyId, publicKey: Buffer.from(key).toString('base64') };
+}
+
+export async function findRecoveryAllocation(cid: string, disclose: boolean, knownDvv?: string) {
+  const dvv = knownDvv ?? (await operatorLedger.loadPrimaryParty().then(loadVenueDvv));
+  if (!dvv) throw new HttpError(503, 'The venue cannot read the allocation');
+  return findActiveContractEvent(operatorLedger.api, cid, dvv, disclose).catch((cause: unknown) => {
+    if (!isContractEventsNotFound(cause)) throw cause;
+    return undefined;
+  });
 }
 
 export function isSwapRecordTimePast(deadline: string) {

@@ -15,6 +15,7 @@ import {
   formatRequestResult,
   formatShortId,
   formatTokenAmounts,
+  getLiquidityRequestIdentity,
 } from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
 
@@ -84,6 +85,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
     <OperatorRequestTable
       title="Deposit requests"
       listPage={client.depositRequests.listDepositRequests}
+      getRequestIdentity={getLiquidityRequestIdentity}
       columns={(findPool) => [
         { id: 'status', header: 'Request status', cell: (request) => <DepositRequestBadge request={request} /> },
         {
