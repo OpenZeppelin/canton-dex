@@ -14,6 +14,7 @@ export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice:
     lpSymbol: `lp:${poolId}`,
     lpAdmin: 'dvv',
     reserves: null,
+    paused: false,
   };
 }
 
@@ -67,6 +68,8 @@ export function createClientForTest() {
     admin: {
       listOnboardings: vi.fn<DexClient['admin']['listOnboardings']>().mockRejectedValue(unexpected),
       reviewOnboarding: vi.fn<DexClient['admin']['reviewOnboarding']>().mockRejectedValue(unexpected),
+      pausePool: vi.fn<DexClient['admin']['pausePool']>().mockRejectedValue(unexpected),
+      resumePool: vi.fn<DexClient['admin']['resumePool']>().mockRejectedValue(unexpected),
     },
   } satisfies DexClient;
 }

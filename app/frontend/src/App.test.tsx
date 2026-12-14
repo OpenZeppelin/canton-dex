@@ -11,6 +11,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
+import { operatorPoolPausedLabel, poolRunningLabel } from './features/pools/helpers';
 import { RESULT_POLL_MS } from './features/pools/useLiquidityRequest';
 import { createPoolForTest } from './test/client';
 import { clickButton, clientForTest, createOnboardingIn, createParty, signer } from './test/onboarding';
@@ -269,6 +270,49 @@ it.each([
     expect(client.pools.listPools).not.toHaveBeenCalled();
   },
 );
+
+it('lets the operator pause a running pool and resume it', async () => {
+  const { client, show } = operatorSetup();
+  const { poolId, name } = bitcoinPool;
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  client.admin.pausePool.mockImplementation(() => {
+    client.pools.listPools.mockResolvedValue([{ ...bitcoinPool, paused: true }]);
+    return Promise.resolve({ poolId, paused: true });
+  });
+  client.admin.resumePool.mockImplementation(() => {
+    client.pools.listPools.mockResolvedValue([bitcoinPool]);
+    return Promise.resolve({ poolId, paused: false });
+  });
+  show();
+  await clickButton('Pools');
+  const card = within(await screen.findByRole('group', { name }));
+  expect(card.getByText(poolRunningLabel)).toBeDefined();
+
+  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  await card.findByText(operatorPoolPausedLabel);
+  fireEvent.click(card.getByRole('button', { name: `Resume pool ${name}` }));
+  await card.findByText(poolRunningLabel);
+  expect(client.admin.pausePool).toHaveBeenCalledExactlyOnceWith(poolId);
+  expect(client.admin.resumePool).toHaveBeenCalledExactlyOnceWith(poolId);
+});
+
+it('shows no pause and offers no action while the operator’s pool list fails to reload', async () => {
+  const { client, show } = operatorSetup();
+  const { name } = bitcoinPool;
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  client.admin.pausePool.mockImplementation(() => {
+    client.pools.listPools.mockRejectedValue(new Error('Venue unavailable'));
+    return Promise.resolve({ poolId: bitcoinPool.poolId, paused: true });
+  });
+  show();
+  await clickButton('Pools');
+  const card = within(await screen.findByRole('group', { name }));
+
+  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  await card.findByText('Status unavailable');
+  expect(card.getByText('Spot price unavailable')).toBeDefined();
+  expect(card.getByRole<HTMLButtonElement>('button', { name: `Pause pool ${name}` }).disabled).toBe(true);
+});
 
 it('abbreviates IDs in the operator list and shows them in full in the details', async () => {
   const { client, show } = operatorSetup();

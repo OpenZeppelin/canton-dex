@@ -37,14 +37,14 @@ export function WithdrawTicket({
   pool,
   positionRead,
   canWithdraw,
-  accessStatusId,
+  statusId,
   onFinished,
 }: {
   client: DexClient;
   pool: PoolSummary;
   positionRead: PositionRead;
   canWithdraw: boolean;
-  accessStatusId: string;
+  statusId: string;
   onFinished: () => void;
 }) {
   const headingId = useId();
@@ -268,7 +268,7 @@ export function WithdrawTicket({
           type="submit"
           loading={needsQuote && !quote && !quoteError}
           disabled={!needsQuote || !quote}
-          aria-describedby={canWithdraw ? undefined : accessStatusId}
+          aria-describedby={canWithdraw ? undefined : statusId}
         >
           Review withdrawal
         </LoadingButton>

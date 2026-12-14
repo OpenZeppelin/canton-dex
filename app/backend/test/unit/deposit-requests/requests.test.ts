@@ -13,6 +13,7 @@ import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
 import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
+import { savePoolPause } from '../../../src/venue/store.js';
 import * as fixture from '../../deposit-fixture.js';
 import { queued } from '../../settlement-fixture.js';
 import {
@@ -297,6 +298,24 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       findPool.mockResolvedValue({ ...pool, stateCid: currentState });
       expect((await prepare({ ...quote, ...changes })).statusCode).toBe(409);
       expect(deposits.prepareDeposit).not.toHaveBeenCalled();
+    });
+
+    it('takes no new deposit in a paused pool but submits one prepared before', async ({ onTestFinished }) => {
+      const reviewed = await quoteSignerDeposit('deposit-paused-review');
+      const signed = await prepareSignerDeposit('deposit-paused-signed');
+      await savePoolPause(app.db, { poolId, paused: true });
+      onTestFinished(async () => {
+        await savePoolPause(app.db, { poolId, paused: false });
+      });
+      deposits.executeDeposit.mockResolvedValue(undefined);
+      const responses = [
+        await requestQuote('deposit-paused-review'),
+        await reviewed.prepare(reviewed.quote),
+        await signed.submit(),
+      ];
+      expect(responses.map((response) => response.statusCode)).toEqual([409, 409, 200]);
+      expect(deposits.prepareDeposit).toHaveBeenCalledOnce();
+      expect(deposits.executeDeposit).toHaveBeenCalledOnce();
     });
 
     it('returns one saved preparation when two tabs prepare different transactions for the same request', async () => {

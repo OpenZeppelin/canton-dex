@@ -10,7 +10,8 @@ import {
   saveRecordedRequest,
 } from '../../../src/liquidity-requests/store.js';
 import { returnUnsettledRequestFunds } from '../../../src/liquidity-requests/workflow.js';
-import type { PoolRequestResult, RequestRejection } from '../../../src/platform/database.js';
+import { ensureSchema, type PoolRequestResult, type RequestRejection } from '../../../src/platform/database.js';
+import { savePoolPause } from '../../../src/venue/store.js';
 import { saveWithdrawalPreparation } from '../../../src/withdrawals/store.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
 import { createCommittedSettlement, queued, settledRequest, settledResult } from '../../settlement-fixture.js';
@@ -32,7 +33,7 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
   let traderAccountId: string;
 
   beforeEach(async ({ task }) => {
-    await sql`TRUNCATE withdrawal_requests, deposit_requests, settlements CASCADE`.execute(app.db);
+    await sql`TRUNCATE withdrawal_requests, deposit_requests, settlements, paused_pools CASCADE`.execute(app.db);
     trader = task.name;
     traderAccountId = (await app.request(trader, 'GET', '/v1/me')).json<Profile>().accountId;
     ledger.returnRequestFunds.mockReset().mockResolvedValue(undefined);
@@ -159,6 +160,26 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     await seedRecordedRequest('deposit');
     const rejected = await seedRejectedDeposit({ outcome: 'grant-archived', contractId: 'grant', ledgerOffset: 1 });
     expect(await listDue('deposit')).toEqual([{ id: rejected }]);
+  });
+
+  it('returns no funds in a paused pool until the operator resumes it', async () => {
+    await seedCommittedRequest('withdrawal', { outcome: 'skipped', reason: 'BelowMinPayout' });
+    await savePoolPause(app.db, { poolId: 'pool', paused: true });
+
+    await returnFunds('withdrawal');
+    expect(ledger.returnRequestFunds).not.toHaveBeenCalled();
+    await savePoolPause(app.db, { poolId: 'pool', paused: false });
+    await returnFunds('withdrawal');
+    expect(ledger.returnRequestFunds).toHaveBeenCalledOnce();
+  });
+
+  it('returns funds on a database that an older backend created without the pause table', async () => {
+    await seedCommittedRequest('withdrawal', { outcome: 'skipped', reason: 'BelowMinPayout' });
+    await sql`DROP TABLE paused_pools`.execute(app.db);
+
+    await ensureSchema(app.db);
+    await returnFunds('withdrawal');
+    expect(ledger.returnRequestFunds).toHaveBeenCalledOnce();
   });
 
   it('reports a failed return and retries it after a delay that doubles, without holding back the others', async () => {

@@ -27,6 +27,7 @@ import {
   saveSettlementOffset,
   saveSettlementResult,
 } from '../settlements/store.js';
+import { isPoolRunning } from '../venue/store.js';
 import { getRequestDeadline } from './helpers.js';
 import type { SettlementRequest } from './settlement-ledger.js';
 
@@ -279,6 +280,7 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
         .selectFrom(requests)
         .leftJoin('settlements as s', (join) => join.onRef('s.pool_id', '=', 'r.pool_id').on('s.result', 'is', null))
         .where('r.confirmation', 'is not', null)
+        .where(isPoolRunning('r'))
         // An open attempt keeps all its requests; without one, a deferred request waits for its retry time.
         .where((eb) => eb.or([eb('s.command_id', 'is not', null), isRetryDue('r')]))
         // With an open attempt, resume its request. With none, both IDs must be null.
@@ -432,6 +434,7 @@ export async function takeUnreturnedRequests<K extends LiquidityRequestKind>(
         .selectFrom(table)
         .select('id')
         .where('return_funds_after', '<=', sql<string>`now()`)
+        .where(isPoolRunning(table))
         .orderBy('return_funds_after')
         .orderBy('id')
         .limit(limit)

@@ -84,51 +84,68 @@ template BootstrapTicket
         create VenueDelegation with dvv; venueOperator = operator
         registry <- create TokenRules with
           config = RegistryConfig with admin = dvv; maxTTL = days 1; lockGrace = hours 1
-        let factories = TokenFactories with
-              allocationFactory = toInterfaceContractId registry
-              settlementFactory = toInterfaceContractId registry
-            poolToken id = PoolToken with
-              instrument = H.InstrumentId with admin = dvv; id
-              decimals = 6
-        now <- getTime
-        let account = basicAccount operator
-            deadline = addRelTime now (minutes 15)
-            args = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
-            assetArgs = AssetArgs with allocation = args; settlement = args
-            fund settlement token amount = do
-              offer <- exercise registry TokenRules_OfferMint with
-                receiver = account; instrumentId = token.instrument.id; amount
-                requestedAt = now; executeBefore = deadline; reason = "Initial venue liquidity"
-              accepted <- exercise offer T.TransferInstruction_Accept with actors = [operator]; extraArgs = args
-              holding <- case accepted.output of
-                T.TransferInstructionResult_Completed [cid] -> pure cid
-                _ -> abort eSeedMintIncomplete
-              fst <$> allocate token settlement account deadline [] (iterationFunding token amount) emptyMetadata [holding] args
-            reserves = concatMap
+        let reserves = concatMap
               (\poolSpec -> [(poolSpec.baseInstrumentId, poolSpec.baseAmount), (poolSpec.quoteInstrumentId, poolSpec.quoteAmount)])
               pools
             -- A claim hands out a hundredth of the token's largest reserve by default, and at most that reserve.
             testToken instrumentId =
-              let token = poolToken instrumentId
+              let token = poolToken dvv instrumentId
                   reserve = maximum [amount | (seeded, amount) <- reserves, seeded == instrumentId]
               in FaucetInstrument with
                 instrumentId; decimals = token.decimals; defaultAmount = reserve / 100.0; maxAmount = reserve
         create TestTokenFaucet with
           issuer = dvv; operator; rulesCid = registry
           instruments = map testToken $ dedup $ map fst reserves
-        forA_ pools $ \poolSpec -> do
-          let settings = PoolSettings with
-                dvv; poolId = poolSpec.poolId
-                baseToken = poolToken poolSpec.baseInstrumentId
-                quoteToken = poolToken poolSpec.quoteInstrumentId
-                factories = PoolFactories with base = factories; quote = factories; lp = factories
-                feeBps = 30.0
-              terms = SeedTerms with
-                baseAmount = poolSpec.baseAmount; quoteAmount = poolSpec.quoteAmount; settlementDeadline = deadline
-              settlement = seedSettlement factory settings terms
-              tokens = settingsTokens settings
-          baseAllocation <- fund settlement tokens.base poolSpec.baseAmount
-          quoteAllocation <- fund settlement tokens.quote poolSpec.quoteAmount
-          let seed = PoolSeed with provider = operator; terms; baseAllocation; quoteAllocation
-          proposal <- exercise factory PoolFactory_ProposePool with settings; seed
-          void $ exercise proposal PoolProposal_Accept with seedArgs = SeedTokenArgs with base = assetArgs; quote = assetArgs
+        forA_ pools $ seedPool operator dvv factory registry
+
+    choice AddPool : ()
+      -- ^ Seeds one more pool through the venue's factory and registry, for an end-to-end
+      -- scenario that moves its pool's price.
+      with
+        factory : ContractId PoolFactory
+        registry : ContractId TokenRules
+        pool : SeedPool
+      controller operator, dvv
+      do seedPool operator dvv factory registry pool
+
+poolToken : Party -> Text -> PoolToken
+poolToken dvv id = PoolToken with
+  instrument = H.InstrumentId with admin = dvv; id
+  decimals = 6
+
+-- | Mint the pool's seed to the operator, allocate it, and have the DVV accept the operator's
+-- proposal of the pool, which settles the seed.
+seedPool : Party -> Party -> ContractId PoolFactory -> ContractId TokenRules -> SeedPool -> Update ()
+seedPool operator dvv factory registry pool = do
+  now <- getTime
+  let factories = TokenFactories with
+        allocationFactory = toInterfaceContractId registry
+        settlementFactory = toInterfaceContractId registry
+      account = basicAccount operator
+      deadline = addRelTime now (minutes 15)
+      args = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+      assetArgs = AssetArgs with allocation = args; settlement = args
+      fund settlement token amount = do
+        offer <- exercise registry TokenRules_OfferMint with
+          receiver = account; instrumentId = token.instrument.id; amount
+          requestedAt = now; executeBefore = deadline; reason = "Initial venue liquidity"
+        accepted <- exercise offer T.TransferInstruction_Accept with actors = [operator]; extraArgs = args
+        holding <- case accepted.output of
+          T.TransferInstructionResult_Completed [cid] -> pure cid
+          _ -> abort eSeedMintIncomplete
+        fst <$> allocate token settlement account deadline [] (iterationFunding token amount) emptyMetadata [holding] args
+      settings = PoolSettings with
+        dvv; poolId = pool.poolId
+        baseToken = poolToken dvv pool.baseInstrumentId
+        quoteToken = poolToken dvv pool.quoteInstrumentId
+        factories = PoolFactories with base = factories; quote = factories; lp = factories
+        feeBps = 30.0
+      terms = SeedTerms with
+        baseAmount = pool.baseAmount; quoteAmount = pool.quoteAmount; settlementDeadline = deadline
+      settlement = seedSettlement factory settings terms
+      tokens = settingsTokens settings
+  baseAllocation <- fund settlement tokens.base pool.baseAmount
+  quoteAllocation <- fund settlement tokens.quote pool.quoteAmount
+  let seed = PoolSeed with provider = operator; terms; baseAllocation; quoteAllocation
+  proposal <- exercise factory PoolFactory_ProposePool with settings; seed
+  void $ exercise proposal PoolProposal_Accept with seedArgs = SeedTokenArgs with base = assetArgs; quote = assetArgs

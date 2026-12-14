@@ -11,6 +11,7 @@ import {
 } from '../../../src/liquidity-requests/store.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { DEFERRAL_SECONDS } from '../../../src/settlements/store.js';
+import { savePoolPause } from '../../../src/venue/store.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { saveWithdrawalPreparation, withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
@@ -108,7 +109,7 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
       .execute();
 
   beforeEach(async ({ task }) => {
-    await sql`TRUNCATE withdrawal_requests, deposit_requests, settlements CASCADE`.execute(app.db);
+    await sql`TRUNCATE withdrawal_requests, deposit_requests, settlements, paused_pools CASCADE`.execute(app.db);
     traderAccountId = (await app.request(task.name, 'GET', '/v1/me')).json<Profile>().accountId;
     onError.mockClear();
     for (const ledger of Object.values(ledgers)) {
@@ -164,6 +165,22 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
       .where('command_id', '=', commandId)
       .execute();
     expect(await settleNext(kind)).toEqual([id]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('leaves a paused pool, its open attempt included, until the operator resumes it', async () => {
+    const opened = await seedRequestOfKind('withdrawal');
+    ledgers.withdrawal.findSettlement.mockResolvedValueOnce({ outcome: 'incomplete' });
+    expect(await settleNext('withdrawal')).toBeUndefined();
+    await savePoolPause(app.db, { poolId: 'pool', paused: true });
+    const queued = await seedRequestOfKind('withdrawal');
+    ledgers.withdrawal.findSettlement.mockClear();
+
+    expect(await settleNext('withdrawal')).toBeUndefined();
+    expect(ledgers.withdrawal.findSettlement).not.toHaveBeenCalled();
+    await savePoolPause(app.db, { poolId: 'pool', paused: false });
+    expect(await settleNext('withdrawal')).toEqual([opened]);
+    expect(await settleNext('withdrawal')).toEqual([queued]);
     expect(onError).not.toHaveBeenCalled();
   });
 

@@ -9,7 +9,7 @@ The application lives in `app/`. The contract build generates backend package ID
 | `client/` | TypeScript API client and wallet connections |
 | `frontend/` | React UI |
 | `contracts/` | Daml contracts and Daml Script tests |
-| `demo/` | Demo bootstrap and identities |
+| `demo/` | Demo bootstrap and identities, and the `AddPool` choice that seeds an extra pool for an end-to-end scenario |
 | `docker/` | Compose modules for LocalNet and the application stack |
 | `scripts/` | Contract build, test and deployment scripts, plus LocalNet and Compose helpers |
 | `e2e/` | End-to-end tests |
@@ -29,8 +29,8 @@ Under `app/backend/src/`, place code by responsibility.
 - `canton/` holds protocol operations another Canton app could reuse, including ledger access, command construction, history, signatures and topology. Reuse `@canton-dex/shared/topology` for shared checks.
   - Use the official Wallet SDK (`@canton-network/wallet-sdk`) for every Canton primitive it supports. Start with its high-level API. If it cannot preserve the required behavior, use the SDK’s typed `LedgerProvider` where available. Use direct Canton APIs only for operations the SDK cannot cover.
 - `iam/` owns authentication, accounts and DEX Ledger API users.
-- `venue/` owns the operator connection, DEX templates, delegations and pools.
-  - The ledger accepts two pools with one `poolId`, and they then share one LP instrument and account (`app/contracts/README.md`). Code that proposes a pool, and the DVV's tooling before it accepts one, refuses a `poolId`, LP instrument or instrument pair, in either order, that an active pool or a pending proposal of the same DVV already uses. Code that reads pools treats two pools that share an LP instrument as a fault: it attributes the LP balance to neither.
+- `venue/` owns the operator connection, DEX templates, delegations and pools, and the operator's pause of a pool. The settlement attempts and fund returns leave out a paused pool through `isPoolRunning`; a settlement pass that already runs when the pool is paused finishes.
+  - The ledger accepts two pools with one `poolId`, and they then share one LP instrument and account (`app/contracts/README.md`). Code that proposes a pool, and the DVV's tooling before it accepts one, refuses a `poolId`, LP instrument or instrument pair, in either order, that an active pool or a pending proposal of the same DVV already uses, except the demo `AddPool`, which an end-to-end scenario uses. Code that reads pools treats two pools that share an LP instrument as a fault: it attributes the LP balance to neither.
 - `onboarding/` owns applications, reviews, party registration and pool access issuance. It uses `canton/` to build an exercise command, chooses `VenueDelegation_GrantPoolAccess` and maps protocol failures to HTTP errors.
 - `liquidity-requests/` owns what deposit and withdrawal requests share: the pool snapshot, the trader's command on their grant, the quote, prepare, submit and reconcile workflow, signing and execution, the allocations in the ledger history, the stored preparation and where Canton recorded the request, the background recording of each kind, the settlement attempts it takes from the recorded requests (up to `MAX_SETTLEMENT_ATTEMPT_SIZE` of one kind per attempt), the settlement dry run of each kind and the deferred requests it leaves out, each request's result, the fund return of those that did not settle, the polling that runs the three passes, and the operator's paged list. A request kind's feature adds its quote, terms, holdings, ledger adapter and store, its pool checks for the settlement dry run, and binds its settlement choice and polling.
 - `deposits/` owns deposit quotes and requests, which Canton records with both tokens locked. The operator lists requests for delegated pools.
@@ -38,7 +38,7 @@ Under `app/backend/src/`, place code by responsibility.
 - `withdrawals/` owns withdrawal requests: a trader quotes a withdrawal for a pool they can access, then signs it with the Snap wallet or approves it in their CIP-0103 wallet, and Canton locks one LP holding for settlement. The operator lists those of the delegated pools.
 - `positions/` owns a trader's positions: the LP tokens they hold in each pool, with the pool share and what they redeem to at the current reserves.
 - `swaps/` returns a swap snapshot to traders with an active grant for that pool. The trader's browser prices the swap locally with `calculateSwapQuote` from `@canton-dex/shared`. `swap-ledger.ts` reads the pool and the allocation factories' maximum TTL.
-- `platform/` owns configuration, the database connection, table types and HTTP error handling. The SQL schema lives in `app/backend/db/schema.sql`.
+- `platform/` owns configuration, the database connection, table types and HTTP error handling. The SQL schema lives in `app/backend/db/schema.sql`. The backend runs it at startup with `ensureSchema`, so each statement skips what already exists: `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`.
 
 ### Fastify files
 

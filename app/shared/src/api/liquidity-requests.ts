@@ -1,7 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { decimalToUnits } from './amounts.js';
 import { toTimestampMicros, walletSignature, type DisclosedContract } from './helpers.js';
-import type { PoolSummary } from './onboarding.js';
+import type { PoolSummary } from './liquidity.js';
 import { isPreparationExpired } from './party.js';
 
 const UUID_LENGTH = 36;

@@ -111,6 +111,7 @@ describe('reviewing an application', () => {
       lpSymbol: `lp:pool-${String(index)}`,
       lpAdmin: 'dvv',
       reserves: null,
+      paused: false,
     }));
     listPools.mockResolvedValue(available);
     await openApplication();
