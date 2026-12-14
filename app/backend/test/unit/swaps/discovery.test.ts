@@ -103,9 +103,8 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     expect((await list()).map((swap) => swap.inputAllocation)).toEqual(['second-input', 'first-input']);
   });
 
-  it('repairs a pair and its withdrawal even when earlier retries are pruned or fail', async () => {
+  it('repairs a pair and its withdrawal even when an earlier retry fails', async () => {
     mockPage(0, 10, [
-      incompleteSwap(3, 'pruned'),
       incompleteSwap(5, 'unavailable'),
       incompleteSwap(7, 'repaired'),
       transaction(8, [withdrawal('repaired-input')]),
@@ -114,7 +113,7 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     const history = await scan();
     expect(await list()).toMatchObject([{ inputAllocation: 'later-input' }]);
     await app.db.updateTable('swap_unresolved_exercises').set({ retry_at: '2020-01-01T00:00:00Z' }).execute();
-    const post = mockPage(6, 7, [swapUpdate(7, 'repaired')], 3);
+    const post = mockPage(6, 7, [swapUpdate(7, 'repaired')]);
     post.mockClear().mockRejectedValueOnce(new Error('Unavailable'));
     const onError = vi.fn();
     const retry = () => retryUnresolvedSwaps(app.db, history, onError);
@@ -132,8 +131,8 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
       .select('ledger_offset')
       .orderBy('ledger_offset')
       .execute();
-    expect(unresolved).toEqual([{ ledger_offset: '3' }, { ledger_offset: '5' }]);
-    expect(await store.loadSwapHistoryCursor(app.db, 'dvv')).toEqual({ offset: 10, prunedThrough: 0 });
+    expect(unresolved).toEqual([{ ledger_offset: '5' }]);
+    expect(await store.loadSwapHistoryCursor(app.db, 'dvv')).toBe(10);
   });
 
   it('retries the longest-waiting offset first even when a slow batch is already due again', async () => {
@@ -141,7 +140,7 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
       INSERT INTO swap_unresolved_exercises (dvv, ledger_offset, node_id, retry_at)
       SELECT 'dvv', n, 0, now() - interval '1 minute' FROM generate_series(1, 9) n
     `.execute(app.db);
-    const due = () => store.listUnresolvedSwapOffsets(app.db, 'dvv', 0);
+    const due = () => store.listUnresolvedSwapOffsets(app.db, 'dvv');
     const first = await due();
     expect(first).toHaveLength(8);
     await Promise.all(first.map((offset) => store.claimSwapRetry(app.db, 'dvv', offset)));
@@ -149,19 +148,21 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     expect((await due())[0]).toBe(9);
   });
 
-  it('skips a pruned prefix but never checkpoints an out-of-order page', async () => {
-    mockPage(4, 10, [swapUpdate(7, 'later'), swapUpdate(5, 'earlier')], 4);
+  it('never checkpoints an out-of-order page or a pruned range', async () => {
+    mockPage(0, 10, [swapUpdate(7, 'later'), swapUpdate(5, 'earlier')]);
+    await expect(scan()).rejects.toThrow('incomplete');
+    mockPage(0, 10, [swapUpdate(9, 'available')], 4);
     await expect(scan()).rejects.toThrow('incomplete');
     expect(await list()).toEqual([]);
-    expect(await store.loadSwapHistoryCursor(app.db, 'dvv')).toEqual({ offset: 4, prunedThrough: 4 });
-    mockPage(4, 10, [swapUpdate(9, 'available')], 4);
-    await expect(scan()).resolves.toEqual({ dvv: 'dvv', endOffset: 10, prunedThrough: 4 });
+    expect(await store.loadSwapHistoryCursor(app.db, 'dvv')).toBe(0);
+    mockPage(0, 10, [swapUpdate(9, 'available')]);
+    await expect(scan()).resolves.toEqual({ dvv: 'dvv', endOffset: 10 });
     expect(await list()).toMatchObject([{ inputAllocation: 'available-input' }]);
   });
 
   it('backs off after failure, resumes polling and waits for the last scan on shutdown', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    vi.spyOn(store, 'loadSwapHistoryCursor').mockResolvedValue({ offset: 0, prunedThrough: 0 });
+    vi.spyOn(store, 'loadSwapHistoryCursor').mockResolvedValue(0);
     vi.spyOn(store, 'listUnresolvedSwapOffsets').mockResolvedValue([]);
     const error = new Error('Missing read rights');
     const party = vi.spyOn(operatorLedger, 'loadPrimaryParty').mockRejectedValueOnce(error);

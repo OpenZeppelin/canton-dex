@@ -16,14 +16,7 @@ const HISTORY_PAGE_SIZE = 100;
 export interface HistoryPages {
   interfaces: readonly string[];
   endOffset?: number;
-  /** Records that the range up to `end` was pruned. Without it, a pruned range is incomplete. */
-  savePrunedPrefix?: (end: number) => Promise<void>;
   savePage: (begin: number, end: number, transactions: readonly Transaction[]) => Promise<void>;
-}
-
-export async function loadPrunedOffset(ledger: Ledger): Promise<number> {
-  const { participantPrunedUpToInclusive = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
-  return participantPrunedUpToInclusive;
 }
 
 /** Searches the bounded update range. A match can survive pruning, but missing history cannot establish absence. */
@@ -39,12 +32,10 @@ export async function scanHistory<T>(
   if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return INCOMPLETE;
   if (beginOffset === end) return { outcome: 'absent', end };
   const readers = await loadReaders();
-  const prunedOffset = await loadPrunedOffset(ledger);
-  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0 || prunedOffset > end) return INCOMPLETE;
-  if (pages && prunedOffset > beginOffset) {
-    if (!pages.savePrunedPrefix) return INCOMPLETE;
-    await pages.savePrunedPrefix(prunedOffset);
-  }
+  const { participantPrunedUpToInclusive: prunedOffset = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
+  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return INCOMPLETE;
+  // Saved pages must cover the whole range.
+  if (pages && prunedOffset > beginOffset) return INCOMPLETE;
   const cumulative = [
     ...templates.map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId } } } })),
     ...(pages?.interfaces ?? []).map((interfaceId) => ({
@@ -102,6 +93,6 @@ export async function scanHistory<T>(
     cursor = pageEnd;
   }
   // Pruning may have removed a matching transaction from the requested range.
-  if (!pages && prunedOffset > beginOffset) return INCOMPLETE;
+  if (prunedOffset > beginOffset) return INCOMPLETE;
   return { outcome: 'absent', end };
 }

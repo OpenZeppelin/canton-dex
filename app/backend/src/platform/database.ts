@@ -211,7 +211,7 @@ export interface Database {
   deposit_requests: DepositRequestsTable;
   settlements: SettlementsTable;
   swap_requests: SwapRequestsTable;
-  swap_history_cursors: { dvv: string; ledger_offset: string; pruned_through: Generated<string> };
+  swap_history_cursors: { dvv: string; ledger_offset: string };
   swap_unresolved_exercises: {
     dvv: string;
     ledger_offset: string;

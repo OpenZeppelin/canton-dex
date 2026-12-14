@@ -2,7 +2,7 @@ import { ALLOCATION_WITHDRAW_CHOICE, REQUEST_SWAP_CHOICE, SwapTerms, toSwapSettl
 import { AllocationV2 } from '@canton-network/core-token-standard-v2';
 import { IsObject, Value } from '@sinclair/typebox/value';
 import { parseDecimal, requireObject, requireText } from '../canton/helpers.js';
-import { loadPrunedOffset, scanHistory } from '../canton/history.js';
+import { scanHistory } from '../canton/history.js';
 import { getChoiceExercises, type Transaction } from '../canton/ledger.js';
 import type { RequestPollingServices } from '../liquidity-requests/request-polling.js';
 import type { Db } from '../platform/database.js';
@@ -104,9 +104,6 @@ async function saveSwapTransaction(db: Db, tx: Transaction, dvv: string, grantTe
 async function scanSwapHistory(db: Db, dvv: string, offset: number, retry = false) {
   const [{ access }, allocation] = await Promise.all([loadPackages(), loadSwapAllocationInterface()]);
   const readers = () => ({ scope: 'parties' as const, parties: [dvv] });
-  const range = retry
-    ? { endOffset: offset }
-    : { savePrunedPrefix: (end: number) => store.saveSwapHistoryGap(db, dvv, end) };
   const history = await scanHistory(
     operatorLedger,
     retry ? offset - 1 : offset,
@@ -114,7 +111,7 @@ async function scanSwapHistory(db: Db, dvv: string, offset: number, retry = fals
     [access.query],
     () => undefined,
     {
-      ...range,
+      ...(retry ? { endOffset: offset } : {}),
       interfaces: [allocation.query],
       savePage: (begin, end, transactions) =>
         store.saveSwapHistoryPage(db, dvv, retry ? 'retry' : { begin, end }, async (trx) => {
@@ -129,10 +126,8 @@ async function scanSwapHistory(db: Db, dvv: string, offset: number, retry = fals
 async function loadSwapHistory(db: Db) {
   const dvv = await operatorLedger.loadPrimaryParty().then(loadVenueDvv);
   if (!dvv) throw new Error('The venue cannot read swap history');
-  const { offset } = await store.loadSwapHistoryCursor(db, dvv);
-  const end = await scanSwapHistory(db, dvv, offset);
-  const cursor = await store.loadSwapHistoryCursor(db, dvv);
-  return { dvv, endOffset: Math.max(end, cursor.offset), prunedThrough: cursor.prunedThrough };
+  const endOffset = await scanSwapHistory(db, dvv, await store.loadSwapHistoryCursor(db, dvv));
+  return { dvv, endOffset };
 }
 
 export type SwapHistory = Awaited<ReturnType<typeof loadSwapHistory>>;
@@ -148,21 +143,9 @@ export async function reconcileSwapRequests(db: Db, fresh = false): Promise<Swap
   return scan;
 }
 
-/** Reads each due unresolved offset again. Pruned offsets stop retrying but keep their evidence. */
-export async function retryUnresolvedSwaps(
-  db: Db,
-  { dvv, prunedThrough }: SwapHistory,
-  onError: (error: unknown) => void,
-) {
-  let offsets = await store.listUnresolvedSwapOffsets(db, dvv, prunedThrough);
-  if (!offsets.length) return;
-  const prunedOffset = await loadPrunedOffset(operatorLedger);
-  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) throw new Error('Invalid participant pruning offset');
-  if (offsets.some((offset) => offset <= prunedOffset)) {
-    await store.suspendPrunedSwapRetries(db, dvv, prunedOffset);
-    offsets = await store.listUnresolvedSwapOffsets(db, dvv, prunedOffset);
-  }
-  for (const offset of offsets) {
+/** Reads each due unresolved offset again. */
+export async function retryUnresolvedSwaps(db: Db, { dvv }: SwapHistory, onError: (error: unknown) => void) {
+  for (const offset of await store.listUnresolvedSwapOffsets(db, dvv)) {
     try {
       if (await store.claimSwapRetry(db, dvv, offset)) await scanSwapHistory(db, dvv, offset, true);
     } catch (cause) {

@@ -182,8 +182,7 @@ CREATE INDEX IF NOT EXISTS swap_requests_pool_order ON swap_requests (pool_id, l
 
 CREATE TABLE IF NOT EXISTS swap_history_cursors (
     dvv TEXT PRIMARY KEY,
-    ledger_offset BIGINT NOT NULL CHECK (ledger_offset >= 0),
-    pruned_through BIGINT NOT NULL DEFAULT 0 CHECK (pruned_through BETWEEN 0 AND ledger_offset)
+    ledger_offset BIGINT NOT NULL CHECK (ledger_offset >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS swap_unresolved_exercises (

@@ -69,10 +69,10 @@ export async function markSwapAllocationWithdrawn(db: Db, partyId: string, alloc
 
 export async function loadSwapHistoryCursor(db: Db, dvv: string) {
   const cursor = await db.selectFrom('swap_history_cursors').selectAll().where('dvv', '=', dvv).executeTakeFirst();
-  return { offset: Number(cursor?.ledger_offset ?? 0), prunedThrough: Number(cursor?.pruned_through ?? 0) };
+  return Number(cursor?.ledger_offset ?? 0);
 }
 
-/** The cursor serializes page writes, repairs and pruning. Only a forward scan may advance it. */
+/** The cursor serializes page writes and repairs. Only a forward scan may advance it. */
 export function saveSwapHistoryPage(
   db: Db,
   dvv: string,
@@ -92,14 +92,6 @@ export function saveSwapHistoryPage(
     }
     await save(trx);
   });
-}
-
-export async function saveSwapHistoryGap(db: Db, dvv: string, offset: number) {
-  await sql`
-    INSERT INTO swap_history_cursors (dvv, ledger_offset, pruned_through) VALUES (${dvv}, ${offset}, ${offset})
-    ON CONFLICT (dvv) DO UPDATE SET ledger_offset = excluded.ledger_offset, pruned_through = excluded.pruned_through
-    WHERE swap_history_cursors.ledger_offset < excluded.ledger_offset
-  `.execute(db);
 }
 
 type UnresolvedSwap = { dvv: string; offset: number; nodeId: number } & Partial<
@@ -130,10 +122,10 @@ export async function clearUnresolvedSwap(db: Db, dvv: string, offset: number, n
   `.execute(db);
 }
 
-export async function listUnresolvedSwapOffsets(db: Db, dvv: string, prunedThrough: number) {
+export async function listUnresolvedSwapOffsets(db: Db, dvv: string) {
   const { rows } = await sql<{ ledger_offset: string }>`
     SELECT ledger_offset FROM swap_unresolved_exercises
-    WHERE dvv = ${dvv} AND ledger_offset > ${prunedThrough} AND retry_at <= clock_timestamp()
+    WHERE dvv = ${dvv} AND retry_at <= clock_timestamp()
     GROUP BY ledger_offset ORDER BY min(retry_at), ledger_offset LIMIT ${UNRESOLVED_RETRY_BATCH_SIZE}
   `.execute(db);
   return rows.map(({ ledger_offset }) => Number(ledger_offset));
@@ -146,13 +138,6 @@ export async function claimSwapRetry(db: Db, dvv: string, offset: number) {
     WHERE dvv = ${dvv} AND ledger_offset = ${offset} AND retry_at <= clock_timestamp()
   `.execute(db);
   return Boolean(numAffectedRows);
-}
-
-/** Pruned evidence can still make an attempt uncertain, even though it cannot be read again. */
-export async function suspendPrunedSwapRetries(db: Db, dvv: string, prunedOffset: number) {
-  await sql`
-    UPDATE swap_unresolved_exercises SET retry_at = 'infinity' WHERE dvv = ${dvv} AND ledger_offset <= ${prunedOffset}
-  `.execute(db);
 }
 
 /** SQL row equality is unknown when a key is missing but none of the known keys conflict. */
