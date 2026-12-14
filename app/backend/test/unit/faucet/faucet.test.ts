@@ -62,6 +62,10 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
   const partyRequests: [string, (trader: string) => ReturnType<typeof request>][] = [
     ['claim', (trader) => prepare(trader)],
     ['submit a claim', (trader) => submit(trader, randomUUID(), 'c2lnbmF0dXJl')],
+    [
+      'read claim receipts',
+      (trader) => request(trader, 'POST', '/v1/faucet/claims/status', { grantIds: [randomUUID()] }),
+    ],
     ['read balances', (trader) => request(trader, 'GET', '/v1/balances')],
   ];
 
@@ -70,6 +74,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
       ['GET', '/v1/faucet'],
       ['POST', '/v1/faucet/claims'],
       ['POST', '/v1/faucet/claims/submit'],
+      ['POST', '/v1/faucet/claims/status'],
       ['POST', '/v1/faucet/wallet-grants'],
       ['GET', '/v1/faucet/claims/00000000-0000-4000-8000-000000000000'],
       ['GET', '/v1/balances'],
@@ -450,6 +455,19 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     const recipient = faucet.loadFaucet.mock.lastCall?.[0];
     expect(recipient?.trader.accessToken).toBeTruthy();
     expect(recipient?.party).toBe(signer.partyId);
+  });
+
+  it('looks up only the requested receipts with one authorized ledger read', async () => {
+    const signer = await registerSigner('claim-page-holder');
+    const grantIds = [randomUUID(), randomUUID(), randomUUID()];
+    faucet.loadFaucet.mockResolvedValue({
+      ...venueFaucet,
+      claims: [...grantIds.slice(0, 2), randomUUID()].map((grantId) => ({ contractId: grantId, grantId, amounts })),
+    });
+    const response = await request('claim-page-holder', 'POST', '/v1/faucet/claims/status', { grantIds });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(grantIds.slice(0, 2).map((grantId) => ({ grantId, amounts })));
+    expect(faucet.loadFaucet).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ party: signer.partyId }));
   });
 
   it('has the venue read a wallet-linked party’s balances, since its DEX login may hold no rights for it', async () => {

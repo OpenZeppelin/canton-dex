@@ -26,6 +26,7 @@ export function createClientForTest() {
     loadProfile: vi.fn<DexClient['loadProfile']>().mockRejectedValue(unexpected),
     faucet: {
       loadClaim: vi.fn<DexClient['faucet']['loadClaim']>().mockRejectedValue(unexpected),
+      listClaims: vi.fn<DexClient['faucet']['listClaims']>().mockRejectedValue(unexpected),
       listInstruments: vi.fn<DexClient['faucet']['listInstruments']>().mockRejectedValue(unexpected),
       listBalances: vi.fn<DexClient['faucet']['listBalances']>().mockRejectedValue(unexpected),
       prepareClaim: vi.fn<DexClient['faucet']['prepareClaim']>().mockRejectedValue(unexpected),

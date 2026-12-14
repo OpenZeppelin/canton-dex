@@ -54,6 +54,16 @@ const depositRoutes: [string, (client: DexClient, id: string) => Promise<unknown
   ['reconcileDeposit', (client, id) => client.depositRequests.reconcileDeposit(id)],
 ];
 
+it('looks up a page of faucet receipts with one request', async () => {
+  const grantIds = ['claimed', 'pending'];
+  const receipts = [{ grantId: 'claimed', amounts: [{ instrumentId: 'BASE', amount: '10' }] }];
+  const { client, calls } = createClientWith(receipts);
+  await expect(client.faucet.listClaims(grantIds)).resolves.toEqual(receipts);
+  expect(calls).toMatchObject([
+    { method: 'POST', url: 'https://venue.example.com/v1/faucet/claims/status', body: JSON.stringify({ grantIds }) },
+  ]);
+});
+
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {
   const pools: PoolSummary[] = [
     {
