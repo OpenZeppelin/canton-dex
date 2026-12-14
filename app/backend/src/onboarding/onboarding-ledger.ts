@@ -12,7 +12,7 @@ import {
 import { HttpError } from '../platform/errors.js';
 import type { StoredPartyChallenge } from '../platform/database.js';
 import { loadPackages, type Packages } from '../venue/packages.js';
-import { listDelegatedPools, operatorLedger, isReviewTransferred, loadVenueSynchronizer } from '../venue/pools.js';
+import { listDelegatedPools, operatorLedger, isReviewTransferred, loadSynchronizerId } from '../venue/pools.js';
 import {
   createDuplicatePoolError,
   createOperatorUnavailableError,
@@ -40,12 +40,13 @@ export interface IssuanceRequest {
 
 export interface OnboardingLedger {
   readonly pingTemplateId: string;
+  loadSynchronizerId(): Promise<string>;
   isReviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
   loadPingContext(): Promise<Pick<StoredPartyChallenge, 'operator' | 'beginOffset'>>;
   admitParty(
-    party: Pick<StoredPartyChallenge, 'partyId' | 'operator'> & { synchronizerId?: string },
+    party: Pick<StoredPartyChallenge, 'partyId' | 'operator'>,
     poolIds: readonly string[],
-  ): Promise<{ synchronizerId: string; hosting: 'venue' | 'remote' }>;
+  ): Promise<'venue' | 'remote'>;
   hasPing(challenge: StoredPartyChallenge & { nonce: string; expiresAt: string }): Promise<boolean>;
   /** Reads the current ledger end so onboarding can save it before the first submission. */
   loadLedgerEnd(): Promise<number>;
@@ -151,24 +152,19 @@ async function requirePingPackage() {
 
 export const onboardingLedger: OnboardingLedger = {
   pingTemplateId,
+  loadSynchronizerId,
   isReviewTransferred,
   async loadPingContext() {
     const operator = await operatorLedger.loadPrimaryParty();
     const [beginOffset] = await Promise.all([operatorLedger.loadLedgerEnd(), requirePingPackage()]);
     return { operator, beginOffset };
   },
-  async admitParty({ partyId, operator, synchronizerId: expected }, poolIds) {
-    const synchronizerId = await loadVenueSynchronizer(operator);
-    if (expected && expected !== synchronizerId) {
-      throw new HttpError(409, 'The venue synchronizer changed. Link the party again.', 'PARTY_CHALLENGE_REPLACED');
-    }
-    return { synchronizerId, hosting: await admitParty(partyId, operator, synchronizerId, poolIds) };
-  },
+  admitParty: ({ partyId, operator }, poolIds) => admitParty(partyId, operator, poolIds),
   async hasPing(challenge) {
     const unavailable = new HttpError(503, 'The service cannot read the operator’s Ping history');
     const result = await findPing(operatorLedger, {
       ...createPingArguments(challenge.partyId, challenge.operator, challenge.nonce),
-      synchronizerId: challenge.synchronizerId,
+      synchronizerId: await loadSynchronizerId(),
       afterOffset: challenge.beginOffset,
       recordedThrough: challenge.expiresAt,
     }).catch(() => {

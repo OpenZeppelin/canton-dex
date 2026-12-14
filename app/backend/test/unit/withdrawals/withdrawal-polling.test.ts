@@ -26,8 +26,8 @@ it('settles withdrawals on the settlement database, records those Canton recorde
   const [db, settlementDb] = [createUnusedDatabase(), createUnusedDatabase()];
   const log = { error: vi.fn() };
 
-  const polling = startWithdrawalPolling({ db, settlementDb, log });
-  await polling.stop();
+  const stop = startWithdrawalPolling({ db, settlementDb, log });
+  await stop();
 
   expect(createSettlementEngine).toHaveBeenCalledExactlyOnceWith(
     settlementDb,

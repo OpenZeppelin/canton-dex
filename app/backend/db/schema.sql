@@ -145,3 +145,25 @@ CREATE INDEX IF NOT EXISTS withdrawal_requests_fund_return
 CREATE TABLE IF NOT EXISTS paused_pools (
     pool_id TEXT PRIMARY KEY
 );
+
+CREATE TABLE IF NOT EXISTS swap_requests (
+    input_allocation TEXT PRIMARY KEY,
+    output_allocation TEXT UNIQUE NOT NULL CHECK (output_allocation <> input_allocation),
+    trader_party TEXT NOT NULL,
+    pool_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    terms JSONB NOT NULL,
+    swap_id TEXT NOT NULL,
+    update_id TEXT NOT NULL,
+    ledger_offset BIGINT NOT NULL CHECK (ledger_offset > 0),
+    node_id INTEGER NOT NULL CHECK (node_id >= 0),
+    created_at TIMESTAMPTZ NOT NULL,
+    input_withdrawal_update_id TEXT,
+    output_withdrawal_update_id TEXT,
+    UNIQUE (update_id, node_id)
+);
+
+CREATE TABLE IF NOT EXISTS swap_history_cursors (
+    dvv TEXT PRIMARY KEY,
+    ledger_offset BIGINT NOT NULL CHECK (ledger_offset >= 0)
+);

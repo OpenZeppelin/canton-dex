@@ -69,7 +69,6 @@ export interface PartyTopology {
   multiHash: string;
   topologyTransactions: string[];
   participantId: string;
-  synchronizerId: string;
 }
 
 export type PartyStatus = 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'REJECTED' | 'CONFLICT' | 'UNRESOLVED';

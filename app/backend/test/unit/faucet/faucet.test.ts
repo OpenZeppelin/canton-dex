@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Faucet } from '../../../src/faucet/faucet-ledger.js';
 import { HttpError } from '../../../src/platform/errors.js';
 import { faucetTemplates } from '../../faucet-fixture.js';
+import { venueSynchronizerId } from '../../venue-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
 const BASE = { instrumentId: 'BASE', decimals: 6, defaultAmount: '1000', maxAmount: '100000' };
@@ -56,7 +57,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
   }
   /** The names of the faucet ledger calls made so far. */
   const listLedgerCalls = () =>
-    Object.entries(faucet).flatMap(([name, call]) => (call.mock.calls.length ? [name] : []));
+    Object.entries(faucet).flatMap(([name, call]) => (vi.isMockFunction(call) && call.mock.calls.length ? [name] : []));
   /** The requests that need the trader's verified party. */
   const partyRequests: [string, (trader: string) => ReturnType<typeof request>][] = [
     ['claim', (trader) => prepare(trader)],
@@ -217,7 +218,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
       });
       expect(faucet.prepareClaim).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ accessToken: expect.any(String) as string }),
-        expect.objectContaining({ partyId: signer.partyId, publicKey: signer.publicKey, synchronizerId: 'sync' }),
+        expect.objectContaining({ partyId: signer.partyId, publicKey: signer.publicKey }),
         venueFaucet,
         'grant-contract',
         preparation.expiresAt,
@@ -426,7 +427,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     expect(prepared).toMatchObject({
       partyId,
       amounts,
-      synchronizerId: 'sync',
+      synchronizerId: venueSynchronizerId,
       grantContractId: 'grant-contract',
       registry: { createdEventBlob: 'blob' },
     });

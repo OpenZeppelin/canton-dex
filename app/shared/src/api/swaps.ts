@@ -1,10 +1,11 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { positiveAmount, tokenPrecision } from './amounts.js';
-import { contractIdText } from './helpers.js';
+import { DECIMAL, decimalToUnits, positiveAmount, tokenPrecision } from './amounts.js';
+import { contractIdText, toTimestampMicros } from './helpers.js';
 import { BASIS_POINTS } from './liquidity.js';
 
 export const POOL_STATE_TEMPLATE = 'Pool:PoolState';
+export const REQUEST_SWAP_CHOICE = 'PoolAccess_RequestSwap';
 
 const durationMs = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const epochMs = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
@@ -47,4 +48,32 @@ export function isSwapSnapshotFor(poolId: string, value: unknown): value is Swap
     value.disclosedState.contractId === value.stateCid &&
     value.minDeadlineMs <= value.maxDeadlineMs
   );
+}
+
+export const SwapTerms = Type.Object({
+  requestId: Type.String({ minLength: 1 }),
+  direction: Type.Union([Type.Literal('BaseToQuote'), Type.Literal('QuoteToBase')]),
+  amountIn: positiveAmount,
+  minOut: Type.String({ pattern: DECIMAL.source }),
+  settlementDeadline: Type.String(),
+});
+export type SwapTerms = Static<typeof SwapTerms>;
+
+/** Both allocations carry this settlement ID, computed by Lib.Swap.swapId from the signed terms. */
+export function toSwapSettlementId(terms: SwapTerms): `swap:${string}` {
+  const amounts = [terms.amountIn, terms.minOut].map(decimalToUnits);
+  return `swap:${[terms.requestId, terms.direction, ...amounts, toTimestampMicros(terms.settlementDeadline)].join(':')}`;
+}
+
+export interface SwapRequest {
+  inputAllocation: string;
+  outputAllocation: string;
+  partyId: string;
+  poolId: string;
+  grantCid: string;
+  swapId: string;
+  terms: SwapTerms;
+  createdAt: string;
+  inputReturned: boolean;
+  outputReleased: boolean;
 }

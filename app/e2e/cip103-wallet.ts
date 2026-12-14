@@ -23,7 +23,7 @@ import {
   type WithdrawalQuote,
 } from '@canton-dex/shared';
 import { expect } from 'vitest';
-import { loadVenueSynchronizer, operatorLedger } from '../backend/src/venue/pools.js';
+import { loadSynchronizerId } from '../backend/src/venue/pools.js';
 import {
   approveTrader,
   createScenarioFunding,
@@ -66,12 +66,11 @@ async function submitAsCip103Wallet(
 /** Creates a party for the trader's wallet: the participant allocates it for the trader's own Ledger API user. */
 export async function allocateCip103Party(trader: Session) {
   const { userId } = await trader.client.onboarding.ensureWalletUser();
-  const synchronizerId = await loadVenueSynchronizer(await operatorLedger.loadPrimaryParty());
   const { partyDetails } = await requestLedger<{ partyDetails: { party: string } }>(trader, '/v2/parties', {
     partyIdHint: createUniqueHint(),
     identityProviderId: realm,
     userId,
-    synchronizerId,
+    synchronizerId: await loadSynchronizerId(),
   });
   return partyDetails.party;
 }

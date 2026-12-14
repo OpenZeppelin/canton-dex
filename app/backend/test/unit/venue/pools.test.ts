@@ -330,3 +330,17 @@ describe('trader pools', () => {
     expect(listContracts).not.toHaveBeenCalled();
   });
 });
+
+it('uses the one synchronizer the venue joined when none is configured, and keeps it', async () => {
+  type Synchronizers = Awaited<ReturnType<typeof catalogue.operatorLedger.api.listConnectedSynchronizers>>;
+  vi.spyOn(catalogue.operatorLedger, 'loadPrimaryParty').mockResolvedValue('operator::1220');
+  const list = vi
+    .spyOn(catalogue.operatorLedger.api, 'listConnectedSynchronizers')
+    .mockResolvedValueOnce([{ synchronizerId: 'first' }, { synchronizerId: 'second' }] as Synchronizers)
+    .mockResolvedValue([{ synchronizerId: 'global-domain::1220' }] as Synchronizers);
+  await expect(catalogue.loadSynchronizerId()).rejects.toMatchObject({ status: 503 });
+  await expect(catalogue.loadSynchronizerId()).resolves.toBe('global-domain::1220');
+  await expect(catalogue.loadSynchronizerId()).resolves.toBe('global-domain::1220');
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(list).toHaveBeenLastCalledWith({ party: 'operator::1220' });
+});

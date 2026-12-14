@@ -32,7 +32,7 @@ import {
 import { expect, vi } from 'vitest';
 import { requireText } from '../backend/src/canton/helpers.js';
 import { toLedgerSignature } from '../backend/src/canton/party-topology.js';
-import { loadVenueSynchronizer, operatorLedger } from '../backend/src/venue/pools.js';
+import { loadSynchronizerId } from '../backend/src/venue/pools.js';
 import { createDemoPoolSpecs, toLpSymbol } from '../demo/pool-catalog.js';
 
 const env = Object.assign(
@@ -503,7 +503,7 @@ export async function executeCommandsWithSnapKey(trader: FundedTrader, commands:
     userId: trader.subject,
     commandId: randomUUID(),
     actAs: [trader.partyId],
-    synchronizerId: await loadVenueSynchronizer(await operatorLedger.loadPrimaryParty()),
+    synchronizerId: await loadSynchronizerId(),
     packageIdSelectionPreference: [],
     disclosedContracts: [],
     hashingSchemeVersion: PREPARED_TRANSACTION_HASHING_SCHEME,

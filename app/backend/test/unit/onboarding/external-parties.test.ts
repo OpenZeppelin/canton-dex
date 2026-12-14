@@ -1,4 +1,3 @@
-import { setImmediate } from 'node:timers/promises';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { externalParties } from '../../../src/onboarding/external-parties.js';
 import * as onboardingStore from '../../../src/onboarding/store.js';
@@ -9,6 +8,7 @@ import * as partyTopology from '../../../src/onboarding/party-topology.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 import { createFakeLedger, type Routes, createCantonError, createActAs } from '../../ledger-fixture.js';
 import { createRegistration, createWalletKey, createWalletSignature } from '../../topology-fixture.js';
@@ -23,7 +23,6 @@ const trader: Caller = {
   },
   accessToken: 'trader-token',
 };
-const SYNCHRONIZER = 'global-domain::1220bb';
 const DEX_PACKAGE = 'dex-package-id';
 
 let traderTransport: ReturnType<typeof createFakeLedger>['transport'];
@@ -42,6 +41,7 @@ function connect(traderRoutes: Routes, operatorRoutes: Routes = {}) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(catalogue, 'loadSynchronizerId').mockResolvedValue(synchronizerId);
   vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue({ dexId: DEX_PACKAGE } as packageManifest.Packages);
 });
 
@@ -115,38 +115,29 @@ describe('enabling a trader', () => {
 });
 
 describe('preparing a party', () => {
-  const venue = {
-    'GET /v2/state/connected-synchronizers': { connectedSynchronizers: [{ synchronizerId: SYNCHRONIZER }] },
-  };
-
   it.each(['ED25519', 'SECP256K1'] as const)(
     'asks Canton for the topology of a %s key and returns it once verified',
     async (algorithm) => {
       const key = createWalletKey(algorithm);
       const { topology } = await createRegistration(key, { partyId: `dex_acme::${key.fingerprint}` });
-      const forCaller = connect(
-        {
-          'GET /v2/parties/participant-id': { participantId: topology.participantId },
-          'POST /v2/parties/external/generate-topology': {
-            partyId: topology.partyId,
-            publicKeyFingerprint: key.fingerprint,
-            multiHash: topology.multiHash,
-            topologyTransactions: topology.topologyTransactions,
-          },
+      const forCaller = connect({
+        'GET /v2/parties/participant-id': { participantId: topology.participantId },
+        'POST /v2/parties/external/generate-topology': {
+          partyId: topology.partyId,
+          publicKeyFingerprint: key.fingerprint,
+          multiHash: topology.multiHash,
+          topologyTransactions: topology.topologyTransactions,
         },
-        venue,
-      );
+      });
       const absent = vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(undefined);
 
       expect(await externalParties.prepare(trader, 'dex_acme', key.publicKey)).toEqual(topology);
       expect(forCaller).toHaveBeenCalledWith(expect.any(String), 'trader-token');
-      expect(operatorTransport.get).toHaveBeenCalledExactlyOnceWith('/v2/state/connected-synchronizers', {
-        query: { party: 'operator::1220' },
-      });
-      expect(absent).toHaveBeenCalledExactlyOnceWith(topology.partyId, SYNCHRONIZER);
+      expect(operatorTransport.get).not.toHaveBeenCalled();
+      expect(absent).toHaveBeenCalledExactlyOnceWith(topology.partyId, synchronizerId);
       expect(traderTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/parties/external/generate-topology', {
         body: {
-          synchronizer: SYNCHRONIZER,
+          synchronizer: synchronizerId,
           partyHint: 'dex_acme',
           publicKey: {
             format: 'CRYPTO_KEY_FORMAT_DER_X509_SUBJECT_PUBLIC_KEY_INFO',
@@ -158,19 +149,12 @@ describe('preparing a party', () => {
     },
   );
 
-  it('propagates a participant ID failure while the operator primary party is pending', async () => {
+  it('propagates a participant ID failure', async () => {
     const failure = new Error('Participant ID unavailable');
-    connect({ 'GET /v2/parties/participant-id': () => Promise.reject(failure) }, venue);
-    const loadPrimaryParty = vi
-      .spyOn(catalogue.operatorLedger, 'loadPrimaryParty')
-      .mockImplementation(() => setImmediate('operator::1220'));
-
+    connect({ 'GET /v2/parties/participant-id': () => Promise.reject(failure) });
     await expect(externalParties.prepare(trader, 'dex_acme', createWalletKey('ED25519').publicKey)).rejects.toBe(
       failure,
     );
-    expect(loadPrimaryParty).toHaveBeenCalledOnce();
-    expect(operatorTransport.get).not.toHaveBeenCalled();
-    await setImmediate();
   });
 
   it('rejects an unsupported key before any call', async () => {
@@ -183,24 +167,10 @@ describe('preparing a party', () => {
     expect(operatorTransport.get).not.toHaveBeenCalled();
   });
 
-  it.each([[[]], [[{ synchronizerId: SYNCHRONIZER }, { synchronizerId: 'second::1220' }]]])(
-    'refuses to guess the synchronizer when the venue is connected to %j',
-    async (connectedSynchronizers) => {
-      connect(
-        { 'GET /v2/parties/participant-id': { participantId: 'venue::1220aa' } },
-        { 'GET /v2/state/connected-synchronizers': { connectedSynchronizers } },
-      );
-      await expect(externalParties.prepare(trader, 'dex_acme', createWalletKey('SECP256K1').publicKey)).rejects.toThrow(
-        'exactly one venue synchronizer',
-      );
-      expect(traderTransport.post).not.toHaveBeenCalled();
-    },
-  );
-
   it('answers a conflict, without generating anything, when the party already exists', async () => {
     const key = createWalletKey('SECP256K1');
     const { mapping } = await createRegistration(key);
-    connect({ 'GET /v2/parties/participant-id': { participantId: 'venue::1220aa' } }, venue);
+    connect({ 'GET /v2/parties/participant-id': { participantId: 'venue::1220aa' } });
     vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(mapping);
     await expect(externalParties.prepare(trader, 'dex_acme', key.publicKey)).rejects.toMatchObject({
       status: 409,
@@ -222,13 +192,10 @@ describe('preparing a party', () => {
       multiHash: topology.multiHash,
       topologyTransactions: topology.topologyTransactions,
     };
-    connect(
-      {
-        'GET /v2/parties/participant-id': { participantId: topology.participantId },
-        'POST /v2/parties/external/generate-topology': { ...generated, ...change(key) },
-      },
-      venue,
-    );
+    connect({
+      'GET /v2/parties/participant-id': { participantId: topology.participantId },
+      'POST /v2/parties/external/generate-topology': { ...generated, ...change(key) },
+    });
     vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(undefined);
     await expect(externalParties.prepare(trader, 'dex_acme', key.publicKey)).rejects.toThrow(
       'Unexpected generated party identity',
@@ -241,18 +208,15 @@ describe('preparing a party', () => {
       partyId: `dex_acme::${key.fingerprint}`,
       participantId: 'elsewhere::1220',
     });
-    connect(
-      {
-        'GET /v2/parties/participant-id': { participantId: 'venue::1220aa' },
-        'POST /v2/parties/external/generate-topology': {
-          partyId: topology.partyId,
-          publicKeyFingerprint: key.fingerprint,
-          multiHash: topology.multiHash,
-          topologyTransactions: topology.topologyTransactions,
-        },
+    connect({
+      'GET /v2/parties/participant-id': { participantId: 'venue::1220aa' },
+      'POST /v2/parties/external/generate-topology': {
+        partyId: topology.partyId,
+        publicKeyFingerprint: key.fingerprint,
+        multiHash: topology.multiHash,
+        topologyTransactions: topology.topologyTransactions,
       },
-      venue,
-    );
+    });
     vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(undefined);
     await expect(externalParties.prepare(trader, 'dex_acme', key.publicKey)).rejects.toMatchObject({
       status: 409,
@@ -275,7 +239,7 @@ describe('allocating a party', () => {
       await externalParties.allocate(trader, topology, signature);
       expect(traderTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/parties/external/allocate', {
         body: {
-          synchronizer: topology.synchronizerId,
+          synchronizer: synchronizerId,
           identityProviderId: dexIdentityProviderId,
           userId: 'trader-subject',
           waitForAllocation: true,
@@ -389,16 +353,14 @@ describe('confirming a registration', () => {
         partyDetails: [{ party: topology.partyId, isLocal: true, identityProviderId: dexIdentityProviderId }],
       },
       'GET /v2/state/connected-synchronizers': {
-        connectedSynchronizers: [
-          { synchronizerId: topology.synchronizerId, permission: 'PARTICIPANT_PERMISSION_CONFIRMATION' },
-        ],
+        connectedSynchronizers: [{ synchronizerId, permission: 'PARTICIPANT_PERMISSION_CONFIRMATION' }],
       },
       'GET /v2/packages/{package-id}/status': { packageStatus: 'PACKAGE_STATUS_REGISTERED' },
       'POST /v2/package-vetting/list': {
         vettedPackages: [
           {
             participantId: topology.participantId,
-            synchronizerId: topology.synchronizerId,
+            synchronizerId,
             packages: [{ packageId: DEX_PACKAGE }],
           },
         ],
@@ -409,11 +371,11 @@ describe('confirming a registration', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now);
     return fixture;
   }
-  const createVetting = (topology: { participantId: string; synchronizerId: string }, entry: object) => ({
+  const createVetting = (topology: { participantId: string }, entry: object) => ({
     vettedPackages: [
       {
         participantId: topology.participantId,
-        synchronizerId: topology.synchronizerId,
+        synchronizerId,
         packages: [{ packageId: DEX_PACKAGE, ...entry }],
       },
     ],
@@ -435,7 +397,7 @@ describe('confirming a registration', () => {
     expect(traderTransport.post).toHaveBeenCalledWith('/v2/package-vetting/list', {
       body: {
         packageMetadataFilter: { packageIds: [DEX_PACKAGE] },
-        topologyStateFilter: { participantIds: [topology.participantId], synchronizerIds: [topology.synchronizerId] },
+        topologyStateFilter: { participantIds: [topology.participantId], synchronizerIds: [synchronizerId] },
       },
     });
   });
@@ -492,7 +454,7 @@ describe('confirming a registration', () => {
     await expect(externalParties.isRegistered(trader, topology)).rejects.toMatchObject(unconfirmed);
   });
 
-  it.each<[string, (topology: { partyId: string; participantId: string; synchronizerId: string }) => Routes]>([
+  it.each<[string, (topology: { partyId: string; participantId: string }) => Routes]>([
     [
       'the trader is connected to another participant',
       () => ({ 'GET /v2/parties/participant-id': { participantId: 'elsewhere::1220' } }),
@@ -523,11 +485,9 @@ describe('confirming a registration', () => {
     ['the party is hosted on no synchronizer', () => ({ 'GET /v2/state/connected-synchronizers': {} })],
     [
       'the host may only observe',
-      (t) => ({
+      () => ({
         'GET /v2/state/connected-synchronizers': {
-          connectedSynchronizers: [
-            { synchronizerId: t.synchronizerId, permission: 'PARTICIPANT_PERMISSION_OBSERVATION' },
-          ],
+          connectedSynchronizers: [{ synchronizerId, permission: 'PARTICIPANT_PERMISSION_OBSERVATION' }],
         },
       }),
     ],
@@ -553,7 +513,7 @@ describe('confirming a registration', () => {
           vettedPackages: [
             {
               participantId: t.participantId,
-              synchronizerId: t.synchronizerId,
+              synchronizerId,
               packages: [{ packageId: 'other-package' }],
             },
           ],
@@ -562,12 +522,12 @@ describe('confirming a registration', () => {
     ],
     [
       'the package is vetted on another participant',
-      (t) => ({
+      () => ({
         'POST /v2/package-vetting/list': {
           vettedPackages: [
             {
               participantId: 'elsewhere::1220',
-              synchronizerId: t.synchronizerId,
+              synchronizerId,
               packages: [{ packageId: DEX_PACKAGE }],
             },
           ],

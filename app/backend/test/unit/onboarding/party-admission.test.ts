@@ -1,5 +1,5 @@
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as parties from '../../../src/canton/external-parties.js';
 import * as ledger from '../../../src/canton/ledger.js';
 import { pingPackageId } from '../../../src/canton/ping.js';
@@ -7,6 +7,11 @@ import { admitParty } from '../../../src/onboarding/party-admission.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
 import * as manifests from '../../../src/venue/packages.js';
 import * as venue from '../../../src/venue/pools.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
+
+beforeEach(() => {
+  vi.spyOn(venue, 'loadSynchronizerId').mockResolvedValue(synchronizerId);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -16,8 +21,7 @@ afterEach(() => {
 const { CONFIRMATION, OBSERVATION, SUBMISSION } = v30.Enums_ParticipantPermission;
 const createHost = (participantUid: string, permission = CONFIRMATION) => ({ participantUid, permission });
 const trader = 'trader::test';
-const synchronizerId = 'venue-sync';
-const check = () => admitParty(trader, 'operator', synchronizerId, ['approved']);
+const check = () => admitParty(trader, 'operator', ['approved']);
 const dexId = 'dex';
 const registryId = 'registry';
 const dependencyId = 'registry-dependency';

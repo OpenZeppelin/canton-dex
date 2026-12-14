@@ -501,10 +501,10 @@ it('refuses a malformed hash and discards signatures for a changed wallet key or
   await clickButton(signButton);
   loadOwnOnboarding.mockResolvedValue({
     ...prepared,
-    party: { ...prepared.party, preparationId: 'replacement', synchronizerId: 'updated-network' },
+    party: { ...prepared.party, preparationId: 'replacement', participantId: 'updated-node' },
   });
   await clickButton('Check for updates');
-  await screen.findByText('updated-network');
+  await screen.findByText('updated-node');
   await act(async () => {
     finishSignature();
     await pendingSignature;

@@ -11,7 +11,8 @@ import { toLedgerSignature, computeSigningIdentity } from './party-topology.js';
  */
 export async function prepareSubmission(
   api: LedgerApi,
-  party: Pick<PartyTopology, 'partyId' | 'synchronizerId'>,
+  synchronizerId: string,
+  party: Pick<PartyTopology, 'partyId'>,
   commands: Command[],
   disclosed: readonly DisclosedContract[],
   maxRecordTime: string,
@@ -25,7 +26,7 @@ export async function prepareSubmission(
       actAs: [party.partyId],
       disclosedContracts: disclosed.map(toDisclosedContract),
       // The participant requires both the party's synchronizer and an explicit, empty package preference.
-      synchronizerId: party.synchronizerId,
+      synchronizerId,
       packageIdSelectionPreference: [],
       hashingSchemeVersion: HASHING_SCHEME,
       maxRecordTime,

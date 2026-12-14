@@ -11,6 +11,7 @@ import { findOrCreateAccount } from '../../../src/iam/store.js';
 import { createDatabase, ensureSchema, type Db } from '../../../src/platform/database.js';
 import type { OperatorPoolsResult } from '../../../src/venue/pools.js';
 import { createApp } from '../../../src/platform/server.js';
+import { venueSynchronizerId } from '../../venue-fixture.js';
 
 const connectionString = process.env.DEX_TEST_DATABASE_URL;
 /** Suites that need PostgreSQL are skipped locally without a database and always run in CI. */
@@ -79,6 +80,7 @@ export function useOnboardingApp() {
   };
   const ledger = {
     pingTemplateId: onboardingLedger.pingTemplateId,
+    loadSynchronizerId: vi.fn<OnboardingLedger['loadSynchronizerId']>(),
     isReviewTransferred: vi.fn<OnboardingLedger['isReviewTransferred']>(),
     loadPingContext: vi.fn<OnboardingLedger['loadPingContext']>(),
     admitParty: vi.fn<OnboardingLedger['admitParty']>(),
@@ -88,6 +90,7 @@ export function useOnboardingApp() {
     recover: vi.fn<OnboardingLedger['recover']>(),
   };
   const faucet = {
+    loadSynchronizerId: vi.fn<FaucetLedger['loadSynchronizerId']>(),
     loadFaucet: vi.fn<FaucetLedger['loadFaucet']>(),
     issueGrant: vi.fn<FaucetLedger['issueGrant']>(),
     prepareClaim: vi.fn<FaucetLedger['prepareClaim']>(),
@@ -154,7 +157,9 @@ export function useOnboardingApp() {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
     ledger.isReviewTransferred.mockResolvedValue(true);
-    ledger.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
+    ledger.loadSynchronizerId.mockResolvedValue(venueSynchronizerId);
+    faucet.loadSynchronizerId.mockResolvedValue(venueSynchronizerId);
+    ledger.admitParty.mockResolvedValue('venue');
     loadOperatorPools.mockResolvedValue(createDelegated(['operator-pool']));
     listTraderPools.mockResolvedValue([]);
     parties.enableUser.mockResolvedValue(undefined);
@@ -212,7 +217,6 @@ export function useOnboardingApp() {
       multiHash: challenge.toString('base64'),
       publicKeyFingerprint: 'signing-key',
       participantId: 'participant',
-      synchronizerId: 'sync',
       topologyTransactions: ['dG9wb2xvZ3k='],
     });
     const route = `/v1/onboardings/${id}/party`;

@@ -12,6 +12,12 @@ export type HistoryScan<T> =
 const INCOMPLETE = { outcome: 'incomplete' } as const;
 const HISTORY_PAGE_SIZE = 100;
 
+/** Saves each complete, ordered page of the range, with the interfaces' views, instead of searching it. */
+export interface HistoryPages {
+  interfaces: readonly string[];
+  savePage: (begin: number, end: number, transactions: readonly Transaction[]) => Promise<void>;
+}
+
 /** Searches the bounded update range. A match can survive pruning, but missing history cannot establish absence. */
 export async function scanHistory<T>(
   ledger: Ledger,
@@ -19,6 +25,7 @@ export async function scanHistory<T>(
   loadReaders: () => ReadableParties | Promise<ReadableParties>,
   templates: readonly string[],
   match: (transaction: Transaction) => T | undefined,
+  pages?: HistoryPages,
 ): Promise<HistoryScan<T>> {
   const end = await ledger.loadLedgerEnd();
   if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return INCOMPLETE;
@@ -26,9 +33,14 @@ export async function scanHistory<T>(
   const readers = await loadReaders();
   const { participantPrunedUpToInclusive: prunedOffset = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
   if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return INCOMPLETE;
-  const cumulative = templates.map((templateId) => ({
-    identifierFilter: { TemplateFilter: { value: { templateId } } },
-  }));
+  // Saved pages must cover the whole range.
+  if (pages && prunedOffset > beginOffset) return INCOMPLETE;
+  const cumulative = [
+    ...templates.map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId } } } })),
+    ...(pages?.interfaces ?? []).map((interfaceId) => ({
+      identifierFilter: { InterfaceFilter: { value: { interfaceId, includeInterfaceView: true } } },
+    })),
+  ];
   const filters =
     readers.scope === 'any'
       ? { filtersForAnyParty: { cumulative } }
@@ -59,6 +71,7 @@ export async function scanHistory<T>(
       return INCOMPLETE;
     const { updates = [] } = page;
     if (!Array.isArray(updates)) return INCOMPLETE;
+    const transactions: Transaction[] = [];
     let result: T | undefined;
     for (const { update } of updates) {
       if (!update) return INCOMPLETE;
@@ -70,9 +83,12 @@ export async function scanHistory<T>(
       if (!Number.isSafeInteger(transaction.offset) || transaction.offset <= cursor || transaction.offset > pageEnd) {
         return INCOMPLETE;
       }
+      if (pages && transaction.offset <= (transactions.at(-1)?.offset ?? cursor)) return INCOMPLETE;
+      transactions.push(transaction);
       if (result === undefined) result = match(transaction);
     }
     if (result !== undefined) return { outcome: 'found', end, result };
+    await pages?.savePage(cursor, pageEnd, transactions);
     cursor = pageEnd;
   }
   // Pruning may have removed a matching transaction from the requested range.

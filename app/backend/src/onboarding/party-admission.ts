@@ -5,7 +5,7 @@ import { findActiveContractPackageId } from '../canton/ledger.js';
 import { pingPackageId } from '../canton/ping.js';
 import { HttpError } from '../platform/errors.js';
 import { listDeployedDarPackages, loadPackages, getRegistryFactoryPackages } from '../venue/packages.js';
-import { listDelegatedPools, operatorLedger } from '../venue/pools.js';
+import { listDelegatedPools, loadSynchronizerId, operatorLedger } from '../venue/pools.js';
 import { createDuplicatePoolError, createReviewAuthorityChangedError } from './errors.js';
 import { loadEffectiveParty } from './party-topology.js';
 import { requireObject, requireText } from '../canton/helpers.js';
@@ -50,9 +50,9 @@ async function listRemotePartyPackages(operator: string, poolIds: readonly strin
 export async function admitParty(
   partyId: string,
   operator: string,
-  synchronizerId: string,
   poolIds: readonly string[],
 ): Promise<'venue' | 'remote'> {
+  const synchronizerId = await loadSynchronizerId();
   const [venue, mapping] = await Promise.all([
     loadParticipantId(operatorLedger.api),
     loadEffectiveParty(partyId, synchronizerId),

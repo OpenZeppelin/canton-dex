@@ -13,6 +13,7 @@ import type {
   PartyTopology,
   Role,
   SettlementId,
+  SwapTerms,
   WithdrawalPreparation,
 } from '@canton-dex/shared';
 
@@ -34,7 +35,6 @@ interface AccountsTable {
 export interface StoredPartyChallenge {
   partyId: string;
   operator: string;
-  synchronizerId: string;
   beginOffset: number;
 }
 
@@ -159,6 +159,22 @@ export interface WithdrawalRequestsTable extends DeferralColumns {
   created_at: Generated<string>;
 }
 
+export interface SwapRequestsTable {
+  input_allocation: string;
+  output_allocation: string;
+  trader_party: string;
+  pool_id: string;
+  grant_id: string;
+  terms: Json<SwapTerms>;
+  swap_id: string;
+  update_id: string;
+  ledger_offset: string;
+  node_id: number;
+  created_at: string;
+  input_withdrawal_update_id: Nullable<string>;
+  output_withdrawal_update_id: Nullable<string>;
+}
+
 interface SettlementsTable {
   kind: LiquidityRequestKind;
   pool_id: string;
@@ -177,6 +193,8 @@ export interface Database {
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
   settlements: SettlementsTable;
+  swap_requests: SwapRequestsTable;
+  swap_history_cursors: { dvv: string; ledger_offset: string };
   withdrawal_requests: WithdrawalRequestsTable;
   paused_pools: PausedPoolsTable;
 }

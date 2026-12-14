@@ -12,6 +12,7 @@ import { status as grpcStatus } from '@grpc/grpc-js';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
+import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import { savePoolPause } from '../../../src/venue/store.js';
 import * as fixture from '../../deposit-fixture.js';
@@ -240,15 +241,13 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       for (const method of Object.values(deposits)) method.mockReset();
       findPool.mockResolvedValue(pool);
       deposits.loadLedgerEnd.mockResolvedValue(100);
-      vi.mocked(deposits.prepareDeposit, { partial: true, deep: true }).mockImplementation(
-        (_, { partyId, synchronizerId, wallet }) => {
-          const command = { partyId, synchronizerId, grantContractId: 'access' };
-          if (wallet === 'cip103') return Promise.resolve({ wallet, command });
-          const expiresAt = new Date(Date.now() + signingWindowMs).toISOString();
-          const snap = { hash: hash.toString('base64'), preparedTransaction: randomUUID(), expiresAt };
-          return Promise.resolve({ wallet, command, snap });
-        },
-      );
+      vi.mocked(deposits.prepareDeposit, { partial: true, deep: true }).mockImplementation((_, { partyId, wallet }) => {
+        const command = { partyId, synchronizerId, grantContractId: 'access' };
+        if (wallet === 'cip103') return Promise.resolve({ wallet, command });
+        const expiresAt = new Date(Date.now() + signingWindowMs).toISOString();
+        const snap = { hash: hash.toString('base64'), preparedTransaction: randomUUID(), expiresAt };
+        return Promise.resolve({ wallet, command, snap });
+      });
     });
 
     it.each([
@@ -362,12 +361,12 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       expect(deposits.executeDeposit).toHaveBeenCalledOnce();
     });
 
-    it.each(['partyId', 'synchronizerId'])('rejects a stale %s on submission', async (field) => {
-      const { requestId, submit } = await prepareSignerDeposit(toSubject('deposit-stale', field.toLowerCase()));
+    it('rejects a stale party on submission', async () => {
+      const { requestId, submit } = await prepareSignerDeposit(toSubject('deposit-stale', 'partyid'));
       // Onboarding cannot replace a verified party through HTTP. Model an older command in the private test schema.
       await app.db
         .updateTable('deposit_requests')
-        .set({ preparation: sql`jsonb_set(preparation, ARRAY['preparation', 'command', ${field}::text], '"old"')` })
+        .set({ preparation: sql`jsonb_set(preparation, ARRAY['preparation', 'command', 'partyId'], '"old"')` })
         .where('id', '=', requestId)
         .execute();
       expect((await submit()).statusCode).toBe(403);
@@ -417,7 +416,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       const subject = 'deposit-linked-expiry';
       const quote = await quoteLinkedDeposit(subject);
       const { requestId, prepare, status } = depositRoutes(subject);
-      const prepared = (await prepare(quote)).json<DepositPreparation>();
+      await prepare(quote);
       const deadline = Date.parse(quote.settlementDeadline);
       const now = vi.spyOn(Date, 'now').mockReturnValue(deadline);
       expect((await status()).json()).toEqual({ outcome: 'pending', requestId });
@@ -430,7 +429,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       deposits.isRecordTimePast.mockResolvedValue(true);
       expect((await status()).json()).toEqual({ outcome: 'expired', requestId });
       expect((await prepare(quote)).json()).toEqual({ outcome: 'expired', requestId });
-      expect(deposits.isRecordTimePast).toHaveBeenCalledWith(prepared.command.synchronizerId, recordDeadline);
+      expect(deposits.isRecordTimePast).toHaveBeenCalledWith(recordDeadline);
       expect(deposits.prepareDeposit).toHaveBeenCalledOnce();
       now.mockRestore();
     });

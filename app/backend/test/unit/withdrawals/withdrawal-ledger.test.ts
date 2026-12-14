@@ -1,5 +1,5 @@
 import { REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE } from '@canton-dex/shared';
-import { afterEach, assert, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, assert, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
 import * as ledger from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
@@ -22,6 +22,9 @@ const terms = {
   minQuoteOut: '5.97',
   settlementDeadline: '2026-12-04T11:30:00.000Z',
 };
+beforeEach(() => {
+  vi.spyOn(venue, 'loadSynchronizerId').mockResolvedValue('sync');
+});
 afterEach(() => vi.restoreAllMocks());
 
 async function prepareWithdrawal(signer: SigningParty = party) {
