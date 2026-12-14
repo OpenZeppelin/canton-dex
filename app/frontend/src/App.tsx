@@ -9,6 +9,7 @@ import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
+import { OperatorPools } from './features/pools/OperatorPools';
 import { TraderPools } from './features/pools/TraderPools';
 import { OperatorWithdrawalRequests } from './features/pools/OperatorWithdrawalRequests';
 
@@ -166,7 +167,7 @@ function OperatorWorkspace({ client }: { client: DexClient }) {
   return (
     <>
       <nav aria-label="Operator" className="flex gap-2">
-        {['Onboarding', 'Deposit requests', 'Withdrawal requests'].map((label) => (
+        {['Onboarding', 'Pools', 'Deposit requests', 'Withdrawal requests'].map((label) => (
           <Button
             key={label}
             type="button"
@@ -183,6 +184,7 @@ function OperatorWorkspace({ client }: { client: DexClient }) {
       <div hidden={section !== 'Onboarding'}>
         <OperatorOnboarding client={client} />
       </div>
+      {section === 'Pools' && <OperatorPools client={client} />}
       {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
       {section === 'Withdrawal requests' && <OperatorWithdrawalRequests client={client} />}
     </>

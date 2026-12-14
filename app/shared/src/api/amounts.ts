@@ -15,6 +15,11 @@ export function isPositiveDecimal(amount: string): boolean {
   return POSITIVE_DECIMAL.test(amount);
 }
 
+/** Whether the amount is positive and at least the minimum, as the pool checks what a request receives. */
+export function isAtLeastMinimum(amount: string, minimum: string): boolean {
+  return isPositiveDecimal(amount) && decimalToUnits(amount) >= decimalToUnits(minimum);
+}
+
 /** The amount as integer units of 10^-10, for exact comparison and addition. */
 export function decimalToUnits(amount: string): bigint {
   const [whole = '', fraction = ''] = amount.split('.');

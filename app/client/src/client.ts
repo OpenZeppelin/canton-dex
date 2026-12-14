@@ -28,6 +28,7 @@ import type {
   PartyConfirmation,
   PartyKey,
   PartySubmission,
+  PoolPause,
   PoolSummary,
   Position,
   ProblemCode,
@@ -333,6 +334,10 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       /** An identical repeat by the same operator returns the saved review; a different one fails with HTTP 409. */
       reviewOnboarding: async (id: string, decision: ReviewDecision, options?: RequestOptions) =>
         send<Onboarding>(`/v1/admin/onboardings/${encodePathSegment(id)}/review`, options, { body: decision }),
+      pausePool: (poolId: string, options?: RequestOptions) =>
+        send<PoolPause>('/v1/admin/pools/pause', options, { body: { poolId } }),
+      resumePool: (poolId: string, options?: RequestOptions) =>
+        send<PoolPause>('/v1/admin/pools/resume', options, { body: { poolId } }),
     },
   };
 }

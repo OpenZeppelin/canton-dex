@@ -3,9 +3,8 @@ import { Value } from '@sinclair/typebox/value';
 import { bytesToHex } from '../bytes.js';
 import { DECIMAL, decimalToUnits, positiveAmount, tokenPrecision } from './amounts.js';
 import { contractIdText, toTimestampMicros, type DisclosedContract } from './helpers.js';
-import { BASIS_POINTS } from './liquidity.js';
+import { BASIS_POINTS, type PoolSummary } from './liquidity.js';
 import * as requests from './liquidity-requests.js';
-import type { PoolSummary } from './onboarding.js';
 import { getPreparationTimeRemaining } from './party.js';
 
 export const POOL_STATE_TEMPLATE = 'Pool:PoolState';
@@ -153,6 +152,12 @@ export function createSwapExercise(
 
 export const SwapStatusQuery = Type.Pick(SwapDispatch, ['grantCid'], { additionalProperties: false });
 export type SwapStatusQuery = Static<typeof SwapStatusQuery>;
+
+export const SwapRequestStatus = Type.Object({
+  outcome: Type.Union([Type.Literal('confirmed'), Type.Literal('pending'), Type.Literal('expired')]),
+  requestId: Type.String(),
+});
+export type SwapRequestStatus = Static<typeof SwapRequestStatus>;
 
 export interface SwapRequest {
   inputAllocation: string;

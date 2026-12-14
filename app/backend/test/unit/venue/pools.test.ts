@@ -1,11 +1,13 @@
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as canton from '../../../src/canton/ledger.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import * as accounts from '../../../src/iam/store.js';
 import * as packageManifest from '../../../src/venue/packages.js';
+import { AccessDenied } from '../../../src/platform/errors.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { registerVenueRoutes } from '../../../src/venue/route.js';
+import * as venueStore from '../../../src/venue/store.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 import { createActAs, createContract, createReadAs } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
@@ -41,6 +43,7 @@ const bitcoinPool = {
     lpTokenSupply: '300.5',
     lockedSupply: '100',
   },
+  paused: false,
 };
 const goldPool = {
   poolId: 'gold-pool',
@@ -54,6 +57,7 @@ const goldPool = {
   lpSymbol: 'lp:gold-pool',
   lpAdmin: 'dvv',
   reserves: { baseReserve: '3', quoteReserve: '2', lpTokenSupply: '2.4494897427', lockedSupply: '2.4494897427' },
+  paused: true,
 };
 
 const bitcoinState = createContract(venueTemplates.state.id, 'bitcoin-state', {
@@ -73,31 +77,78 @@ const goldState = createContract(venueTemplates.state.id, 'gold-state', {
 
 afterEach(() => vi.restoreAllMocks());
 
+/** Pauses the gold pool. */
+const mockPausedPools = () => vi.spyOn(venueStore, 'loadPausedPoolIds').mockResolvedValue(new Set([goldPool.poolId]));
+
+/** Serves the venue routes to the caller. The operator's delegation covers the bitcoin pool only. */
+async function createVenueApp(caller: Caller) {
+  const app = Fastify();
+  const services = {
+    db: createUnusedDatabase(),
+    loadOperatorPools: vi
+      .fn<catalogue.OperatorPools>()
+      .mockResolvedValue({ outcome: 'delegated', pools: [bitcoinPool] }),
+    listTraderPools: vi.fn<catalogue.TraderPools>().mockResolvedValue([bitcoinPool, goldPool]),
+  };
+  app.decorateRequest('caller', null);
+  app.addHook('onRequest', (request, _reply, done) => {
+    request.caller = caller;
+    done();
+  });
+  registerVenueRoutes(app, services);
+  await app.ready();
+  return { app, services };
+}
+
 describe('pool catalogue route', () => {
   it.each([
     ['trader', trader, 'listTraderPools', 'loadOperatorPools', [bitcoinPool, goldPool]],
     ['operator', operator, 'loadOperatorPools', 'listTraderPools', [bitcoinPool]],
   ] as const)('uses the authorised catalogue for the %s', async (_label, caller, selected, other, expected) => {
-    const app = Fastify();
-    const queries = {
-      loadOperatorPools: vi
-        .fn<catalogue.OperatorPools>()
-        .mockResolvedValue({ outcome: 'delegated', pools: [bitcoinPool] }),
-      listTraderPools: vi.fn<catalogue.TraderPools>().mockResolvedValue([bitcoinPool, goldPool]),
-    };
-    app.decorateRequest('caller', null);
-    app.addHook('onRequest', (request, _reply, done) => {
-      request.caller = caller;
-      done();
-    });
-    registerVenueRoutes(app, queries);
-
+    const { app, services } = await createVenueApp(caller);
     try {
       const response = await app.inject('/v1/pools');
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual(expected);
-      expect(queries[selected]).toHaveBeenCalledExactlyOnceWith(caller);
-      expect(queries[other]).not.toHaveBeenCalled();
+      expect(services[selected]).toHaveBeenCalledExactlyOnceWith(caller);
+      expect(services[other]).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('pool pause routes', () => {
+  const mockSavePoolPause = () =>
+    vi.spyOn(venueStore, 'savePoolPause').mockImplementation((_db, pause) => Promise.resolve(pause));
+
+  const postPoolAction = (app: FastifyInstance, action: string, poolId: string) =>
+    app.inject({ method: 'POST', url: `/v1/admin/pools/${action}`, body: { poolId } });
+
+  it.each([
+    ['pauses a delegated pool', 'pause', bitcoinPool, true],
+    ['resumes a pool, even one outside the delegation', 'resume', goldPool, false],
+  ] as const)('%s', async (_label, action, { poolId }, paused) => {
+    const savePoolPause = mockSavePoolPause();
+    const { app, services } = await createVenueApp(operator);
+    try {
+      expect((await postPoolAction(app, action, poolId)).json()).toEqual({ poolId, paused });
+      expect(savePoolPause).toHaveBeenCalledExactlyOnceWith(services.db, { poolId, paused });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each([
+    ['404 to a pause of a pool outside the operator delegation', 'pause', goldPool, 404],
+    ['403 to a resume by an account that is not the venue operator', 'resume', bitcoinPool, 403],
+  ] as const)('answers %s and changes no pause', async (_label, action, { poolId }, status) => {
+    const savePoolPause = mockSavePoolPause();
+    const { app, services } = await createVenueApp(operator);
+    if (status === 403) services.loadOperatorPools.mockRejectedValue(new AccessDenied());
+    try {
+      expect((await postPoolAction(app, action, poolId)).statusCode).toBe(status);
+      expect(savePoolPause).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
@@ -108,6 +159,7 @@ describe('operator pools', () => {
   /** Fakes the venue's contracts as the DVV shows them while the operator's delegation is in `state`. */
   function mockDelegation(state: 'active' | 'active without pools' | 'revoked' | 'handed over') {
     vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue('operator');
+    mockPausedPools();
     const ledger = catalogue.operatorLedger;
     const rights = vi
       .spyOn(canton, 'listServiceUserRights')
@@ -218,6 +270,7 @@ describe('trader pools', () => {
 
   function mockTraderCatalogue(traderParty: string | null) {
     const loadAccountParty = vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue(traderParty);
+    mockPausedPools();
     const rights = vi
       .spyOn(canton, 'listServiceUserRights')
       .mockResolvedValue([createActAs('operator'), createReadAs('operator'), createReadAs('dvv')]);

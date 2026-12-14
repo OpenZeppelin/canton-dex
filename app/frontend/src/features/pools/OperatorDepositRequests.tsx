@@ -9,28 +9,33 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@openzeppelin/ui-components';
-import { formatShortId } from './helpers';
+import {
+  cancelReasonMessages,
+  formatDeferredRequestMessage,
+  formatRequestResult,
+  formatShortId,
+  formatTokenAmounts,
+} from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
-
-function formatRequestedAmounts({ baseAmount, quoteAmount }: DepositRequest, pool: PoolSummary | undefined) {
-  return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
-}
 
 function DepositRequestBadge({ request }: { request: DepositRequest }) {
   const labels = { pending: 'Unconfirmed', confirmed: 'Lock confirmed' };
   return <Badge tone="neutral" label={labels[request.status]} />;
 }
 
-/** The venue API reports no settlement result. Settlement starts only after Canton confirms the lock. */
-function getSettlementState({ status }: DepositRequest) {
-  return status === 'confirmed'
-    ? { label: 'Not reported', note: 'The funds lock was confirmed. The venue does not report the settlement result.' }
-    : { label: 'Not started', note: 'Settlement starts only after Canton confirms the lock.' };
+/** What the settled deposit moved, why it did not settle, or what its settlement waits for. */
+function formatRequestResultNote(request: DepositRequest, pool: PoolSummary | undefined) {
+  if (request.status === 'pending') return 'Settlement starts only after Canton confirms the lock.';
+  const { result } = request;
+  if (result.outcome === 'queued') return 'The deposit waits for its settlement attempt.';
+  if (result.outcome === 'deferred') return formatDeferredRequestMessage(result.retryAt);
+  if (result.outcome === 'not-settled') return cancelReasonMessages[result.reason];
+  const settledAt = new Date(result.settledAt).toLocaleString();
+  return `Deposited ${formatTokenAmounts(result, pool)} for ${result.lpAmount} LP on ${settledAt}.`;
 }
 
 function RequestDetails({ request, pool }: { request: DepositRequest; pool: PoolSummary | undefined }) {
   const requestLabel = formatShortId(request.requestId);
-  const settlement = getSettlementState(request);
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -52,7 +57,7 @@ function RequestDetails({ request, pool }: { request: DepositRequest; pool: Pool
         </DialogHeader>
         <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-5 gap-y-2.5 text-sm">
           {[
-            ['Requested amounts', formatRequestedAmounts(request, pool)],
+            ['Requested amounts', formatTokenAmounts(request, pool)],
             ['Request ID', request.requestId],
             ['Trader account', request.traderAccountId],
             ['Pool ID', request.poolId],
@@ -65,8 +70,8 @@ function RequestDetails({ request, pool }: { request: DepositRequest; pool: Pool
         </dl>
         <section className="flex flex-col gap-1 border-t pt-4 text-sm">
           <h3 className="font-semibold">Settlement result</h3>
-          <p>{settlement.label}</p>
-          <p className="text-muted-foreground text-xs">{settlement.note}</p>
+          <p>{formatRequestResult(request)}</p>
+          <p className="text-muted-foreground text-xs">{formatRequestResultNote(request, pool)}</p>
         </section>
       </DialogContent>
     </Dialog>
@@ -85,14 +90,14 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
           id: 'settlement',
           header: 'Settlement',
           cellClassName: 'text-muted-foreground whitespace-nowrap text-xs',
-          cell: (request) => getSettlementState(request).label,
+          cell: formatRequestResult,
         },
         {
           id: 'requested-amounts',
           header: 'Requested amounts',
           align: 'end',
           cellClassName: 'tabular-nums whitespace-nowrap',
-          cell: (request) => formatRequestedAmounts(request, findPool(request.poolId)),
+          cell: (request) => formatTokenAmounts(request, findPool(request.poolId)),
         },
       ]}
       renderActions={(request, pool) => <RequestDetails request={request} pool={pool} />}

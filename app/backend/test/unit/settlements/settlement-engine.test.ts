@@ -15,10 +15,12 @@ describe.skipIf(!hasDatabase)('settlement engine', () => {
       insertSettlement: () => Promise.resolve(),
       saveSettlementOffset: () => Promise.resolve(),
       saveSettlementResult: vi.fn(() => Promise.resolve()),
+      deferRequests: () => Promise.resolve([]),
     };
     const ledger = {
       loadOperator: () => Promise.resolve('operator'),
       loadLedgerEnd: () => Promise.resolve(5),
+      loadSettlementDryRun: vi.fn(() => Promise.resolve(() => [])),
       findSettlement: () => Promise.resolve({ outcome: 'absent', end: 5 } as const),
       submitSettlement: vi.fn(() => Promise.resolve({ outcome: 'rejected', ledgerOffset: 5, result } as const)),
     };
@@ -29,6 +31,7 @@ describe.skipIf(!hasDatabase)('settlement engine', () => {
 
     const attempt = { requests, poolId: 'pool', commandId: 'command', operator: 'operator', beginOffset: 5 };
     expect(ledger.submitSettlement).toHaveBeenCalledExactlyOnceWith(attempt);
+    expect(ledger.loadSettlementDryRun).not.toHaveBeenCalled();
     expect(store.saveSettlementResult).toHaveBeenCalledExactlyOnceWith(expect.anything(), attempt, result);
     expect(onError).not.toHaveBeenCalled();
   });
