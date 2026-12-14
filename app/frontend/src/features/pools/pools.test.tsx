@@ -830,7 +830,10 @@ it('keeps the focus in another ticket when a failed refresh discards the review'
   const swap = within(await openSwap());
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
-  await screen.findByRole('group', { name: 'Review swap' });
+  // Opening the review moves the focus to its heading after the render, so wait for that before moving it.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Review swap' }));
+  });
   const depositAmount = screen.getByRole('textbox', { name: 'Deposit cUSDC' });
   depositAmount.focus();
 
