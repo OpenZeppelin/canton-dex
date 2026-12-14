@@ -63,7 +63,7 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
     expect(response.statusCode).toBe(code);
     if (code === 200) expect(response.json()).toEqual({ requestId: t.terms.requestId, outcome: 'confirmed' });
     const dispatch = await app.db
-      .selectFrom('swap_dispatches')
+      .selectFrom('swap_snap_preparations')
       .select('request_id')
       .where('request_id', '=', t.terms.requestId)
       .executeTakeFirst();

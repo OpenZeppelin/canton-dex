@@ -151,7 +151,7 @@ export function verifySwapSignature(publicKey: string, hash: string, signature: 
 export async function executeSignedSwap(
   trader: Caller,
   signer: Pick<api.PartyTopology, 'partyId' | 'publicKey'>,
-  snap: api.PreparedSubmission,
+  snap: api.SnapPreparation,
   signature: string,
 ) {
   const ledger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);

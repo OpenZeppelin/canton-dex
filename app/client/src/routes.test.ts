@@ -159,13 +159,12 @@ describe('swap snapshots', () => {
   });
 });
 
-it('sends only the grant, pool and deadline when reserving a swap', async () => {
-  const { client, calls } = createClientWith({ requestId });
-  const dispatch = { poolId: 'pool', grantCid: id, settlementDeadline: quote.settlementDeadline };
-  const review = { ...dispatch, amountIn: '2', minOut: '1' };
-  await client.swaps.claimSwapDispatch(requestId, review);
-  const url = `https://venue.example.com/v1/swap-requests/${requestId}/dispatch`;
-  expect(calls).toMatchObject([{ url, method: 'PUT', body: JSON.stringify(dispatch) }]);
+it('sends only the grant and the settlement deadline when checking a swap', async () => {
+  const { client, calls } = createClientWith({ requestId, outcome: 'pending' });
+  const query = { grantCid: id, settlementDeadline: quote.settlementDeadline };
+  await client.swaps.reconcileSwapRequest(requestId, query);
+  const url = `https://venue.example.com/v1/swap-requests/${requestId}/status?${new URLSearchParams(query).toString()}`;
+  expect(calls).toMatchObject([{ url, method: 'GET' }]);
 });
 
 it.each<[string, (swaps: DexClient['swaps']) => Promise<unknown>, object]>([
@@ -175,7 +174,11 @@ it.each<[string, (swaps: DexClient['swaps']) => Promise<unknown>, object]>([
     (s) => s.submitSwapRecovery(snapRecovery, { signature: 'signed' }),
     { requestId, outcome: 'confirmed' },
   ],
-  ['an unknown status', (s) => s.reconcileSwapRequest(id, 'grant'), { requestId: id, outcome: 'submitted' }],
+  [
+    'an unknown status',
+    (s) => s.reconcileSwapRequest(id, { grantCid: 'grant' }),
+    { requestId: id, outcome: 'submitted' },
+  ],
   ['another leg', (s) => s.loadSwapRecovery(id, 'input'), { inputAllocation: id, leg: 'output', reportedAtMs: 1 }],
   ['no venue clock', (s) => s.listOwnSwapRequests(), { items: [], nextCursor: null }],
 ])('rejects a swap response with %s', async (_, call, response) => {

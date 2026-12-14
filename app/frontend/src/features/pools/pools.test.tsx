@@ -1119,7 +1119,6 @@ async function openAuthorizableSwap({
     ),
   );
   client.swaps.submitSnapSwap.mockImplementation(reportSwapStatus('pending'));
-  client.swaps.claimSwapDispatch.mockImplementation((requestId) => Promise.resolve({ requestId }));
   client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('pending'));
   const approve = vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Swap');
   const swap = within(await openSwap());
@@ -1133,13 +1132,13 @@ async function reviewAuthorizableSwap(options?: Parameters<typeof openAuthorizab
   return { ...opened, review: within(await screen.findByRole('group', { name: 'Review swap' })) };
 }
 
-/** Claims the dispatch as the wallet adapter does, marks the swap pending, then lets `finish` answer for the wallet. */
-function claimThenApprove(
+/** After `gate`, marks the swap pending as the wallet adapter does, then lets `finish` answer for the wallet. */
+function markThenApprove(
   finish: (onLateFailure?: (reason: Error) => void) => Promise<void> = () => Promise.resolve(),
+  gate: Promise<unknown> = Promise.resolve(),
 ): typeof approveCip103Swap {
-  return async (_wallet, authorization, reviewed, _partyId, claimDispatch, onBeforeApproval, onLateFailure) => {
-    const { poolId, requestId, settlementDeadline } = reviewed;
-    await claimDispatch(requestId, { poolId, grantCid: authorization.command.grantContractId, settlementDeadline });
+  return async (_wallet, _authorization, _reviewed, _partyId, onBeforeApproval, onLateFailure) => {
+    await gate;
     onBeforeApproval?.();
     return finish(onLateFailure);
   };
@@ -1174,7 +1173,7 @@ it.each([
 
 it('authorizes at the venue deadline even when the browser clock is ahead and sends the venue no amounts', async () => {
   const { client, approve, cip103Wallet, review } = await reviewAuthorizableSwap({ clockSkewMs: 3_600_000 });
-  approve.mockImplementation(claimThenApprove());
+  approve.mockImplementation(markThenApprove());
   client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('confirmed'));
   expect(review.getByText(new Date(reviewedDeadline).toLocaleString()).getAttribute('dateTime')).toBe(reviewedDeadline);
   expect(
@@ -1203,12 +1202,11 @@ it('authorizes at the venue deadline even when the browser clock is ahead and se
       swapPartyId,
     ],
   ]);
-  expect(approve.mock.calls.map((call) => call[7]?.())).toEqual([reviewTime]);
+  expect(approve.mock.calls.map((call) => call[6]?.())).toEqual([reviewTime]);
   expect(client.swaps.loadSwapAuthorization.mock.calls).toEqual([['btc-pool']]);
-  expect(client.swaps.claimSwapDispatch.mock.calls).toEqual([
-    [requestId, { poolId: 'btc-pool', grantCid: 'grant', settlementDeadline: reviewedDeadline }],
+  expect(client.swaps.reconcileSwapRequest.mock.calls).toEqual([
+    [requestId, { grantCid: 'grant', settlementDeadline: reviewedDeadline }],
   ]);
-  expect(client.swaps.reconcileSwapRequest.mock.calls).toEqual([[requestId, 'grant']]);
   expect(cip103Wallet.release).toHaveBeenCalledAfter(approve);
   expect(screen.getByRole('link', { name: 'View swap activity' }).getAttribute('href')).toBe('#account-activity');
   expect(sessionStorage.length).toBe(0);
@@ -1223,13 +1221,12 @@ it.each([
   'checks whether the review is still current before opening the wallet after the venue reports %s',
   async (_case, change, outcome) => {
     const { client, approve, cip103Wallet, review } = await reviewAuthorizableSwap();
-    const claim = Promise.withResolvers<{ requestId: string }>();
-    client.swaps.claimSwapDispatch.mockReturnValue(claim.promise);
+    const gate = Promise.withResolvers<undefined>();
     const approveInWallet = vi.fn(() => Promise.resolve());
-    approve.mockImplementation(claimThenApprove(approveInWallet));
+    approve.mockImplementation(markThenApprove(approveInWallet, gate.promise));
     fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
     await waitFor(() => {
-      expect(client.swaps.claimSwapDispatch).toHaveBeenCalledOnce();
+      expect(approve).toHaveBeenCalledOnce();
     });
 
     const refresh = Promise.withResolvers<SwapSnapshot>();
@@ -1243,8 +1240,8 @@ it.each([
       await refresh.promise;
     });
     await act(async () => {
-      claim.resolve({ requestId: listRequestIds(approve)[0] ?? '' });
-      await claim.promise;
+      gate.resolve(undefined);
+      await gate.promise;
     });
 
     const approvalAllowed = outcome === 'current';
@@ -1285,7 +1282,7 @@ it.each([
         return { requestId, outcome: 'pending' };
       });
     approve.mockImplementation(
-      claimThenApprove((onLateFailure) => {
+      markThenApprove((onLateFailure) => {
         reportLateFailure = onLateFailure;
         return timing === 'during' ? Promise.reject(failure) : Promise.resolve();
       }),
@@ -1320,16 +1317,12 @@ it.each([
 
 it('finishes a swap authorization in its hidden tab after a keyboard change of tab, with one prompt', async () => {
   const { client, approve, review } = await reviewAuthorizableSwap();
-  const dispatch = Promise.withResolvers<undefined>();
-  client.swaps.claimSwapDispatch.mockImplementationOnce(async (requestId) => {
-    await dispatch.promise;
-    return { requestId };
-  });
-  approve.mockImplementation(claimThenApprove());
+  const gate = Promise.withResolvers<undefined>();
+  approve.mockImplementation(markThenApprove(undefined, gate.promise));
   client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('confirmed'));
   fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
   await waitFor(() => {
-    expect(client.swaps.claimSwapDispatch).toHaveBeenCalledOnce();
+    expect(approve).toHaveBeenCalledOnce();
   });
   const swapTab = screen.getByRole('tab', { name: 'Swap' });
   swapTab.focus();
@@ -1340,8 +1333,8 @@ it('finishes a swap authorization in its hidden tab after a keyboard change of t
   });
 
   await act(async () => {
-    dispatch.resolve(undefined);
-    await dispatch.promise;
+    gate.resolve(undefined);
+    await gate.promise;
   });
   await screen.findByText('Canton recorded your swap. View swap activity for the current status of both allocations.');
   expect(document.activeElement).toBe(depositTab);
@@ -1350,28 +1343,12 @@ it('finishes a swap authorization in its hidden tab after a keyboard change of t
   expect(screen.getByRole('heading', { name: 'Swap request' })).toBeDefined();
 });
 
-it('sends the trader to swap activity when the venue refuses a repeated dispatch', async () => {
-  const message = 'This review was already used to request wallet approval. Check your wallet and swap activity.';
-  const { client, approve, review } = await reviewAuthorizableSwap();
-  approve.mockImplementation(claimThenApprove());
-  client.swaps.claimSwapDispatch.mockRejectedValue(new DexClientError('http', message, { status: 409 }));
-  fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
-
-  await screen.findByText(message);
-  expect(review.getByRole<HTMLButtonElement>('button', { name: 'Authorize swap' }).disabled).toBe(true);
-  expect(review.getByRole('link', { name: 'View swap activity' }).getAttribute('href')).toBe('#account-activity');
-  expect(sessionStorage.length).toBe(0);
-  fireEvent.click(review.getByRole('button', { name: 'Edit swap' }));
-  expect(screen.getByRole('heading', { name: 'Swap' })).toBe(document.activeElement);
-  expect(screen.queryByText(message)).toBeNull();
-});
-
 it.each([
   ['the venue refuses pool access', 'authorization', 'Access denied'],
   ['the wallet has no covering holding', 'wallet', 'Your wallet needs one unlocked holding of at least 10 dCBTC.'],
 ] as const)('lets the trader try again under a new request ID when %s', async (_case, step, message) => {
   const { client, approve, review } = await reviewAuthorizableSwap();
-  approve.mockImplementation(claimThenApprove(() => new Promise(() => {})));
+  approve.mockImplementation(markThenApprove(() => new Promise(() => {})));
   if (step === 'authorization')
     client.swaps.loadSwapAuthorization.mockRejectedValueOnce(new DexClientError('http', message, { status: 403 }));
   else approve.mockRejectedValueOnce(new Error(message));
@@ -1402,7 +1379,6 @@ it.each([
 
     await screen.findByText(message);
     expect(approve).not.toHaveBeenCalled();
-    expect(client.swaps.claimSwapDispatch).not.toHaveBeenCalled();
     expect(client.swaps.prepareSnapSwap).not.toHaveBeenCalled();
     expect(sessionStorage.length).toBe(0);
   },
@@ -1484,10 +1460,11 @@ it('signs the venue deadline with the chosen Snap key and sends the terms only w
   ]);
   expect(snapWallet.signSwap.mock.calls.map((call) => call[5]?.())).toEqual([reviewTime]);
   expect(client.swaps.submitSnapSwap.mock.calls).toEqual([[requestId, 'grant', { signature: 'signature' }]]);
-  expect(markedAtSubmit).toEqual([JSON.stringify({ requestId, grantCid: 'grant' })]);
+  expect(markedAtSubmit).toEqual([
+    JSON.stringify({ requestId, grantCid: 'grant', settlementDeadline: reviewedDeadline }),
+  ]);
   expect(sessionStorage.length).toBe(0);
   expect(approve).not.toHaveBeenCalled();
-  expect(client.swaps.claimSwapDispatch).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -1579,10 +1556,14 @@ it.each([
     ),
   ).toBeDefined();
   const [requestId = ''] = listPreparedRequestIds(client);
-  expect(sessionStorage.getItem(pendingSwapKey('btc-pool'))).toBe(JSON.stringify({ requestId, grantCid: 'grant' }));
+  expect(sessionStorage.getItem(pendingSwapKey('btc-pool'))).toBe(
+    JSON.stringify({ requestId, grantCid: 'grant', settlementDeadline: reviewedDeadline }),
+  );
   await clickButton('Check status');
   await screen.findByText(confirmedSwapText);
-  expect(client.swaps.reconcileSwapRequest.mock.calls).toEqual([[requestId, 'grant']]);
+  expect(client.swaps.reconcileSwapRequest.mock.calls).toEqual([
+    [requestId, { grantCid: 'grant', settlementDeadline: reviewedDeadline }],
+  ]);
   expect(snapWallet.signSwap).toHaveBeenCalledOnce();
   expect(client.swaps.submitSnapSwap).toHaveBeenCalledOnce();
   expect(sessionStorage.length).toBe(0);
@@ -1688,12 +1669,14 @@ it('resumes a pending swap after the deadline and checks its status until Canton
 
   await screen.findByText(confirmedSwapText);
   expect(client.swaps.reconcileSwapRequest.mock.calls).toEqual(
-    Array.from({ length: 3 }, () => [swapTerms.requestId, 'grant']),
+    Array.from({ length: 3 }, () => [
+      swapTerms.requestId,
+      { grantCid: 'grant', settlementDeadline: swapTerms.settlementDeadline },
+    ]),
   );
   expect(cip103Wallet.reserve).not.toHaveBeenCalled();
   expect(approve).not.toHaveBeenCalled();
   expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
-  expect(client.swaps.claimSwapDispatch).not.toHaveBeenCalled();
   expect(client.swaps.submitSnapSwap).not.toHaveBeenCalled();
   expect(sessionStorage.length).toBe(0);
 });

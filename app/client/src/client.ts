@@ -40,11 +40,11 @@ import type {
   ReviewDecision,
   SnapSwapPreparation,
   SwapAuthorization,
-  SwapDispatch,
   SwapRecovery,
   SwapRecoveryPreparation,
   SwapSnapPrepare,
   SwapSnapshotQuery,
+  SwapStatusQuery,
   WalletFaucetGrant,
   WalletUser,
   WithdrawalPreparation,
@@ -212,7 +212,10 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     if (!isVenueTime(result.reportedAtMs)) throw new DexClientError('response', 'The venue did not report its clock.');
     return result;
   }
-  const toQuery = (query: Record<string, string>) => new URLSearchParams(query).toString();
+  const toQuery = (query: Record<string, string | undefined>) =>
+    new URLSearchParams(
+      Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    ).toString();
   /** Sends to one liquidity request of the route and checks that the venue answered for that request. */
   async function sendLiquidityRequest<T extends { requestId: string }>(
     route: string,
@@ -322,16 +325,11 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         ),
       loadSwapAuthorization: (poolId: string, options?: RequestOptions) =>
         verifyResponse(send<SwapAuthorization>(`/v1/swaps/authorization?${toQuery({ poolId })}`, options), { poolId }),
-      claimSwapDispatch: (id: string, dispatch: SwapDispatch, options?: RequestOptions) => {
-        const { poolId, grantCid, settlementDeadline } = dispatch;
-        const body = { poolId, grantCid, settlementDeadline };
-        const sent = send<{ requestId: string }>(swapPath(id, '/dispatch'), options, { method: 'PUT', body });
-        return verifyResponse(sent, { requestId: id });
-      },
       listOwnSwapRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         verifyVenueTime(loadRequestPage<OwnSwapRequestPage>(`${swapRoute}/mine`, query)),
-      reconcileSwapRequest: (id: string, grantCid: string, options?: RequestOptions) =>
-        verifyStatus(send(swapPath(id, `/status?${toQuery({ grantCid })}`), options), id),
+      /** A CIP-0103 swap passes its settlement deadline, so the venue can report it expired. */
+      reconcileSwapRequest: (id: string, query: SwapStatusQuery, options?: RequestOptions) =>
+        verifyStatus(send(swapPath(id, `/status?${toQuery(query)}`), options), id),
       listSwapRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         loadRequestPage<OperatorSwapRequestPage>(swapRoute, query),
       loadSwapRecovery: (inputAllocation: string, leg: SwapRecovery['leg'], options?: RequestOptions) => {

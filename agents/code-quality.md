@@ -33,7 +33,6 @@ Use these words for these things in identifiers, comments and docs.
 | swap quote | The estimated output, minimum output and fee for the trader's chosen input, direction and tolerance. | |
 | swap review | The swap quote the trader checks before signing, priced again on a fresh swap snapshot with the settlement deadline fixed. | |
 | swap authorization | The pool access grant, command disclosures, token identifiers and deadline range needed by the trader's wallet to authorize a swap. | |
-| swap dispatch | The reservation of a request ID for the trader and grant. It lets the venue track a CIP-0103 submission or reuse the same Snap preparation. | |
 | swap request | A trader's signed terms and the two allocations Canton created for them. The input locks the tokens the trader pays. The output authorizes receipt of the other token. | |
 | maximum TTL | The longest time from the ledger's current time to a settlement deadline that a token's allocation factory accepts (`maxTTL`). | |
 | deadline range | The shortest and longest settlement deadline a trader may choose, measured from the swap snapshot: the signing window plus the ledger time tolerance, up to the shorter maximum TTL of the two tokens less that tolerance. | deadline limits |

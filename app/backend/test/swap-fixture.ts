@@ -31,10 +31,6 @@ export const createSwapTerms = (changes: Partial<SwapTerms> = {}): SwapTerms => 
   ...changes,
 });
 
-export function createSwapIntent(partyId: string, { requestId, settlementDeadline }: SwapTerms) {
-  return { partyId, grantCid: 'access', requestId, settlementDeadline };
-}
-
 /** A pair already observed on the ledger, before either allocation has been withdrawn. */
 export function createSwapRequestRow(terms: SwapTerms, partyId: string, updateId: string = randomUUID()) {
   return {

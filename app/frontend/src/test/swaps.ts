@@ -18,7 +18,11 @@ export const swapTerms: SwapTerms = {
   settlementDeadline: '2026-12-09T11:50:00.000Z',
 };
 
-export const pendingSwapIntent = { requestId: swapTerms.requestId, grantCid: 'grant' };
+export const pendingSwapIntent = {
+  requestId: swapTerms.requestId,
+  grantCid: 'grant',
+  settlementDeadline: swapTerms.settlementDeadline,
+};
 export const pendingSwapKey = (poolId: string) => JSON.stringify(['swap-request', 'trader', poolId]);
 export const reportSwapStatus = (outcome: SwapRequestStatus['outcome']) => (requestId: string) =>
   Promise.resolve({ requestId, outcome });
