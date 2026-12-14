@@ -46,19 +46,11 @@ export function registerSwapRoutes(
   get(leg, owner, api.SwapRecoveryQuery, async (caller, query) =>
     (await recovery()).loadSwapRecovery(db, caller, query),
   );
-  get(leg + '/status', owner, api.SwapRecoveryQuery, async (caller, query) =>
-    (await recovery()).loadSwapRecoveryStatus(db, caller, query),
-  );
 
   app.get<{ Querystring: api.SwapListQuery }>(
     requests,
     { config: { access: 'OPERATOR' }, schema: { querystring: api.SwapListQuery } },
     async (req) => (await swaps()).listSwapRequests(services, requireCaller(req), req.query),
-  );
-  app.put<{ Params: api.LiquidityRequestPath; Body: api.SwapDispatch }>(
-    request + '/dispatch',
-    { config: trader, schema: { params, body: api.SwapDispatch } },
-    async (req) => (await swaps()).claimSwapDispatch(db, requireCaller(req), req.params.requestId, req.body),
   );
   app.put<{ Params: api.LiquidityRequestPath; Body: api.SwapSnapPrepare }>(
     request + '/prepare',
@@ -68,7 +60,7 @@ export function registerSwapRoutes(
   type Status = { Params: api.LiquidityRequestPath; Querystring: api.SwapStatusQuery };
   app.get<Status>(request + '/status', { config: owner, schema: { params, querystring } }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return (await swaps()).reconcileSwapRequest(db, requireCaller(req), req.params.requestId, req.query.grantCid);
+    return (await swaps()).reconcileSwapRequest(db, requireCaller(req), req.params.requestId, req.query);
   });
   app.post<Status & { Body: api.LiquidityRequestSubmission }>(
     request + '/submit',

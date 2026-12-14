@@ -127,19 +127,20 @@ it.concurrent(
     const requestId = randomUUID();
     const terms = quoteToBase(requestId, authorization.minDeadlineMs);
     const reviewed = { ...terms, poolId, direction: 'BaseToQuote', amountIn: '0.25', minOut: '1' } as const;
-    const approve = (target: Cip103Wallet, claimDispatch: typeof swaps.claimSwapDispatch) =>
-      approveCip103Swap(target, authorization, reviewed, partyId, claimDispatch);
+    const { settlementDeadline } = terms;
     const disconnected = {
       ...wallet,
       async approveTransaction(transaction: Transaction) {
-        // A second session asks to sign while the first wallet still has the prompt open.
-        await expectProblem(() => approve(wallet, otherSwaps.claimSwapDispatch), 409);
-        expect(await otherSwaps.reconcileSwapRequest(requestId, grantCid)).toEqual({ requestId, outcome: 'pending' });
+        // A second session checks the swap while the first wallet still has the prompt open.
+        const status = await otherSwaps.reconcileSwapRequest(requestId, { grantCid, settlementDeadline });
+        expect(status).toEqual({ requestId, outcome: 'pending' });
         await wallet.approveTransaction(transaction);
         throw new Error('Disconnected after Canton committed the swap');
       },
     };
-    await expect(approve(disconnected, swaps.claimSwapDispatch)).rejects.toThrow('Disconnected after Canton committed');
+    await expect(approveCip103Swap(disconnected, authorization, reviewed, partyId)).rejects.toThrow(
+      'Disconnected after Canton committed',
+    );
     // The wallet submits directly to Canton with the same request ID and different terms.
     const holdings = await wallet.listHoldings(partyId);
     const inputHoldingCid = findHolding(holdings, partyId, authorization.instruments.quote, terms.amountIn);
@@ -159,7 +160,7 @@ it.concurrent(
 
     await revokePoolAccess(operator, pool.lpAdmin, command);
     await expectProblem(() => swaps.loadSwapAuthorization(poolId), 403);
-    expect(await swaps.reconcileSwapRequest(requestId, grantCid)).toEqual({ requestId, outcome: 'confirmed' });
+    expect(await swaps.reconcileSwapRequest(requestId, { grantCid })).toEqual({ requestId, outcome: 'confirmed' });
     await waitForDeadline(terms);
     const recovery = await swaps.loadSwapRecovery(managed.inputAllocation, 'input');
     // The wallet withdraws the input directly at the registry, outside the DEX activity screen.
@@ -210,7 +211,7 @@ it.concurrent(
     const signature = wallet.sign(bytesToBase64(hash));
     const submitSignedSwap = () => swaps.submitSnapSwap(requestId, grantCid, { signature });
     await Promise.all([submitSignedSwap(), submitSignedSwap()]);
-    await poll(() => swaps.reconcileSwapRequest(requestId, grantCid)).toEqual({ requestId, outcome: 'confirmed' });
+    await poll(() => swaps.reconcileSwapRequest(requestId, { grantCid })).toEqual({ requestId, outcome: 'confirmed' });
     const requests = await listTraderSwaps();
     expect(requests).toMatchObject([
       { swapId: toSwapSettlementId(terms), partyId, inputReturned: false, outputReleased: false },

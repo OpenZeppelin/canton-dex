@@ -217,4 +217,5 @@ export const snapRecovery = {
   synchronizerId: snapSwap.command.synchronizerId,
   allocationInterfaceId: 'pkg:Token:Allocation',
   disclosedContract: { ...allocation, contractId: recordedSwap.inputAllocation },
+  signerFingerprint: '1220signer',
 } satisfies SwapRecoveryPreparation;

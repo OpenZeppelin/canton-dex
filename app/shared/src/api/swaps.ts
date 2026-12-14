@@ -104,11 +104,7 @@ export function isSwapDeadlineInRange(
   return integers && minDeadlineMs > 0 && minDeadlineMs <= remaining && remaining <= maxDeadlineMs;
 }
 
-export const SwapDispatch = Type.Object(
-  { poolId: contractIdText, grantCid: contractIdText, settlementDeadline: Type.String({ format: 'date-time' }) },
-  { additionalProperties: false },
-);
-export type SwapDispatch = Static<typeof SwapDispatch>;
+const settlementDeadline = Type.String({ format: 'date-time' });
 
 export const SwapSnapPrepare = Type.Object(
   {
@@ -118,7 +114,7 @@ export const SwapSnapPrepare = Type.Object(
       {
         ...SwapTerms.properties,
         requestId: requests.LiquidityRequestPath.properties.requestId,
-        settlementDeadline: SwapDispatch.properties.settlementDeadline,
+        settlementDeadline,
       },
       { additionalProperties: false },
     ),
@@ -135,20 +131,22 @@ export interface SnapSwapPreparation extends Omit<SwapAuthorization, 'wallet' | 
   snap: requests.SnapPreparation;
 }
 
-const createRegistryArgs = () => ({ context: { values: {} }, meta: { values: {} } });
-
 export function createSwapExercise(
   command: requests.LiquidityWalletCommand,
   terms: SwapTerms,
   inputHoldingCid: string,
 ) {
   const { grantTemplateId: templateId, grantContractId: contractId, configCid } = command;
-  const args = createRegistryArgs();
+  const args = requests.EMPTY_EXTRA_ARGS;
   const choiceArgument = { inputHoldingCid, configCid, terms, inputAllocationArgs: args, outputAllocationArgs: args };
   return { ExerciseCommand: { templateId, contractId, choice: REQUEST_SWAP_CHOICE, choiceArgument } };
 }
 
-export const SwapStatusQuery = Type.Pick(SwapDispatch, ['grantCid'], { additionalProperties: false });
+/** A CIP-0103 swap passes its settlement deadline, so the venue can report it expired. */
+export const SwapStatusQuery = Type.Object(
+  { grantCid: contractIdText, settlementDeadline: Type.Optional(settlementDeadline) },
+  { additionalProperties: false },
+);
 export type SwapStatusQuery = Static<typeof SwapStatusQuery>;
 
 export const SwapRequestStatus = Type.Object({
@@ -177,7 +175,7 @@ export const SwapListQuery = Type.Object(
 export type SwapListQuery = Static<typeof SwapListQuery>;
 
 export type SwapRequestPage = { items: SwapRequest[]; nextCursor: string | null };
-export type OwnSwapRequestPage = SwapRequestPage & { reportedAtMs: number; requiresParty?: true };
+export type OwnSwapRequestPage = SwapRequestPage & { reportedAtMs: number };
 export type OperatorSwapRequestPage = SwapRequestPage & { pools: PoolSummary[] };
 
 export const SwapRecoveryQuery = Type.Object(
@@ -185,13 +183,6 @@ export const SwapRecoveryQuery = Type.Object(
   { additionalProperties: false },
 );
 export type SwapRecoveryQuery = Static<typeof SwapRecoveryQuery>;
-
-export const SwapRecoveryStatus = Type.Object({
-  ...SwapRecoveryQuery.properties,
-  allocationCid: contractIdText,
-  outcome: Type.Union([Type.Literal('pending'), Type.Literal('confirmed')]),
-});
-export type SwapRecoveryStatus = Static<typeof SwapRecoveryStatus>;
 
 export interface SwapRecovery extends SwapRecoveryQuery {
   reportedAtMs: number;
@@ -202,7 +193,9 @@ export interface SwapRecovery extends SwapRecoveryQuery {
 
 export interface SwapRecoveryPreparation extends SwapRecovery {
   commandId: `withdraw-swap-${string}`;
-  snap: requests.PreparedSubmission;
+  snap: requests.SnapPreparation;
+  /** The fingerprint of the owner's active signing key, which the Snap key must match. */
+  signerFingerprint: string;
 }
 
 /** Checks the venue's recovery against the listed swap and returns the allocation to withdraw. */
@@ -239,7 +232,7 @@ export async function toSwapRecoveryCommandId(contractId: string): Promise<`with
 }
 
 export function createSwapRecoveryExercise(allocationInterfaceId: string, contractId: string, partyId: string) {
-  const choiceArgument = { actors: [partyId], extraArgs: createRegistryArgs() };
+  const choiceArgument = { actors: [partyId], extraArgs: requests.EMPTY_EXTRA_ARGS };
   return {
     ExerciseCommand: {
       templateId: allocationInterfaceId,

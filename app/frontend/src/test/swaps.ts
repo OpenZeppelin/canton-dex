@@ -3,12 +3,12 @@ import type {
   SwapRecoveryPreparation,
   SwapAuthorization,
   SwapRecovery,
-  SwapRecoveryStatus,
   SwapRequest,
   SwapRequestStatus,
   SwapTerms,
 } from '@canton-dex/client';
 import { toSwapRecoveryCommandId, toSwapSettlementId } from '@canton-dex/shared';
+import { signer } from './onboarding';
 
 export const swapTerms: SwapTerms = {
   requestId: '6f39b35d-2852-480f-a329-376411350d3e',
@@ -18,7 +18,11 @@ export const swapTerms: SwapTerms = {
   settlementDeadline: '2026-12-09T11:50:00.000Z',
 };
 
-export const pendingSwapIntent = { requestId: swapTerms.requestId, grantCid: 'grant' };
+export const pendingSwapIntent = {
+  requestId: swapTerms.requestId,
+  grantCid: 'grant',
+  settlementDeadline: swapTerms.settlementDeadline,
+};
 export const pendingSwapKey = (poolId: string) => JSON.stringify(['swap-request', 'trader', poolId]);
 export const reportSwapStatus = (outcome: SwapRequestStatus['outcome']) => (requestId: string) =>
   Promise.resolve({ requestId, outcome });
@@ -78,19 +82,6 @@ export function createSwapRecoveryForTest(request: SwapRequest, leg: SwapRecover
   };
 }
 
-export function createSwapRecoveryStatusForTest(
-  swap: SwapRequest,
-  leg: SwapRecovery['leg'],
-  outcome: SwapRecoveryStatus['outcome'] = 'confirmed',
-): SwapRecoveryStatus {
-  return {
-    inputAllocation: swap.inputAllocation,
-    leg,
-    allocationCid: leg === 'input' ? swap.inputAllocation : swap.outputAllocation,
-    outcome,
-  };
-}
-
 /** The venue's preparation of the reviewed swap for a Snap to sign. */
 export function createSnapSwapPreparationForTest(
   authorization: SwapAuthorization,
@@ -120,5 +111,6 @@ export async function createSwapRecoveryPreparationForTest(
     ...recovery,
     commandId: await toSwapRecoveryCommandId(recovery.disclosedContract.contractId),
     snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: '2026-12-09T12:10:00.000Z' },
+    signerFingerprint: signer.fingerprint,
   };
 }

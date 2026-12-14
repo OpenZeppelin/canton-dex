@@ -173,7 +173,7 @@ export function SwapTicket({
   const editRequested = useRef(false);
   const reviewRef = useRef<SwapReview>(undefined);
   const authorization = useSwapAuthorization(client, poolId);
-  const request = authorization.status?.outcome === 'refused' ? undefined : authorization.status;
+  const request = authorization.status;
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
 
@@ -412,12 +412,6 @@ export function SwapTicket({
             )}
             {!authorization.wallet && (
               <p className="pool-caption">Connect the wallet for your verified party to authorize.</p>
-            )}
-            {authorization.status?.outcome === 'refused' && (
-              <>
-                <p className="pool-caption">Check swap activity, then edit the swap to review it again.</p>
-                {activityLink}
-              </>
             )}
           </>
         )}

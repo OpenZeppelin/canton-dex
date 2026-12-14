@@ -165,16 +165,12 @@ const review = { ...terms, poolId, requestId };
 it.each([
   ['BaseToQuote', 'base'],
   ['QuoteToBase', 'quote'],
-] as const)('reserves the %s dispatch before asking for approval', async (direction, holdingId) => {
+] as const)('asks for approval of the %s swap with the reviewed terms', async (direction, holdingId) => {
   const { wallet, onBeforeApproval } = connectCip103Wallet();
-  const claim = vi.fn().mockResolvedValue({ requestId });
   const late = vi.fn();
   const altered = { ...authorization, terms: { ...terms, minOut: '0' } };
   const reviewed = { ...review, direction };
-  await approveCip103Swap(wallet, altered, reviewed, partyId, claim, onBeforeApproval, late, () => venueTime);
-  const dispatch = { poolId, grantCid: contractId, settlementDeadline: terms.settlementDeadline };
-  expect(claim).toHaveBeenCalledExactlyOnceWith(requestId, dispatch);
-  expect(claim).toHaveBeenCalledBefore(onBeforeApproval);
+  await approveCip103Swap(wallet, altered, reviewed, partyId, onBeforeApproval, late, () => venueTime);
   expect(onBeforeApproval).toHaveBeenCalledBefore(wallet.approveTransaction);
   const commands = [createSwapExercise(command, { ...terms, requestId, direction }, holdingId)];
   const transaction = { commandId: requestId, commands };
@@ -182,18 +178,12 @@ it.each([
 });
 
 it.each([
-  ['a deadline lost during dispatch', venueTime, 1],
-  ['an excessive TTL', venueTime - 600_000, 0],
-] as const)('keeps the wallet closed for %s', async (_, start, claims) => {
+  ['a passed deadline', Date.parse(terms.settlementDeadline)],
+  ['an excessive TTL', venueTime - 600_000],
+] as const)('keeps the wallet closed for %s', async (_, now) => {
   const { wallet } = connectCip103Wallet();
-  let now = start;
-  const claim = vi.fn(() => {
-    now = Date.parse(terms.settlementDeadline);
-    return Promise.resolve({ requestId });
-  });
-  const approval = approveCip103Swap(wallet, authorization, review, partyId, claim, undefined, undefined, () => now);
+  const approval = approveCip103Swap(wallet, authorization, review, partyId, undefined, undefined, () => now);
   await expect(approval).rejects.toThrow();
-  expect(claim.mock.calls).toHaveLength(claims);
   expect(wallet.approveTransaction).not.toHaveBeenCalled();
 });
 
