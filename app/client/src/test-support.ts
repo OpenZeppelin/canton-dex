@@ -2,6 +2,9 @@ import {
   POOL_TEMPLATES,
   type DepositPreparation,
   type PartyChallenge,
+  type SnapSwapPreparation,
+  type SwapRequest,
+  toSwapSettlementId,
   type WithdrawalPreparation,
 } from '@canton-dex/shared';
 import { vi } from 'vitest';
@@ -70,6 +73,7 @@ export function createFakeSnapWallet<T extends Partial<SnapWallet> = object>(ove
     loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signDeposit: vi.fn<SnapWallet['signDeposit']>(),
+    signSwap: vi.fn<SnapWallet['signSwap']>(),
     signWithdrawal: vi.fn<SnapWallet['signWithdrawal']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
@@ -177,3 +181,27 @@ export const snapWithdrawal = {
   holdings: { lpHoldingCid: 'lp' },
   snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: cip103Withdrawal.quote.settlementDeadline },
 } satisfies WithdrawalPreparation;
+
+const swapTerms = { requestId: 'swap', direction: 'BaseToQuote', amountIn: '10', minOut: '7.5' } as const;
+export const snapSwap = {
+  outcome: 'prepared',
+  requestId: 'swap',
+  poolId: 'pool',
+  inputHoldingCid: 'base',
+  command: cip103Deposit.command,
+  snap: snapDeposit.snap,
+  minDeadlineMs: 120000,
+  maxDeadlineMs: 600000,
+  terms: { ...swapTerms, settlementDeadline: cip103Deposit.quote.settlementDeadline },
+} satisfies SnapSwapPreparation;
+export const reviewedSwap = { poolId: 'pool', grantCid: snapSwap.command.grantContractId, terms: snapSwap.terms };
+export const recordedSwap: SwapRequest = {
+  ...reviewedSwap,
+  partyId: snapSwap.command.partyId,
+  inputAllocation: 'input',
+  outputAllocation: 'output',
+  inputReturned: false,
+  outputReleased: false,
+  swapId: toSwapSettlementId(snapSwap.terms),
+  createdAt: '2026-01-01T00:00:00Z',
+};

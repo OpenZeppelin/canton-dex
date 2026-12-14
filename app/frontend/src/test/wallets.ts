@@ -13,6 +13,9 @@ type WizardState = ReturnType<Wizard['getSnapshot']>;
 export const snapOption = { id: 'snap', label: 'MetaMask + Canton Snap' } as const;
 export const cip103Option = { id: 'cip103', label: 'Canton wallet (CIP-0103)' } as const;
 
+export const createUserRejection = () =>
+  Object.assign(new Error('You rejected the request in your wallet.'), { code: 4001 });
+
 /** A connected Canton Snap. Its prompts are mocks without an answer: pass the ones the test drives. */
 export function createSnapWalletForTest<T extends Partial<SnapWallet> = object>(overrides: T = {} as T) {
   const wallet = {
@@ -23,6 +26,7 @@ export function createSnapWalletForTest<T extends Partial<SnapWallet> = object>(
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signDeposit: vi.fn<SnapWallet['signDeposit']>(),
     signWithdrawal: vi.fn<SnapWallet['signWithdrawal']>(),
+    signSwap: vi.fn<SnapWallet['signSwap']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
   return Object.assign(wallet, overrides) satisfies SnapWallet;

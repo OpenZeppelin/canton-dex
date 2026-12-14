@@ -146,6 +146,16 @@ CREATE TABLE IF NOT EXISTS paused_pools (
     pool_id TEXT PRIMARY KEY
 );
 
+CREATE TABLE IF NOT EXISTS swap_dispatches (
+    trader_party TEXT NOT NULL,
+    grant_cid TEXT NOT NULL,
+    request_id UUID NOT NULL,
+    begin_offset BIGINT NOT NULL DEFAULT 0 CHECK (begin_offset >= 0),
+    settlement_deadline TIMESTAMPTZ NOT NULL,
+    snap_preparation JSONB,
+    PRIMARY KEY (trader_party, grant_cid, request_id)
+);
+
 CREATE TABLE IF NOT EXISTS swap_requests (
     input_allocation TEXT PRIMARY KEY,
     output_allocation TEXT UNIQUE NOT NULL CHECK (output_allocation <> input_allocation),

@@ -1,10 +1,12 @@
-import type { SwapRequest } from '@canton-dex/shared';
-import { sql } from 'kysely';
+import type { SnapSwapPreparation, SwapRequest, SwapTerms } from '@canton-dex/shared';
+import { toSwapSettlementId } from '@canton-dex/shared';
+import { sql, type InferResult } from 'kysely';
 import type { Db } from '../platform/database.js';
 
 /** PostgreSQL's bytea escape format keeps Daml Text, including NUL, in text and JSONB columns. */
 const encodeText = (text: string) => text.replaceAll('\\', '\\\\').replaceAll('\0', '\\000');
 
+export type SwapIntentKey = { partyId: string; grantCid: string; requestId: string };
 type CommittedSwapRequest = Omit<SwapRequest, 'inputReturned' | 'outputReleased'> & {
   updateId: string;
   ledgerOffset: number;
@@ -54,4 +56,66 @@ export function saveSwapHistoryPage(
     `.execute(trx);
     if (numAffectedRows) await save(trx);
   });
+}
+
+export function selectCommittedSwap(db: Db, { partyId, grantCid, requestId }: SwapIntentKey) {
+  return db
+    .selectFrom('swap_requests')
+    .select('input_allocation')
+    .where('trader_party', '=', partyId)
+    .where('grant_id', '=', grantCid)
+    .where(sql<boolean>`lower(terms->>'requestId') = ${requestId.toLowerCase()}`);
+}
+
+/** External wallets can reuse an ID, so any pair with the reviewed terms takes precedence. */
+export function loadSwapEvidence(db: Db, intent: SwapIntentKey, terms?: SwapTerms | null) {
+  const matches = terms ? sql<boolean>`swap_id = ${toSwapSettlementId(terms)}` : sql<boolean>`true`;
+  return selectCommittedSwap(db, intent)
+    .clearSelect()
+    .select(
+      sql<'matching' | 'different' | 'absent'>`case bool_or(${matches})
+        when true then 'matching' when false then 'different' else 'absent' end`.as('pair'),
+    )
+    .executeTakeFirstOrThrow();
+}
+
+/** Polling needs the reviewed terms and expiry, but not the serialized Canton transaction. */
+function selectSwapDispatch(db: Db, { partyId, grantCid, requestId }: SwapIntentKey) {
+  return db
+    .selectFrom('swap_dispatches')
+    .select([
+      'begin_offset as beginOffset',
+      sql<string | null>`snap_preparation->'snap'->>'expiresAt'`.as('expiresAt'),
+      sql<SwapTerms | null>`snap_preparation->'terms'`.as('terms'),
+      sql<string>`ceil(extract(epoch from settlement_deadline) * 1000)`.as('deadlineMs'),
+    ])
+    .where('trader_party', '=', partyId)
+    .where('grant_cid', '=', grantCid)
+    .where('request_id', '=', requestId);
+}
+
+export type SwapDispatchRow = InferResult<ReturnType<typeof selectSwapDispatch>>[number];
+
+export function findSwapDispatch(db: Db, intent: SwapIntentKey, purpose: 'sign' | 'status') {
+  return selectSwapDispatch(db, intent)
+    .$if(purpose === 'sign', (q) => q.select('snap_preparation as preparation'))
+    .executeTakeFirst();
+}
+
+/** Claims the intent unless it committed: an external wallet may not claim it. */
+export async function insertSwapDispatch(
+  db: Db,
+  intent: SwapIntentKey & { settlementDeadline: string; beginOffset?: number },
+  snap?: SnapSwapPreparation,
+) {
+  const { partyId, grantCid, requestId, settlementDeadline, beginOffset = 0 } = intent;
+  const { numAffectedRows } = await sql`
+    INSERT INTO swap_dispatches (trader_party, grant_cid, request_id, begin_offset,
+      settlement_deadline, snap_preparation)
+    SELECT ${partyId}, ${grantCid}, ${requestId}::uuid, ${beginOffset},
+      ${settlementDeadline}::timestamptz, ${snap ? JSON.stringify(snap) : null}::jsonb
+    WHERE NOT EXISTS (${selectCommittedSwap(db, intent)})
+    ON CONFLICT DO NOTHING
+  `.execute(db);
+  return numAffectedRows === 1n;
 }

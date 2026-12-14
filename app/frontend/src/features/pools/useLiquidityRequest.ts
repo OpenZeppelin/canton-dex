@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAction } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { useWalletConnection } from '../../app/walletConnection';
+import { verifySnapFingerprint } from './helpers';
 
 type PreparedRequest = { outcome: 'prepared'; requestId: string; wallet: 'snap' | 'cip103' };
 
@@ -134,8 +135,7 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
           partyId,
           keyIndex,
         );
-        if (fingerprint !== party.publicKeyFingerprint)
-          throw new Error(`The Snap key at index ${String(keyIndex)} does not match your registered party.`);
+        verifySnapFingerprint(fingerprint, party.publicKeyFingerprint, keyIndex);
         markPending();
         return saveRequestStatus(await flow.submit(requestId, { signature }));
       }

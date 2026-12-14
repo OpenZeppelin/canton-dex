@@ -97,3 +97,8 @@ export function renderTrader(client: DexClient, connection?: WalletConnection, r
 export async function clickButton(name: string | RegExp) {
   fireEvent.click(await screen.findByRole('button', { name }));
 }
+
+/** Radix selects a tab on mouse down, not on click. */
+export async function selectTab(name: string | RegExp) {
+  fireEvent.mouseDown(await screen.findByRole('tab', { name }));
+}

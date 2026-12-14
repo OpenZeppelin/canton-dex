@@ -158,6 +158,22 @@ describe('swap snapshots', () => {
   });
 });
 
+it('sends only the grant, pool and deadline when reserving a swap', async () => {
+  const { client, calls } = createClientWith({ requestId });
+  const dispatch = { poolId: 'pool', grantCid: id, settlementDeadline: quote.settlementDeadline };
+  const review = { ...dispatch, amountIn: '2', minOut: '1' };
+  await client.swaps.claimSwapDispatch(requestId, review);
+  const url = `https://venue.example.com/v1/swap-requests/${requestId}/dispatch`;
+  expect(calls).toMatchObject([{ url, method: 'PUT', body: JSON.stringify(dispatch) }]);
+});
+
+it.each<[string, (swaps: DexClient['swaps']) => Promise<unknown>, object]>([
+  ['another pool', (s) => s.loadSwapAuthorization(id), { poolId: 'other' }],
+  ['an unknown status', (s) => s.reconcileSwapRequest(id, 'grant'), { requestId: id, outcome: 'submitted' }],
+])('rejects a swap response with %s', async (_, call, response) => {
+  await expect(call(createClientWith(response).client.swaps)).rejects.toMatchObject({ kind: 'response' });
+});
+
 describe('withdrawal requests', () => {
   const input = { poolId: 'bitcoin-pool', lpAmount: '7.5055534994', toleranceBps: 50 };
 
