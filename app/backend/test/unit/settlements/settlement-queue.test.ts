@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { MAX_SETTLEMENT_DEFERRALS, type LiquidityRequestKind, type Profile } from '@canton-dex/shared';
+import {
+  DEFERRAL_SECONDS,
+  MAX_SETTLEMENT_DEFERRALS,
+  type LiquidityRequestKind,
+  type Profile,
+} from '@canton-dex/shared';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
@@ -10,7 +15,6 @@ import {
   saveRecordedRequest,
 } from '../../../src/liquidity-requests/store.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
-import { DEFERRAL_SECONDS } from '../../../src/settlements/store.js';
 import { savePoolPause } from '../../../src/venue/store.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { saveWithdrawalPreparation, withdrawalSettlementStore } from '../../../src/withdrawals/store.js';

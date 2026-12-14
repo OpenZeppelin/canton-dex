@@ -82,8 +82,10 @@ run-frontend: build-client
 
 # --- End to end --------------------------------------------------------------
 # Drives the running stack through Keycloak, the backend and Canton. Start it first with `make docker-run`.
+# The scenarios read the DEX package IDs from the stack's DAR manifests, so copy them into `build/` first.
 .PHONY: test-e2e
 test-e2e: build-client
+	@$(compose) -f docker/modules/stack/native.yaml run --rm --no-deps contracts
 	@npx vitest run --root e2e
 
 # --- Daml contracts ----------------------------------------------------------

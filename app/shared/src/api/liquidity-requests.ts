@@ -42,8 +42,19 @@ export type LiquidityRequestSubmission = Static<typeof LiquidityRequestSubmissio
 /** How long a liquidity request stays settleable after the venue quotes it. The trader signs within this window. */
 export const LIQUIDITY_SETTLEMENT_WINDOW_MS = 10 * 60_000;
 
-export const POOL_TEMPLATES = { pool: 'Pool:Pool', config: 'Pool:PoolConfig', access: 'Pool:PoolAccess' } as const;
+export const POOL_TEMPLATES = {
+  pool: 'Pool:Pool',
+  config: 'Pool:PoolConfig',
+  access: 'Pool:PoolAccess',
+  receipt: 'Pool:LiquidityReceipt',
+} as const;
 export const HOLDING_INTERFACE_ID = '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding';
+/** The token standard interface of an allocation, and the choices that release it before it settles. */
+export const ALLOCATION_INTERFACE_ID = '#splice-api-token-allocation-v2:Splice.Api.Token.AllocationV2:Allocation';
+export const ALLOCATION_WITHDRAW_CHOICE = 'Allocation_Withdraw';
+export const ALLOCATION_CANCEL_CHOICE = 'Allocation_Cancel';
+/** The OpenZeppelin CIP-0112 registry needs no choice context, so every token choice gets empty arguments. */
+export const EMPTY_EXTRA_ARGS = { context: { values: {} }, meta: { values: {} } };
 
 /** The kinds of liquidity request. */
 export type LiquidityRequestKind = 'deposit' | 'withdrawal';
@@ -75,6 +86,8 @@ export type CancelReason = 'Access' | 'Deadline' | 'Limit' | 'Terms';
  * backend returns its funds.
  */
 export const MAX_SETTLEMENT_DEFERRALS = 3;
+/** How long the settlement dry run defers a request before it dry-runs the request again. */
+export const DEFERRAL_SECONDS = 10;
 
 /**
  * What became of a recorded request: queued until its settlement attempt closes, deferred until `retryAt` because the
@@ -171,14 +184,13 @@ export function createLiquidityExercise(
   holdings: Record<`${string}HoldingCid`, string>,
 ) {
   const { grantTemplateId: templateId, grantContractId: contractId, configCid } = command;
-  const emptyArgs = { context: { values: {} }, meta: { values: {} } };
   const choiceArgument = {
     ...holdings,
     configCid,
     terms,
-    baseAllocationArgs: emptyArgs,
-    quoteAllocationArgs: emptyArgs,
-    lpAllocationArgs: emptyArgs,
+    baseAllocationArgs: EMPTY_EXTRA_ARGS,
+    quoteAllocationArgs: EMPTY_EXTRA_ARGS,
+    lpAllocationArgs: EMPTY_EXTRA_ARGS,
   };
   return { ExerciseCommand: { templateId, contractId, choice, choiceArgument } };
 }

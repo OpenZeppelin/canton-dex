@@ -1,11 +1,8 @@
-import { MAX_SETTLEMENT_DEFERRALS } from '@canton-dex/shared';
+import { DEFERRAL_SECONDS, MAX_SETTLEMENT_DEFERRALS } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import type { Database, DeferralColumns, Db, SettlementAttemptResult } from '../platform/database.js';
 import type { DryRunSkip } from './dry-run.js';
 import type { SettlementAttempt } from './settlement-engine.js';
-
-/** How long the settlement dry run defers a request before it dry-runs the request again. */
-export const DEFERRAL_SECONDS = 10;
 
 /** The request tables, keyed by `id` and linked to their attempt by `settlement_id`, with the deferral columns. */
 type DeferrableTable = {

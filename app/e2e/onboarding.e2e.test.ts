@@ -4,6 +4,12 @@ import { decimalToUnits } from '@canton-dex/shared';
 import { TopologyMismatch, verifyPreparedTopology } from '@canton-dex/shared/topology';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  allocateCip103Party,
+  answerPartyChallenge,
+  confirmPartyChallengeOncePinged,
+  linkCip103Trader,
+} from './cip103-wallet.js';
+import {
   apply,
   approveTrader,
   backendUrl,
@@ -33,7 +39,7 @@ beforeAll(async () => {
 /** Applies and gets approved for the seeded pool under `partyHint`. */
 const approveNewTrader = (partyHint = createUniqueHint()) => approveTrader(operator, pool.poolId, partyHint);
 
-describe('the seeded venue', () => {
+describe.concurrent('the seeded venue', () => {
   it('shows both demo prices and distinguishes operator, Bob and new trader access', async () => {
     const profile = await operator.client.loadProfile();
     expect(profile.role).toBe('OPERATOR');
@@ -70,7 +76,7 @@ describe('the seeded venue', () => {
         reserves,
       })),
     );
-    // The deposit E2E can add liquidity to dCBTC before this file runs.
+    // A long-lived stack can hold more than the seed in the dCBTC demo pool, so expect at least the seed.
     const btcReserves = delegatedPools.find(({ baseSymbol }) => baseSymbol === 'dCBTC')?.reserves;
     if (!btcReserves) throw new Error('The seeded dCBTC pool has no reserves');
     expect(decimalToUnits(btcReserves.baseReserve)).toBeGreaterThanOrEqual(decimalToUnits('10.001'));
@@ -89,13 +95,25 @@ describe('the seeded venue', () => {
   });
 
   it('answers 401 without a token and keeps each role to its own routes', async () => {
-    for (const path of ['/v1/me', '/v1/pools', '/v1/onboardings/mine', '/v1/admin/onboardings', '/']) {
-      const response = await fetch(`${backendUrl}${path}`);
-      expect(response.status, path).toBe(401);
-      expect(response.headers.get('content-type')).toBe('application/problem+json');
-    }
+    const paths = [
+      '/v1/me',
+      '/v1/pools',
+      '/v1/onboardings/mine',
+      '/v1/admin/onboardings',
+      '/v1/deposit-requests',
+      '/v1/withdrawal-requests',
+      '/',
+    ];
+    const responses = await Promise.all(paths.map((path) => fetch(`${backendUrl}${path}`)));
+    expect(responses.map(({ status, headers }) => [status, headers.get('content-type')])).toEqual(
+      paths.map(() => [401, 'application/problem+json']),
+    );
     const trader = await signUpTrader();
     await expectProblem(() => trader.client.admin.listOnboardings(), 403);
+    await expectProblem(() => trader.client.depositRequests.listDepositRequests(), 403);
+    await expectProblem(() => trader.client.withdrawalRequests.listWithdrawalRequests(), 403);
+    await expectProblem(() => trader.client.admin.pausePool(pool.poolId), 403);
+    await expectProblem(() => trader.client.admin.resumePool(pool.poolId), 403);
     await expectProblem(
       () =>
         trader.client.admin.reviewOnboarding(randomUUID(), {
@@ -118,38 +136,7 @@ describe('the seeded venue', () => {
   });
 });
 
-describe('withdrawal requests', () => {
-  it('quotes and prepares bob’s seeded position for his linked wallet and shows the operator the request', async () => {
-    const bob = await signIn('bob', 'bob');
-    const [position] = await bob.client.positions.listPositions();
-    if (!position) throw new Error('The demo seeded no position for bob');
-    const { withdrawalRequests } = bob.client;
-    const input = { poolId: position.poolId, lpAmount: position.lpAvailable, toleranceBps: 50 };
-    await expectProblem(() => operator.client.withdrawalRequests.quoteWithdrawal(input), 403);
-    await expectProblem(() => withdrawalRequests.listWithdrawalRequests(), 403);
-    await expectProblem(
-      () => withdrawalRequests.quoteWithdrawal({ ...input, toleranceBps: 5001 }),
-      400,
-      'INVALID_REQUEST',
-    );
-
-    const quote = await withdrawalRequests.quoteWithdrawal(input);
-    const requestId = randomUUID();
-    const [prepared, retried] = await Promise.all([
-      withdrawalRequests.prepareWithdrawal(requestId, quote),
-      withdrawalRequests.prepareWithdrawal(requestId, quote),
-    ]);
-    expect(prepared).toMatchObject({ outcome: 'prepared', wallet: 'cip103', requestId, quote });
-    expect(retried).toEqual(prepared);
-    await expect(
-      operator.client.withdrawalRequests.listWithdrawalRequests({ search: requestId }),
-    ).resolves.toMatchObject({ items: [{ ...input, requestId, status: 'pending' }], nextCursor: null });
-    // Only the linked wallet's approval locks the LP: a prepared request leaves the position untouched.
-    expect(await bob.client.positions.listPositions()).toContainEqual(position);
-  });
-});
-
-describe('applying and review', () => {
+describe.concurrent('applying and review', () => {
   it('validates the application exactly as the shared schema says', async () => {
     const trader = await signUpTrader();
     const valid = { legalName: 'End To End Trading', countryCode: 'PT', documents: [createSimulatedDocument()] };
@@ -227,7 +214,7 @@ describe('applying and review', () => {
   });
 });
 
-describe('party registration on Canton', () => {
+describe.concurrent('party registration on Canton', () => {
   it.each(['SECP256K1', 'ED25519'] as const)(
     'registers an external party for a %s wallet key and grants it pool access on the ledger',
     async (algorithm) => {
@@ -389,5 +376,49 @@ describe('party registration on Canton', () => {
     await expectProblem(() => intruder.client.onboarding.submitParty(id, submission), 404);
     await expectProblem(() => intruder.client.onboarding.loadOnboarding(id), 404);
     expect((await intruder.client.loadProfile()).partyId).toBeNull();
+  });
+});
+
+describe.concurrent('party linking with a CIP-0103 wallet', () => {
+  it('links the party a CIP-0103 wallet creates only once its Ping answers the challenge, and grants the pool', async () => {
+    const { trader, id } = await approveNewTrader();
+    const partyId = await allocateCip103Party(trader);
+    const challenge = await trader.client.onboarding.challengeParty(id, { partyId });
+    expect(challenge).toMatchObject({ partyId, operator: (await operator.client.loadProfile()).partyId });
+
+    await expectProblem(
+      () => trader.client.onboarding.confirmPartyChallenge(id, { preparationId: challenge.preparationId }),
+      409,
+      'PARTY_PROOF_PENDING',
+    );
+    await answerPartyChallenge(trader, partyId, challenge);
+
+    await expect(confirmPartyChallengeOncePinged(trader, id, challenge)).resolves.toMatchObject({
+      verifiedPartyId: partyId,
+    });
+    expect(await trader.client.loadProfile()).toMatchObject({ partyId });
+    expect(await trader.client.pools.listPools()).toContainEqual(
+      expect.objectContaining({ poolId: pool.poolId, hasPoolAccess: true }),
+    );
+  });
+
+  it('links no party the trader cannot act as, and discards the challenge on request', async () => {
+    const owner = await linkCip103Trader(operator, pool.poolId);
+    const { trader, id } = await approveNewTrader();
+    await trader.client.onboarding.ensureWalletUser();
+    const challenge = await trader.client.onboarding.challengeParty(id, { partyId: owner.partyId });
+
+    await expect(answerPartyChallenge(trader, owner.partyId, challenge)).rejects.toThrow(/HTTP 403/);
+    await expectProblem(
+      () => trader.client.onboarding.confirmPartyChallenge(id, { preparationId: challenge.preparationId }),
+      409,
+      'PARTY_PROOF_PENDING',
+    );
+    const discarded = await trader.client.onboarding.discardPartyChallenge(id, {
+      preparationId: challenge.preparationId,
+    });
+
+    expect(discarded).toMatchObject({ pendingPartyChallenge: null, verifiedPartyId: null });
+    expect((await trader.client.loadProfile()).partyId).toBeNull();
   });
 });

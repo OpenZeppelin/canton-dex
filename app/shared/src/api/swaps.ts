@@ -6,8 +6,6 @@ import { BASIS_POINTS } from './liquidity.js';
 
 export const POOL_STATE_TEMPLATE = 'Pool:PoolState';
 export const REQUEST_SWAP_CHOICE = 'PoolAccess_RequestSwap';
-export const ALLOCATION_WITHDRAW_CHOICE = 'Allocation_Withdraw';
-export const ALLOCATION_INTERFACE_ID = '#splice-api-token-allocation-v2:Splice.Api.Token.AllocationV2:Allocation';
 
 const durationMs = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const epochMs = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
