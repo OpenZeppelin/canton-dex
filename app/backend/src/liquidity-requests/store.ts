@@ -21,10 +21,10 @@ import { toIsoInstant } from '../platform/helpers.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
 import {
   deferSkippedRequests,
-  insertSettlement,
+  insertSettlementRow,
   isRetryDue,
   saveSettlementOffset,
-  saveSettlementResult,
+  saveSettlementRowResult,
 } from '../settlements/store.js';
 import { isPoolRunning } from '../venue/store.js';
 import { getRequestDeadline } from './helpers.js';
@@ -416,7 +416,7 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
   async function insertRequestSettlement(db: Db, attempt: Attempt) {
     const requestIds = attempt.requests.map(({ preparation }) => preparation.requestId);
     await db.transaction().execute(async (trx) => {
-      await insertSettlement(trx, kind, attempt);
+      await insertSettlementRow(trx, kind, attempt);
       const linked = await trx
         .updateTable(table)
         .set({ settlement_id: attempt.commandId })
@@ -440,7 +440,7 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
     { requestResults, ...result }: ClosedSettlementAttempt,
   ) {
     await db.transaction().execute(async (trx) => {
-      await saveSettlementResult(trx, attempt.commandId, result);
+      await saveSettlementRowResult(trx, attempt.commandId, result);
       for (const { preparation } of attempt.requests) {
         const requestResult: RequestSettlementResult | undefined = requestResults[preparation.requestId];
         if (!requestResult && result.outcome === 'committed')

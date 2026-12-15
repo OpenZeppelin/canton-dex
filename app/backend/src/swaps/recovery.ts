@@ -5,7 +5,7 @@ import { requestLedger } from '../liquidity-requests/request-ledger.js';
 import type { Db } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import { loadSynchronizerId } from '../venue/pools.js';
-import { reconcileSwapRequests } from './discovery.js';
+import { syncSwapHistory } from './discovery.js';
 import { findOwnSwapLeg, saveRecoveryPreparation } from './store.js';
 import * as ledger from './swap-ledger.js';
 import { isPastSwapDeadline, requireOwnerParty } from './workflow.js';
@@ -16,7 +16,7 @@ async function requireOwnSwapLeg(db: Db, trader: Caller, query: api.SwapRecovery
   const recorded = await findOwnSwapLeg(db, partyId, query);
   if (recorded?.settlementResult?.outcome === 'settled') throw new HttpError(409, 'This swap has already settled');
   if (recorded?.withdrawalUpdateId) return { ...recorded, history: undefined };
-  const history = await reconcileSwapRequests(db, fresh).catch((cause: unknown) => ({ cause }));
+  const history = await syncSwapHistory(db, fresh).catch((cause: unknown) => ({ cause }));
   const row = await findOwnSwapLeg(db, partyId, query);
   if (row?.settlementResult?.outcome === 'settled') throw new HttpError(409, 'This swap has already settled');
   if (row) return { ...row, history: 'cause' in history ? undefined : history };

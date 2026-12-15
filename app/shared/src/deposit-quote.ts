@@ -15,7 +15,7 @@ const BASIS_POINTS_BIGINT = BigInt(BASIS_POINTS);
 type QuotedAmounts = Omit<DepositQuote, 'input' | 'stateCid' | 'settlementDeadline'>;
 type QuoteResult =
   | { outcome: 'quoted'; amounts: QuotedAmounts }
-  | { outcome: 'invalid-pool' | 'invalid-amount' | 'invalid-slippage' };
+  | { outcome: 'invalid-pool' | 'invalid-amount' | 'invalid-tolerance' };
 
 function divideUp(numerator: bigint, denominator: bigint) {
   return (numerator + denominator - 1n) / denominator;
@@ -23,7 +23,7 @@ function divideUp(numerator: bigint, denominator: bigint) {
 
 const toTokenStep = (places: number) => 10n ** BigInt(DAML_DECIMAL_PLACES - places);
 
-/** Whether a quote preserves the entered budget and the selected slippage, and centres its price band on its budgets. */
+/** Whether a quote preserves the entered budget and the selected tolerance, and centres its price band on its budgets. */
 function isWithinDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'input'>): boolean {
   const { input, baseAmount, quoteAmount, expectedLpAmount, minLpOut, minRatio, maxRatio } = quote;
   const { baseDecimals, quoteDecimals } = quote;
@@ -34,9 +34,9 @@ function isWithinDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'input'
   )
     return false;
   const enteredBudget = input.side === 'base' ? baseAmount : quoteAmount;
-  const slippage = BigInt(input.slippageBps);
-  const lower = BASIS_POINTS_BIGINT - slippage;
-  const upper = BASIS_POINTS_BIGINT + slippage;
+  const tolerance = BigInt(input.slippageBps);
+  const lower = BASIS_POINTS_BIGINT - tolerance;
+  const upper = BASIS_POINTS_BIGINT + tolerance;
   const min = decimalToUnits(minRatio);
   const max = decimalToUnits(maxRatio);
   const base = decimalToUnits(baseAmount);
@@ -57,12 +57,12 @@ function isWithinDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'input'
 
 /** Checks a venue quote before the trader reviews it: see `isWithinDepositLimits`. */
 export function verifyDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'input'>): void {
-  if (!isWithinDepositLimits(quote)) throw new Error('The deposit quote does not preserve your amount and slippage.');
+  if (!isWithinDepositLimits(quote)) throw new Error('The deposit quote does not preserve your amount and tolerance.');
 }
 
 /** Quote a funded pool using Lib.Liquidity.depositAmounts: shares round down and token costs round up. */
 export function calculateDepositQuote(input: DepositQuoteInput, state: QuotablePool): QuoteResult {
-  if (!isLiquidityBps(input.slippageBps)) return { outcome: 'invalid-slippage' };
+  if (!isLiquidityBps(input.slippageBps)) return { outcome: 'invalid-tolerance' };
   if (!isPositiveDecimal(input.amount)) return { outcome: 'invalid-amount' };
   if (!isQuotablePool(state)) return { outcome: 'invalid-pool' };
   const { baseDecimals, quoteDecimals } = state;
@@ -80,11 +80,11 @@ export function calculateDepositQuote(input: DepositQuoteInput, state: QuotableP
   const shares = (enteredAmount * supply) / enteredReserve;
   const pairedAmount = divideUp(shares * pairedReserve, supply * pairedStep) * pairedStep;
 
-  const slippage = BigInt(input.slippageBps);
+  const tolerance = BigInt(input.slippageBps);
   const scaledQuote = quoteReserve * DECIMAL_UNIT;
   const denominator = baseReserve * BASIS_POINTS_BIGINT;
-  const minRatio = (scaledQuote * (BASIS_POINTS_BIGINT - slippage)) / denominator || 1n;
-  const maxRatio = divideUp(scaledQuote * (BASIS_POINTS_BIGINT + slippage), denominator);
+  const minRatio = (scaledQuote * (BASIS_POINTS_BIGINT - tolerance)) / denominator || 1n;
+  const maxRatio = divideUp(scaledQuote * (BASIS_POINTS_BIGINT + tolerance), denominator);
   // DepositTerms requires a positive minimum. Both reserve comparisons must fit a Daml Decimal.
   const maxQuote = (baseReserve * maxRatio) / DECIMAL_UNIT;
   if (baseReserve * minRatio > scaledQuote || maxRatio > MAX_DECIMAL_UNITS || maxQuote > MAX_DECIMAL_UNITS)
@@ -99,7 +99,7 @@ export function calculateDepositQuote(input: DepositQuoteInput, state: QuotableP
     expectedLpAmount: unitsToDecimal(shares),
     baseDecimals,
     quoteDecimals,
-    minLpOut: unitsToDecimal(divideUp(shares * (BASIS_POINTS_BIGINT - slippage), BASIS_POINTS_BIGINT)),
+    minLpOut: unitsToDecimal(divideUp(shares * (BASIS_POINTS_BIGINT - tolerance), BASIS_POINTS_BIGINT)),
     minRatio: unitsToDecimal(minRatio),
     maxRatio: unitsToDecimal(maxRatio),
   };

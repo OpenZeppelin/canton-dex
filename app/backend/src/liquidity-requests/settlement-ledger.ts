@@ -36,7 +36,8 @@ import {
 import { operatorLedger, parsePoolLiquidity, type PoolLiquidity } from '../venue/pools.js';
 import { getRequestDeadline } from './helpers.js';
 
-interface SettlementKind<Quote, Terms extends LiquidityRequestTerms> {
+/** The settlement choice of one liquidity request kind, with how it builds, reads and dry-runs the kind's terms. */
+interface LiquiditySettlementChoice<Quote, Terms extends LiquidityRequestTerms> {
   choice: string;
   toTerms: (requestId: string, quote: Quote) => Terms;
   parseSettlementId: (terms: Record<string, unknown>) => string;
@@ -89,7 +90,7 @@ async function loadSettlementContracts(operator: string, poolId: string) {
 export function createSettlementLedger<
   Quote extends { settlementDeadline: string },
   Terms extends LiquidityRequestTerms,
->({ choice, toTerms, parseSettlementId, dryRunRequest }: SettlementKind<Quote, Terms>) {
+>({ choice, toTerms, parseSettlementId, dryRunRequest }: LiquiditySettlementChoice<Quote, Terms>) {
   type Attempt = SettlementAttempt<SettlementRequest<Quote>>;
 
   /** Dry-runs requests from the pool's current state and their signed terms, as the pool settles them. */
@@ -102,7 +103,7 @@ export function createSettlementLedger<
     );
   }
 
-  /** Builds a batch entry from the trader's original grant, quoted terms and recorded allocations. */
+  /** Builds a settlement entry from the trader's original grant, quoted terms and recorded allocations. */
   function toSettlementRequest({ preparation: { command, quote, requestId }, allocations }: SettlementRequest<Quote>) {
     const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
     const assetArgs = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };

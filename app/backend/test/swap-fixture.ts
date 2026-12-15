@@ -60,7 +60,7 @@ export function mockSwapVenue(partyId: string) {
   vi.spyOn(swapLedger, 'loadSwapAllocationInterface').mockResolvedValue(venueTemplates.allocation);
   vi.spyOn(pools.operatorLedger, 'loadLedgerEnd').mockResolvedValue(0);
   vi.spyOn(pools, 'loadSynchronizerId').mockResolvedValue(venueSynchronizerId);
-  const scan = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(swapHistoryForTest);
+  const scan = vi.spyOn(discovery, 'syncSwapHistory').mockResolvedValue(swapHistoryForTest);
   return { ...venue, scan };
 }
 

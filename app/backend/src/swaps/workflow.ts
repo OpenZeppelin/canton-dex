@@ -16,7 +16,7 @@ import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import { parseFeeBps } from '../venue/pools.js';
 import type { PoolQueries } from '../venue/workflow.js';
-import { reconcileSwapRequests } from './discovery.js';
+import { syncSwapHistory } from './discovery.js';
 import * as store from './store.js';
 import * as ledger from './swap-ledger.js';
 
@@ -52,7 +52,7 @@ async function requirePoolForNewSwap(db: Db, trader: Caller, poolId: string) {
   return access;
 }
 
-function getSwapIntent(party: SigningParty, pool: RequestPool, grantCid: string, terms: api.LiquidityRequestTerms) {
+function requireSwapIntent(party: SigningParty, pool: RequestPool, grantCid: string, terms: api.LiquidityRequestTerms) {
   if (pool.grant.contractId !== grantCid)
     throw new HttpError(409, 'Pool access changed. Review the swap again.', 'SWAP_REVIEW_CHANGED');
   return { partyId: party.partyId, grantCid, requestId: terms.requestId };
@@ -73,7 +73,7 @@ function requireSwapDeadline(deadline: string, range: DeadlineRange) {
 }
 
 function requireSwapHistory(db: Db, fresh = false) {
-  return reconcileSwapRequests(db, fresh).catch((cause: unknown) => {
+  return syncSwapHistory(db, fresh).catch((cause: unknown) => {
     throw new HttpError(503, 'The venue cannot verify the swap history', undefined, { cause });
   });
 }
@@ -90,7 +90,7 @@ export async function prepareSnapSwap(
   const { party, pool } = await requireSwapPool(db, trader, poolId);
   if (party.wallet !== 'snap') throw new AccessDenied();
   const { settlementDeadline } = terms;
-  const intent = getSwapIntent(party, pool, grantCid, terms);
+  const intent = requireSwapIntent(party, pool, grantCid, terms);
   const find = () => store.findSwapPreparation(db, intent);
   let saved = await find();
   if (!saved) {
@@ -135,16 +135,16 @@ export async function submitSnapSwap(
   const row = await store.findSwapPreparation(db, intent);
   if (!row) throw new NotFound();
   const { preparation } = row;
-  const confirmSubmission = () => inspectSwap(db, intent, { prepared: row, review: preparation.terms });
-  const prior = await confirmSubmission();
+  const loadSubmittedSwapStatus = () => inspectSwap(db, intent, { prepared: row, review: preparation.terms });
+  const prior = await loadSubmittedSwapStatus();
   if (prior.outcome !== 'pending' || api.isPreparationExpired(preparation.snap.expiresAt)) return prior;
   const { party, pool } = await requireSwapPool(db, trader, preparation.poolId);
   if (party.wallet !== 'snap' || party.partyId !== intent.partyId || pool.grant.contractId !== grantCid)
     throw new AccessDenied();
   const { snap } = preparation;
-  if (api.isPreparationExpired(snap.expiresAt)) return confirmSubmission();
+  if (api.isPreparationExpired(snap.expiresAt)) return loadSubmittedSwapStatus();
   const rejection = await ledger.executeSignedSwap(trader, party, snap, signature);
-  const result = await confirmSubmission();
+  const result = await loadSubmittedSwapStatus();
   if (result.outcome === 'pending' && rejection)
     throw new HttpError(409, 'Canton rejected the signed swap. Review a new quote.', 'SWAP_REJECTED', rejection);
   return result;

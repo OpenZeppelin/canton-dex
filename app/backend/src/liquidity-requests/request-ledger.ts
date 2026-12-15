@@ -59,8 +59,8 @@ async function findRequestPool(partyId: string, poolId: string) {
     return duplicate ? undefined : contract;
   };
   const configuration = findUniqueContract(config.id);
-  const reserves = findUniqueContract(state.id);
-  if (!selected || !configuration || !reserves || configuration.value.venueOperator !== reserves.value.venueOperator)
+  const poolState = findUniqueContract(state.id);
+  if (!selected || !configuration || !poolState || configuration.value.venueOperator !== poolState.value.venueOperator)
     throw new HttpError(409, 'The venue cannot identify the current pool configuration and reserves');
   const parsePoolToken = (value: unknown) => {
     const { instrument, decimals } = requireObject(value);
@@ -78,13 +78,13 @@ async function findRequestPool(partyId: string, poolId: string) {
     base,
     quote,
     lp,
-    state: reserves,
-    stateCid: reserves.contractId,
+    state: poolState,
+    stateCid: poolState.contractId,
     baseDecimals: base.decimals,
     quoteDecimals: quote.decimals,
-    baseReserve: requireText(reserves.value.baseReserve),
-    quoteReserve: requireText(reserves.value.quoteReserve),
-    lpTokenSupply: requireText(reserves.value.lpTokenSupply),
+    baseReserve: requireText(poolState.value.baseReserve),
+    quoteReserve: requireText(poolState.value.quoteReserve),
+    lpTokenSupply: requireText(poolState.value.lpTokenSupply),
   };
 }
 

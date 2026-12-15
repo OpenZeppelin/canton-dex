@@ -109,7 +109,7 @@ interface StoredRequestRow<P, K extends LiquidityRequestKind> {
 }
 
 /** What one kind of liquidity request gives the shared workflow: its quote, preparation, ledger and store. */
-export interface RequestKind<
+export interface RequestServices<
   Q extends RequestQuote,
   P extends PreparedRequest<Q>,
   K extends LiquidityRequestKind = LiquidityRequestKind,
@@ -192,7 +192,7 @@ export async function requireRunningPool(db: Db, kind: SettlementKind, poolId: s
 
 /** Quotes a new request of the kind, settleable for the settlement window from now. */
 async function quoteRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKind<Q, P>,
+  services: RequestServices<Q, P>,
   trader: Caller,
   input: Q['input'],
 ): Promise<Q> {
@@ -207,7 +207,7 @@ async function quoteRequest<Q extends RequestQuote, P extends PreparedRequest<Q>
  * no longer gives, or a deadline too near for signing, asks for a new quote.
  */
 async function prepareRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKind<Q, P>,
+  services: RequestServices<Q, P>,
   trader: Caller,
   requestId: string,
   reviewed: Q,
@@ -249,7 +249,7 @@ async function prepareRequest<Q extends RequestQuote, P extends PreparedRequest<
  * checkpoint and a complete history scan.
  */
 async function recordLiquidityRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKind<Q, P>,
+  services: RequestServices<Q, P>,
   stored: StoredRequestPreparation<P>,
   recorded: boolean,
 ): Promise<LiquidityRequestStatus> {
@@ -276,7 +276,7 @@ const RECORD_CHECK_MAX_RETRY_MS = 300_000;
  * up to `RECORD_CHECK_MAX_RETRY_MS`, until a check runs.
  */
 async function recordLiquidityRequests<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKind<Q, P>,
+  services: RequestServices<Q, P>,
   onError: (error: unknown, requestId: string) => void,
 ) {
   const { db, kind } = services;
@@ -298,7 +298,7 @@ async function recordLiquidityRequests<Q extends RequestQuote, P extends Prepare
 }
 
 async function requireStoredRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKind<Q, P>,
+  services: RequestServices<Q, P>,
   trader: Caller,
   requestId: string,
 ) {
@@ -313,7 +313,7 @@ async function requireStoredRequest<Q extends RequestQuote, P extends PreparedRe
  * commit.
  */
 async function reconcileRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKind<Q, P>,
+  services: RequestServices<Q, P>,
   trader: Caller,
   requestId: string,
 ): Promise<LiquidityRequestStatus> {
@@ -326,7 +326,7 @@ async function reconcileRequest<Q extends RequestQuote, P extends PreparedReques
  * rejection of a request that is still pending asks for a new quote.
  */
 async function submitRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKind<Q, P>,
+  services: RequestServices<Q, P>,
   trader: Caller,
   requestId: string,
   { signature }: LiquidityRequestSubmission,
@@ -396,7 +396,7 @@ export function createRequestWorkflow<
   P extends PreparedRequest<Q>,
   T extends LiquidityRequestSummary,
 >(
-  createServices: (services: LedgerServices<L>) => RequestKind<Q, P>,
+  createServices: (services: LedgerServices<L>) => RequestServices<Q, P>,
   loadPage: (db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) => Promise<RequestPageResult<T>>,
 ) {
   return {

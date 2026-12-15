@@ -61,7 +61,7 @@ export async function hasSettlementTurn(
   return !row || (row.kind === 'swap') !== (kind === 'swap') || !(await hasOtherReady());
 }
 
-export async function insertSettlement(
+export async function insertSettlementRow(
   db: Db,
   kind: SettlementKind,
   attempt: SettlementAttempt<unknown>,
@@ -88,7 +88,7 @@ export async function saveSettlementOffset(db: Db, commandId: string, offset: nu
     .execute();
 }
 
-export async function saveSettlementResult(db: Db, commandId: string, result: StoredSettlementResult) {
+export async function saveSettlementRowResult(db: Db, commandId: string, result: StoredSettlementResult) {
   await db
     .updateTable('settlements')
     .set({ result: JSON.stringify(result) })

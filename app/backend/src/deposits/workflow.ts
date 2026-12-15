@@ -11,7 +11,7 @@ import {
   createRequestStore,
   createRequestWorkflow,
   requireSigningParty,
-  type RequestKind,
+  type RequestServices,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
@@ -25,7 +25,7 @@ function createDepositServices({
 }: {
   readonly db: Db;
   readonly ledger: typeof depositLedger;
-}): RequestKind<DepositQuote, DepositPreparation, 'deposit'> {
+}): RequestServices<DepositQuote, DepositPreparation, 'deposit'> {
   return {
     ...createRequestStore(db, 'deposit'),
     async requireQuote(trader, input, settlementDeadline) {
@@ -34,8 +34,8 @@ function createDepositServices({
       if (!pool) throw new AccessDenied();
       const result = calculateDepositQuote(input, pool);
       if (result.outcome === 'invalid-pool') throw createPoolCannotQuote('deposit');
-      if (result.outcome === 'invalid-slippage')
-        throw new HttpError(400, 'Invalid deposit slippage', 'INVALID_REQUEST');
+      if (result.outcome === 'invalid-tolerance')
+        throw new HttpError(400, 'Invalid deposit tolerance', 'INVALID_REQUEST');
       if (result.outcome !== 'quoted')
         throw new HttpError(400, 'This amount cannot be matched at the pool token precision', 'INVALID_REQUEST');
       return { party, pool, quote: { input, stateCid: pool.stateCid, ...result.amounts, settlementDeadline } };

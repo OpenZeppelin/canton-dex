@@ -11,7 +11,7 @@ import {
   createRequestStore,
   createRequestWorkflow,
   requireSigningParty,
-  type RequestKind,
+  type RequestServices,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
@@ -25,7 +25,7 @@ function createWithdrawalServices({
 }: {
   readonly db: Db;
   readonly ledger: typeof withdrawalLedger;
-}): RequestKind<WithdrawalQuote, WithdrawalPreparation, 'withdrawal'> {
+}): RequestServices<WithdrawalQuote, WithdrawalPreparation, 'withdrawal'> {
   return {
     ...createRequestStore(db, 'withdrawal'),
     async requireQuote(trader, input, settlementDeadline) {

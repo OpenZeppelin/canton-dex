@@ -49,7 +49,7 @@ export async function loadSwapSettlementState(poolId: string, operator: string) 
   return { stateCid: poolState.contractId, configCid: configuration.contractId };
 }
 
-function createSwapBatch(
+function createSwapSettlementArgument(
   operator: string,
   request: SwapSettlementRequest,
   { poolContract, configuration, poolState }: SettlementPool,
@@ -101,7 +101,7 @@ async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<
             cancelArgs: EMPTY_EXTRA_ARGS,
           },
         }
-      : { batch: createSwapBatch(operator, request, pool) };
+      : { batch: createSwapSettlementArgument(operator, request, pool) };
     const exercise = createExerciseCommand(delegation, delegationCid, choice, { poolCid: poolId, ...args });
     const disclosedContracts = cancelReason
       ? [toDisclosedContract(poolContract)]

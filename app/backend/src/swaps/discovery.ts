@@ -103,7 +103,7 @@ export type SwapHistory = Awaited<ReturnType<typeof loadSwapHistory>>;
 const runningScans = new WeakMap<Db, Promise<SwapHistory>>();
 
 /** Each application database has one venue DVV. Join its active scan unless the caller just observed a record time. */
-export async function reconcileSwapRequests(db: Db, fresh = false): Promise<SwapHistory> {
+export async function syncSwapHistory(db: Db, fresh = false): Promise<SwapHistory> {
   if (fresh) await runningScans.get(db)?.catch(() => undefined);
   const running = runningScans.get(db);
   if (running) return running;
@@ -125,7 +125,7 @@ export function startSwapDiscovery({ db, log }: Pick<RequestPollingServices, 'db
   async function poll() {
     let delayMs = POLL_INTERVAL_MS;
     try {
-      await reconcileSwapRequests(db);
+      await syncSwapHistory(db);
     } catch (error) {
       onError(error);
       delayMs = RETRY_INTERVAL_MS;
