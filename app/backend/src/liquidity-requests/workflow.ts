@@ -24,11 +24,13 @@ import { loadPausedPoolIds } from '../venue/store.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
 import {
+  clearRecordCheckFailures,
   isFundReturnGivenUp,
   loadRequestResult,
   markRequestExpired,
   saveFundReturnFailure,
   saveFundsReturned,
+  saveRecordCheckFailure,
   takeUnreturnedRequests,
   toCancelReason,
   type KindSettlementRequest,
@@ -133,8 +135,11 @@ export interface RequestKind<
     stored: StoredRequestPreparation<P, K>,
   ): Promise<StoredRequestRow<P, K> | undefined>;
   saveRecordedRequest(requestId: string, recorded: RecordedLiquidityRequest): Promise<void>;
-  /** Takes the unrecorded requests whose check is due and postpones their next check. */
-  takeUnrecordedRequests(limit: number, retryDelayMs: number): Promise<StoredRequestPreparation<P, K>[]>;
+  /** Takes the unrecorded requests whose check is due, with their failed checks, and postpones their next check. */
+  takeUnrecordedRequests(
+    limit: number,
+    retryDelayMs: number,
+  ): Promise<{ stored: StoredRequestPreparation<P, K>; failures: number }[]>;
 }
 
 /** The codes after which a trader must review a new quote of the kind. */
@@ -242,23 +247,30 @@ async function recordLiquidityRequest<Q extends RequestQuote, P extends Prepared
 
 const RECORD_CHECK_LIMIT = 8;
 const RECORD_CHECK_RETRY_MS = 5_000;
+const RECORD_CHECK_MAX_RETRY_MS = 300_000;
 
 /**
  * Records the requests whose allocations Canton holds, even if the trader disconnects before the DEX hears from
- * them, and stops checking those the ledger proves expired.
+ * them, and stops checking those the ledger proves expired. A failed check waits twice as long as the one before it,
+ * up to `RECORD_CHECK_MAX_RETRY_MS`, until a check runs.
  */
 export async function recordLiquidityRequests<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   onError: (error: unknown, requestId: string) => void,
 ) {
+  const { db, kind } = services;
   const pending = await services.takeUnrecordedRequests(RECORD_CHECK_LIMIT, RECORD_CHECK_RETRY_MS);
   await Promise.all(
-    pending.map(async (stored) => {
+    pending.map(async ({ stored, failures }) => {
+      const { requestId } = stored.preparation;
       try {
         const status = await recordLiquidityRequest(services, stored, false);
-        if (status.outcome === 'expired') await markRequestExpired(services.db, services.kind, status.requestId);
+        if (status.outcome === 'expired') await markRequestExpired(db, kind, requestId);
+        else if (failures > 0) await clearRecordCheckFailures(db, kind, requestId);
       } catch (error) {
-        onError(error, stored.preparation.requestId);
+        onError(error, requestId);
+        const retryDelayMs = Math.min(RECORD_CHECK_RETRY_MS * 2 ** failures, RECORD_CHECK_MAX_RETRY_MS);
+        await saveRecordCheckFailure(db, kind, requestId, retryDelayMs);
       }
     }),
   );

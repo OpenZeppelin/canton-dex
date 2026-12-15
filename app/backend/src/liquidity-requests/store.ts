@@ -203,8 +203,8 @@ export async function loadRequestPage<T extends LiquidityRequestSummary>(
 }
 
 /**
- * Takes the unrecorded requests whose check is due and postpones their next check by `retryDelayMs`, so ledger reads
- * can run outside the database lock.
+ * Takes the unrecorded requests whose check is due, with the failed checks since the last one that ran, and postpones
+ * their next check by `retryDelayMs`, so ledger reads can run outside the database lock.
  */
 export async function takeUnrecordedRequests<K extends LiquidityRequestKind>(
   db: Db,
@@ -213,7 +213,7 @@ export async function takeUnrecordedRequests<K extends LiquidityRequestKind>(
   retryDelayMs: number,
 ) {
   const table: LiquidityRequestTable = requestTables[kind];
-  const rows = await db
+  return db
     .with('due', (db) =>
       db
         .selectFrom(table)
@@ -229,9 +229,32 @@ export async function takeUnrecordedRequests<K extends LiquidityRequestKind>(
     .updateTable(table)
     .set({ confirm_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'` })
     .where('id', 'in', (eb) => eb.selectFrom('due').select('due.id'))
-    .returning(sql<StoredRequestPreparations[K]>`preparation`.as('preparation'))
+    .returning([sql<StoredRequestPreparations[K]>`preparation`.as('stored'), 'record_check_failures as failures'])
     .execute();
-  return rows.map(({ preparation }) => preparation);
+}
+
+/** Counts a failed check of the unrecorded request and postpones its next check by `retryDelayMs`. */
+export async function saveRecordCheckFailure(
+  db: Db,
+  kind: LiquidityRequestKind,
+  requestId: string,
+  retryDelayMs: number,
+) {
+  await db
+    .updateTable(requestTables[kind])
+    .set((eb) => ({
+      record_check_failures: eb('record_check_failures', '+', 1),
+      confirm_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'`,
+    }))
+    .where('id', '=', requestId)
+    .where('confirmation', 'is', null)
+    .where('confirm_after', 'is not', null)
+    .execute();
+}
+
+/** Resets the failed checks of the request after a check that ran. */
+export async function clearRecordCheckFailures(db: Db, kind: LiquidityRequestKind, requestId: string) {
+  await db.updateTable(requestTables[kind]).set({ record_check_failures: 0 }).where('id', '=', requestId).execute();
 }
 
 /** Stops checking an unrecorded request after the ledger proves it expired. */

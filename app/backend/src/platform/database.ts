@@ -150,6 +150,7 @@ export interface DepositRequestsTable extends DeferralColumns {
   preparation: Json<StoredRequestPreparations['deposit']>;
   confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
+  record_check_failures: Generated<number>;
   settlement_id: Nullable<string>;
   settlement_result: NullableJson<RequestSettlementResult>;
   return_funds_after: Nullable<string>;
@@ -166,6 +167,7 @@ export interface WithdrawalRequestsTable extends DeferralColumns {
   preparation: Json<StoredRequestPreparations['withdrawal']>;
   confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
+  record_check_failures: Generated<number>;
   settlement_id: Nullable<string>;
   settlement_result: NullableJson<RequestSettlementResult>;
   return_funds_after: Nullable<string>;

@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS settlements (
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
+-- A settlements table that an older backend created lacks the swap columns and kind.
+ALTER TABLE settlements ADD COLUMN IF NOT EXISTS swap_input_allocation TEXT;
+ALTER TABLE settlements ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp();
+ALTER TABLE settlements DROP CONSTRAINT IF EXISTS settlements_kind_check;
+ALTER TABLE settlements ADD CONSTRAINT settlements_kind_check CHECK (kind IN ('deposit', 'withdrawal', 'swap'));
+
 CREATE UNIQUE INDEX IF NOT EXISTS settlements_open_pool
     ON settlements (pool_id) WHERE result IS NULL;
 
@@ -117,6 +123,10 @@ CREATE INDEX IF NOT EXISTS deposit_requests_settlement_queue
 CREATE INDEX IF NOT EXISTS deposit_requests_fund_return
     ON deposit_requests (return_funds_after, id) WHERE return_funds_after IS NOT NULL;
 
+-- The failed checks for where Canton recorded the request since the last one that ran, which back off its next check.
+ALTER TABLE deposit_requests ADD COLUMN IF NOT EXISTS record_check_failures INTEGER NOT NULL DEFAULT 0
+    CHECK (record_check_failures >= 0);
+
 -- The tolerance bound is MAX_LIQUIDITY_BPS in app/shared/src/api/liquidity.ts.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
     id UUID PRIMARY KEY,
@@ -148,6 +158,9 @@ CREATE INDEX IF NOT EXISTS withdrawal_requests_settlement_queue
 
 CREATE INDEX IF NOT EXISTS withdrawal_requests_fund_return
     ON withdrawal_requests (return_funds_after, id) WHERE return_funds_after IS NOT NULL;
+
+ALTER TABLE withdrawal_requests ADD COLUMN IF NOT EXISTS record_check_failures INTEGER NOT NULL DEFAULT 0
+    CHECK (record_check_failures >= 0);
 
 -- A pool the operator paused: the backend records its requests but neither settles them nor returns their funds.
 CREATE TABLE IF NOT EXISTS paused_pools (
@@ -183,6 +196,11 @@ CREATE TABLE IF NOT EXISTS swap_requests (
     cancel_reason TEXT CHECK (cancel_reason IN ('Access', 'Terms', 'Deadline', 'Limit')),
     UNIQUE (update_id, node_id)
 );
+
+-- A swap_requests table that an older backend created lacks the settlement columns.
+ALTER TABLE swap_requests ADD COLUMN IF NOT EXISTS settlement_id UUID REFERENCES settlements(command_id);
+ALTER TABLE swap_requests ADD COLUMN IF NOT EXISTS cancel_reason TEXT
+    CHECK (cancel_reason IN ('Access', 'Terms', 'Deadline', 'Limit'));
 
 CREATE INDEX IF NOT EXISTS swap_requests_trader_order ON swap_requests (trader_party, ledger_offset DESC, node_id);
 CREATE INDEX IF NOT EXISTS swap_requests_pool_order ON swap_requests (pool_id, ledger_offset DESC, node_id);

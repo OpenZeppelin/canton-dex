@@ -64,7 +64,14 @@ export interface SettlementStore<Request, Result> {
   deferRequests?(db: Db, skipped: readonly DryRunSkip<Request>[]): Promise<Request[]>;
 }
 
-/** Each poll can start work on new pools while earlier submissions are still in flight. */
+/** The wait after a settlement pass of a pool throws, doubled after each further failure up to the maximum. */
+const PASS_RETRY_MS = 1_000;
+const PASS_MAX_RETRY_MS = 60_000;
+
+/**
+ * Each poll can start work on new pools while earlier submissions are still in flight. A pool whose pass threw waits
+ * out its retry delay; its open attempt stays stored and resumes then.
+ */
 export function createSettlementEngine<Request, Result>(
   db: Db,
   store: SettlementStore<Request, Result>,
@@ -132,13 +139,24 @@ export function createSettlementEngine<Request, Result>(
   }
 
   const activePools = new Map<string, Promise<void>>();
+  const failedPools = new Map<string, { failures: number; retryAt: number }>();
   let polling: Promise<void> | undefined;
 
   async function scheduleSettlements() {
     for (const { poolId } of await store.listUnsettledPools(db)) {
-      if (activePools.has(poolId)) continue;
+      if (activePools.has(poolId) || (failedPools.get(poolId)?.retryAt ?? 0) > Date.now()) continue;
       const work = runWithSettlementPoolLock(db, poolId, (connection) => settleNextRequests(connection, poolId))
-        .catch(onError)
+        .then(
+          () => {
+            failedPools.delete(poolId);
+          },
+          (error: unknown) => {
+            onError(error);
+            const failures = (failedPools.get(poolId)?.failures ?? 0) + 1;
+            const delayMs = Math.min(PASS_RETRY_MS * 2 ** (failures - 1), PASS_MAX_RETRY_MS);
+            failedPools.set(poolId, { failures, retryAt: Date.now() + delayMs });
+          },
+        )
         .finally(() => activePools.delete(poolId));
       activePools.set(poolId, work);
     }
