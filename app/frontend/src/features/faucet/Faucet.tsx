@@ -17,6 +17,26 @@ import './faucet.css';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useWalletAttempt } from '../../app/walletAttempt';
 
+/** Where the claim stands: prepared and signed for the Snap wallet, or granted and requested from the CIP-0103 wallet. */
+type ClaimStep = 'idle' | 'prepared' | 'signed' | 'granted' | 'requested';
+
+const claimStepLabels = {
+  idle: 'Prepare claim',
+  prepared: 'Sign and claim',
+  signed: 'Retry signed claim',
+  granted: 'Approve in wallet',
+  requested: 'Check claim receipt',
+} satisfies Record<ClaimStep, string>;
+
+/** The wallet each step needs: the Snap wallet, the CIP-0103 wallet, or either before a claim is prepared. */
+const claimStepWallets = {
+  idle: 'any',
+  prepared: 'snap',
+  signed: 'snap',
+  granted: 'cip103',
+  requested: 'cip103',
+} satisfies Record<ClaimStep, 'any' | 'snap' | 'cip103'>;
+
 /**
  * The trader's faucet page: requests test tokens for the verified party and shows its balances. A
  * party the DEX registered signs the claim with the Canton Snap. A wallet-linked party approves it in
@@ -37,6 +57,15 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const requestedApproval = grant !== undefined && grant.grantId === requestedGrantId;
   const review = grant ?? prep;
   const [signed, setSigned] = useState<FaucetSubmission>();
+  const step: ClaimStep = requestedApproval
+    ? 'requested'
+    : grant
+      ? 'granted'
+      : signed
+        ? 'signed'
+        : prep
+          ? 'prepared'
+          : 'idle';
   const [notice, setNotice] = useState('');
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
@@ -222,7 +251,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
           <Button
             className="workspace-primary"
             disabled={
-              (prep ? !session : grant ? !wallet : !wallet && !(session && party)) ||
+              !{ any: !!wallet || !!(session && party), snap: !!session, cip103: !!wallet }[claimStepWallets[step]] ||
               !partyId ||
               !valid ||
               action.pending ||
@@ -230,17 +259,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
             }
             onClick={() => void action.perform()}
           >
-            {action.pending
-              ? 'Processing…'
-              : requestedApproval
-                ? 'Check claim receipt'
-                : grant
-                  ? 'Approve in wallet'
-                  : signed
-                    ? 'Retry signed claim'
-                    : prep
-                      ? 'Sign and claim'
-                      : 'Prepare claim'}
+            {action.pending ? 'Processing…' : claimStepLabels[step]}
           </Button>
           {review && !signed && (
             <Button
