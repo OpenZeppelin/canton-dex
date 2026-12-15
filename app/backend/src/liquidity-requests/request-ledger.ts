@@ -14,18 +14,23 @@ import { listHoldingContracts } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
   createLedgerForCaller,
-  findActiveContractEvent,
   getChoiceExercises,
   isRecordTimePast,
   type Command,
-  type Contract,
   type Transaction,
 } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import { loadPackages } from '../venue/packages.js';
-import { listVenueContracts, loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
+import {
+  getFactoryCids,
+  listTokenDisclosures,
+  listVenueContracts,
+  loadSynchronizerId,
+  loadVenueDvv,
+  operatorLedger,
+} from '../venue/pools.js';
 
 /** The trader holds no single available holding that covers the amount of the request kind. */
 export const createHoldingMissing = (kind: LiquidityRequestKind, amount: string, instrumentId: string) =>
@@ -85,42 +90,11 @@ async function findRequestPool(partyId: string, poolId: string) {
 
 export type RequestPool = NonNullable<Awaited<ReturnType<typeof findRequestPool>>>;
 
-type FactoryKind = 'allocationFactory' | 'settlementFactory';
-
-/** The configuration's factory contract IDs for these pool tokens and kinds, in token order. */
-export function getFactoryCids(
-  config: Contract,
-  tokens: readonly ('base' | 'quote' | 'lp')[],
-  factoryKinds: readonly FactoryKind[],
-) {
-  const factories = requireObject(config.value.factories);
-  return tokens.flatMap((token) => factoryKinds.map((kind) => requireText(requireObject(factories[token])[kind])));
-}
-
-/** Discloses the configured token factories and any reserve holdings the command spends, once per contract. */
-export async function listLiquidityTokenDisclosures(
-  dvv: string,
-  config: Contract,
-  factoryKinds: readonly FactoryKind[],
-  undisclosedMessage: string,
-  holdingCids: readonly string[] = [],
-) {
-  const factoryCids = getFactoryCids(config, ['base', 'quote', 'lp'], factoryKinds);
-  return Promise.all(
-    [...new Set([...factoryCids, ...holdingCids])].map(async (id) => {
-      const event = await findActiveContractEvent(operatorLedger.api, id, dvv, true);
-      if (!event?.createdEventBlob) throw new HttpError(409, undisclosedMessage);
-      return toDisclosedContract(event);
-    }),
-  );
-}
-
 /** The trader's command on their grant, with the pool, configuration, grant and allocation factories disclosed. */
 async function loadRequestCommand(party: SigningParty, pool: RequestPool): Promise<LiquidityWalletCommand> {
-  const factories = await listLiquidityTokenDisclosures(
+  const factories = await listTokenDisclosures(
     pool.dvv,
-    pool.config,
-    ['allocationFactory'],
+    getFactoryCids(pool.config, ['base', 'quote', 'lp'], ['allocationFactory']),
     'The venue cannot disclose the allocation factory',
   );
   return {

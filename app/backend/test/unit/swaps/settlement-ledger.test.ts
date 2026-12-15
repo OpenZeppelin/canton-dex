@@ -2,10 +2,9 @@ import { EMPTY_EXTRA_ARGS, toSwapSettlementId } from '@canton-dex/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as canton from '../../../src/canton/ledger.js';
 import type { Transaction } from '../../../src/canton/ledger.js';
+import { CANCEL_REQUEST_CHOICE, findGrantRejection } from '../../../src/settlements/settlement-ledger.js';
 import {
-  CANCEL_REQUEST_CHOICE,
   SETTLE_SWAPS_CHOICE,
-  findSwapGrantRejection,
   swapSettlementLedger,
   type SwapSettlementRequest,
 } from '../../../src/swaps/settlement-ledger.js';
@@ -148,7 +147,7 @@ it('checks grant absence at a snapshot that covers the settlement checkpoint', a
   vi.spyOn(operatorLedger.api, 'post').mockRejectedValue(createCantonError({ code: 'CONTRACT_EVENTS_NOT_FOUND' }));
   const end = vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValueOnce(attempt.beginOffset - 1);
   const absent = vi.spyOn(canton, 'isContractAbsentAtOffset').mockResolvedValue(true);
-  const check = () => findSwapGrantRejection('dvv', attempt.beginOffset, request.grantCid);
+  const check = () => findGrantRejection('dvv', attempt.beginOffset, request.grantCid);
 
   await expect(check()).resolves.toBeUndefined();
   expect(absent).not.toHaveBeenCalled();

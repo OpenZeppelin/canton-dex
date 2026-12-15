@@ -11,13 +11,42 @@ import { loadAccountParty } from '../iam/store.js';
 import { configuredSynchronizerId, ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { Ledger, listServiceUserRights, type Contract, type Template } from '../canton/ledger.js';
+import {
+  findActiveContractEvent,
+  Ledger,
+  listServiceUserRights,
+  type Contract,
+  type Template,
+} from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
 import { loadPausedPoolIds } from './store.js';
-import { createCachedLoader, requireObject, requireText } from '../canton/helpers.js';
+import { createCachedLoader, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
+
+type FactoryKind = 'allocationFactory' | 'settlementFactory';
+
+/** The configuration's factory contract IDs for these pool tokens and kinds, in token order. */
+export function getFactoryCids(
+  config: Contract,
+  tokens: readonly ('base' | 'quote' | 'lp')[],
+  factoryKinds: readonly FactoryKind[],
+) {
+  const factories = requireObject(config.value.factories);
+  return tokens.flatMap((token) => factoryKinds.map((kind) => requireText(requireObject(factories[token])[kind])));
+}
+
+/** Discloses token contracts the DVV sees, such as the configured factories and reserve holdings, once each. */
+export async function listTokenDisclosures(dvv: string, contractIds: readonly string[], undisclosedMessage: string) {
+  return Promise.all(
+    [...new Set(contractIds)].map(async (id) => {
+      const event = await findActiveContractEvent(operatorLedger.api, id, dvv, true);
+      if (!event?.createdEventBlob) throw new HttpError(409, undisclosedMessage);
+      return toDisclosedContract(event);
+    }),
+  );
+}
 
 /** Other venues' contracts can be visible to the DVV. Only return its own contracts. */
 export async function listVenueContracts(dvv: string, templates: readonly Template[]) {

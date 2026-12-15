@@ -6,7 +6,7 @@ import {
   depositSettlementLedger,
   dryRunDeposit,
 } from '../../../src/deposits/settlement-ledger.js';
-import { CANCEL_REQUEST_CHOICE } from '../../../src/liquidity-requests/settlement-ledger.js';
+import { CANCEL_REQUEST_CHOICE } from '../../../src/settlements/settlement-ledger.js';
 import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/store.js';
 import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
 import * as canton from '../../../src/canton/ledger.js';

@@ -5,8 +5,8 @@ import type { SettlementAttempt, SettlementStore } from '../settlements/settleme
 import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
 import { loadVenueDvv } from '../venue/pools.js';
 import { isPoolRunning } from '../venue/store.js';
+import { findGrantRejection } from '../settlements/settlement-ledger.js';
 import {
-  findSwapGrantRejection,
   loadSwapSettlementState,
   requireSettlementSwap,
   swapSettlementLedger,
@@ -156,7 +156,7 @@ async function findRevokedWaitingSwap(db: Db, poolId: string, operator: string, 
     return;
   }
   grantChecks.set(poolId, { ledgerOffset: row.ledgerOffset, nodeId: row.nodeId });
-  if (await findSwapGrantRejection(dvv, Number(row.ledgerOffset), row.grantCid))
+  if (await findGrantRejection(dvv, Number(row.ledgerOffset), row.grantCid))
     return toSwapSettlement(poolId, operator, row, 'Access');
 }
 
