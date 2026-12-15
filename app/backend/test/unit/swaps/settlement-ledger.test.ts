@@ -211,10 +211,15 @@ it.each([
   });
 });
 
-it('refuses a skip reason that the pool does not define', async () => {
+it('records a skip reason from a newer pool package as Unknown and logs it, so the attempt still closes', async () => {
+  using log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const result = { stateCid, outcomes: [{ tag: 'Skipped', value: { reason: 'Later' } }] };
   mockHistory(SETTLE_SWAPS_CHOICE, { poolCid: depositPoolId, batch }, result);
-  await expect(swapSettlementLedger.findSettlement(attempt)).rejects.toThrow('Unknown skip reason');
+  await expect(swapSettlementLedger.findSettlement(attempt)).resolves.toMatchObject({
+    outcome: 'found',
+    result: { outcome: 'skipped', reason: 'Unknown' },
+  });
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('Unknown skip reason in settlement: Later'));
 });
 
 it('requires the recorded pair before reporting a cancellation', async () => {

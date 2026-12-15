@@ -115,6 +115,7 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     ['a deposit with altered terms', 'TermsInvalid', 'Terms'],
     ['a deposit whose trader runs the venue', 'TraderNotDistinct', 'Terms'],
     ['a deposit with a mismatched allocation', 'AllocationMismatch', 'Terms'],
+    ['a deposit skipped for a reason from a newer pool package', 'Unknown', 'Limit'],
   ] as const)('returns the funds of %s once', async (_label, reason, cancelReason) => {
     await seedCommittedRequest('deposit', { outcome: 'skipped', reason });
 

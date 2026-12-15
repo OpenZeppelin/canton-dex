@@ -103,10 +103,16 @@ export const SKIP_REASONS = [
 
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
+/**
+ * A skip reason from a newer pool package that this backend does not know yet. The settlement still closes, and the
+ * backend returns the request's funds as it does for a missed limit.
+ */
+export type RecordedSkipReason = SkipReason | 'Unknown';
+
 /** How the pool settled one request of an attempt: its receipt and what it moved, or why it skipped the request. */
 export type PoolRequestResult =
   | (Extract<LiquidityRequestResult, { outcome: 'settled' }> & { receiptCid: string })
-  | { outcome: 'skipped'; reason: SkipReason };
+  | { outcome: 'skipped'; reason: RecordedSkipReason };
 
 /**
  * Ledger evidence that a request's grant ended or, while its deadline was far enough away that the pool had to read it,
@@ -140,7 +146,7 @@ export type ClosedSettlementAttempt =
 export type SwapSettlementResult =
   | (RequestRejection & { outcome: 'grant-archived' | 'grant-inactive' })
   | { outcome: 'settled'; updateId: string; receiptCid: string; stateCid: string; amountOut: string }
-  | { outcome: 'skipped'; updateId: string; stateCid: string; configCid: string; reason: SkipReason }
+  | { outcome: 'skipped'; updateId: string; stateCid: string; configCid: string; reason: RecordedSkipReason }
   | { outcome: 'returned'; updateId: string }
   | { outcome: 'allocation-inactive'; contractId: string; ledgerOffset: number };
 

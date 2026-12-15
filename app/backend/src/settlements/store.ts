@@ -5,7 +5,7 @@ import type {
   Db,
   DeferralColumns,
   SettlementKind,
-  SkipReason,
+  RecordedSkipReason,
   StoredSettlementResult,
 } from '../platform/database.js';
 import type { DryRunSkip } from './dry-run.js';
@@ -29,7 +29,8 @@ export const SKIP_CANCEL_REASONS = {
   TermsInvalid: 'Terms',
   AllocationMismatch: 'Terms',
   TraderNotDistinct: 'Terms',
-} as const satisfies Record<SkipReason, CancelReason>;
+  Unknown: 'Limit',
+} as const satisfies Record<RecordedSkipReason, CancelReason>;
 
 /** The request tables, keyed by `id` and linked to their attempt by `settlement_id`, with the deferral columns. */
 type DeferrableTable = {

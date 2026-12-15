@@ -114,6 +114,12 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
 it.each([
   ['settled', settled, 'successor', settledRequest],
   ['skipped', skipped, batch.stateCid, { outcome: 'skipped', reason: 'BelowMinLpOut' }],
+  [
+    'skipped for a newer reason',
+    { ...skipped, outcomes: [{ tag: 'Skipped', value: { reason: 'Later' } }] },
+    batch.stateCid,
+    { outcome: 'skipped', reason: 'Unknown' },
+  ],
 ])('reads a %s deposit outcome from an exercise without created events', async (_label, result, stateCid, expected) => {
   const post = mockSettlementHistory(result);
   await expect(depositSettlementLedger.findSettlement(attempt)).resolves.toEqual({
@@ -226,11 +232,6 @@ it.each([
   ['no requests', { ...choiceArgument, batch: { ...batch, requests: [] } }, settled],
   ['two requests', { ...choiceArgument, batch: { ...batch, requests: [item, item] } }, settled],
   ['two outcomes', choiceArgument, { ...settled, outcomes: [...settled.outcomes, ...skipped.outcomes] }],
-  [
-    'an unknown skip reason',
-    choiceArgument,
-    { ...skipped, outcomes: [{ tag: 'Skipped', value: { reason: 'Later' } }] },
-  ],
 ])('rejects a settlement history entry with %s', async (_label, argument, result) => {
   mockSettlementHistory(result, argument);
   await expect(depositSettlementLedger.findSettlement(attempt)).rejects.toThrow();

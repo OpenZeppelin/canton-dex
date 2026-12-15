@@ -1,6 +1,6 @@
 import { isContractEventsNotFound, requireText, toDisclosedContract } from '../canton/helpers.js';
 import { findArchivedContractOffset, isContractAbsentAtOffset, type Contract } from '../canton/ledger.js';
-import { SKIP_REASONS, type RequestRejection, type SkipReason } from '../platform/database.js';
+import { SKIP_REASONS, type RecordedSkipReason, type RequestRejection } from '../platform/database.js';
 import { loadPackages } from '../venue/packages.js';
 import {
   getFactoryCids,
@@ -12,11 +12,15 @@ import {
 
 export const CANCEL_REQUEST_CHOICE = 'VenueDelegation_CancelRequest';
 
-/** Reads the pool's reason for a skipped request. An unknown reason fails, as a new pool version needs new handling. */
-export function parseSkipReason(value: unknown): SkipReason {
+/**
+ * Reads the pool's reason for a skipped request. A reason from a newer pool package is recorded as `Unknown` and logged,
+ * so the attempt still closes and the pool keeps settling while the backend catches up.
+ */
+export function parseSkipReason(value: unknown): RecordedSkipReason {
   const reason = SKIP_REASONS.find((known) => known === value);
-  if (!reason) throw new Error(`Unknown skip reason in settlement: ${String(value)}`);
-  return reason;
+  if (reason) return reason;
+  console.error(`Unknown skip reason in settlement: ${String(value)}. Its funds return as a missed limit.`);
+  return 'Unknown';
 }
 
 /** Requires exactly one match for a settlement dependency in the venue's active contracts. */
