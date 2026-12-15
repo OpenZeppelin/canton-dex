@@ -192,13 +192,17 @@ export function useSwapRequest(client: DexClient, poolId: string) {
     });
   });
 
-  // A pending swap is checked again while the tab shows, waiting longer after each check, and one restored from session
-  // storage is checked at once. A failed check keeps the swap pending and tries again.
-  const pendingId = pendingReference?.requestId;
-  const restoredId = useRef(pendingId);
+  // A pending swap is checked again while the tab shows and no authorization or check of the trader runs, since each
+  // check makes the venue read the ledger history. It waits longer after each check, checks at once when the tab shows
+  // again, and checks one restored from session storage at once. A failed check keeps the swap pending and tries again.
+  // Another pool or identity restarts the checks, so none runs under the key of the previous one.
+  const checkedReference = action.pending ? undefined : pendingReference;
+  const checkedId = checkedReference?.requestId;
+  const restoredId = useRef(checkedId);
   useEffect(() => {
-    if (!pendingReference) return;
+    if (!checkedReference) return;
     let stopped = false;
+    let paused = false;
     let delayMs = PENDING_CHECK_FIRST_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const scheduleCheck = () => {
@@ -206,10 +210,20 @@ export function useSwapRequest(client: DexClient, poolId: string) {
       delayMs = Math.min(delayMs * 2, PENDING_CHECK_LONGEST_MS);
     };
     const check = async () => {
-      if (document.visibilityState !== 'hidden') await reconcileRequest(pendingReference).catch(() => undefined);
+      if (document.hidden) {
+        paused = true;
+        return;
+      }
+      await reconcileRequest(checkedReference).catch(() => undefined);
       if (!stopped) scheduleCheck();
     };
-    if (pendingId !== restoredId.current) scheduleCheck();
+    const resume = () => {
+      if (!paused || document.hidden) return;
+      paused = false;
+      void check();
+    };
+    document.addEventListener('visibilitychange', resume);
+    if (checkedId !== restoredId.current) scheduleCheck();
     else {
       restoredId.current = undefined;
       void check();
@@ -217,8 +231,9 @@ export function useSwapRequest(client: DexClient, poolId: string) {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
     };
-  }, [pendingId]);
+  }, [client, pendingKey, checkedId]);
 
   return {
     status,

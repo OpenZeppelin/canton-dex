@@ -1690,6 +1690,51 @@ it('resumes a pending swap after the deadline and checks it, waiting longer each
   expect(sessionStorage.length).toBe(0);
 });
 
+it('starts checking a pending swap only once the wallet answered the approval', async () => {
+  const { client, approve, review } = await reviewAuthorizableSwap();
+  const approval = Promise.withResolvers<undefined>();
+  approve.mockImplementation(markThenApprove(() => approval.promise));
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: Date.now() });
+  fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.swaps.reconcileSwapRequest).not.toHaveBeenCalled();
+
+  await act(async () => {
+    approval.resolve(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
+});
+
+it('pauses the checks of a pending swap while the tab is hidden and checks at once when it shows', async () => {
+  sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('pending'));
+  renderPools(client);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.parse('2026-12-09T12:00:00.000Z') });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.swaps.reconcileSwapRequest).not.toHaveBeenCalled();
+
+  hidden.mockReturnValue(false);
+  client.swaps.reconcileSwapRequest.mockImplementationOnce(reportSwapStatus('confirmed'));
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  expect(screen.getByText(confirmedSwapText)).toBeDefined();
+  hidden.mockRestore();
+});
+
 it('checks a restored swap at once and offers a new review once the venue reports it expired without a record', async () => {
   sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
   const client = createClientForTest();
