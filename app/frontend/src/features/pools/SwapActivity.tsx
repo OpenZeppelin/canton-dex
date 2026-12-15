@@ -9,6 +9,7 @@ import { approveCip103SwapRecovery, isUserRejection } from '@canton-dex/client/w
 import { createVenueClock, SwapListQuery } from '@canton-dex/shared';
 import { Badge, Card, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useWalletAttempt } from '../../app/walletAttempt';
@@ -339,7 +340,7 @@ function SwapActivityItem({
         <p className="pool-caption">You can withdraw the open allocations after the settlement deadline.</p>
       )}
       {hasOpenLeg && deadlinePassed && !session && !wallet && (
-        <p className="pool-caption">Connect the wallet for your verified party to withdraw.</p>
+        <ActionNotice>Connect the wallet for your verified party to withdraw.</ActionNotice>
       )}
       <ErrorBanner error={recovery.error} title="Could not withdraw the allocation" size="compact" />
     </Card>
