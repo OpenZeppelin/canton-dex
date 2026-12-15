@@ -185,7 +185,7 @@ export function DepositTicket({
       </form>
     );
   } else {
-    title = 'Amounts';
+    title = 'Deposit';
     panel = (
       <form
         className="grid gap-4"
