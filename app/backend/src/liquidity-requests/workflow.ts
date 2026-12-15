@@ -5,6 +5,7 @@ import {
   type LiquidityRequestKind,
   type SettlementId,
   type ProblemCode,
+  type LiquidityRequestListQuery,
   type LiquidityRequestPage,
   type LiquidityRequestSummary,
   type LiquidityRequestStatus,
@@ -21,16 +22,19 @@ import { requireApproval } from '../onboarding/workflow.js';
 import type { Db, RecordedLiquidityRequest, SettlementKind, StoredRequestPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { loadPausedPoolIds } from '../venue/store.js';
-import type { PoolQueries } from '../venue/workflow.js';
+import type { PoolQueries, VenueServices } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
 import {
   clearRecordCheckFailures,
+  findRequestPreparation,
   isFundReturnGivenUp,
   loadRequestResult,
   markRequestExpired,
   saveFundReturnFailure,
   saveFundsReturned,
   saveRecordCheckFailure,
+  saveRecordedRequest,
+  takeUnrecordedRequests,
   takeUnreturnedRequests,
   toCancelReason,
   type KindSettlementRequest,
@@ -87,7 +91,7 @@ export async function isPastDeadline(
 }
 
 /** What every kind's quote carries: the trader's input and the deadline the terms sign. */
-type RequestQuote = { input: { poolId: string }; settlementDeadline: string };
+export type RequestQuote = { input: { poolId: string }; settlementDeadline: string };
 
 /** A prepared liquidity request of either kind, as the shared workflow stores and reconciles it. */
 export type PreparedRequest<Q> = LiquidityPreparation<Q, object, object>;
@@ -142,6 +146,17 @@ export interface RequestKind<
   ): Promise<{ stored: StoredRequestPreparation<P, K>; failures: number }[]>;
 }
 
+/** The store bindings of the kind that every kind's services share. */
+export const createRequestStore = <K extends LiquidityRequestKind>(db: Db, kind: K) => ({
+  kind,
+  db,
+  findPreparation: (requestId: string) => findRequestPreparation(db, kind, requestId),
+  saveRecordedRequest: (requestId: string, recorded: RecordedLiquidityRequest) =>
+    saveRecordedRequest(db, kind, requestId, recorded),
+  takeUnrecordedRequests: (limit: number, retryDelayMs: number) =>
+    takeUnrecordedRequests(db, kind, limit, retryDelayMs),
+});
+
 /** The codes after which a trader must review a new quote of the kind. */
 const REQUEST_PROBLEM_CODES = {
   deposit: { quoteChanged: 'DEPOSIT_QUOTE_CHANGED', rejected: 'DEPOSIT_REJECTED' },
@@ -170,7 +185,7 @@ export async function requireRunningPool(db: Db, kind: SettlementKind, poolId: s
 }
 
 /** Quotes a new request of the kind, settleable for the settlement window from now. */
-export async function quoteRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+async function quoteRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   trader: Caller,
   input: Q['input'],
@@ -185,7 +200,7 @@ export async function quoteRequest<Q extends RequestQuote, P extends PreparedReq
  * retry gets it back, or the request's status once Canton has recorded it or it can no longer commit. A quote the pool
  * no longer gives, or a deadline too near for signing, asks for a new quote.
  */
-export async function prepareRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+async function prepareRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   trader: Caller,
   requestId: string,
@@ -254,7 +269,7 @@ const RECORD_CHECK_MAX_RETRY_MS = 300_000;
  * them, and stops checking those the ledger proves expired. A failed check waits twice as long as the one before it,
  * up to `RECORD_CHECK_MAX_RETRY_MS`, until a check runs.
  */
-export async function recordLiquidityRequests<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+async function recordLiquidityRequests<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   onError: (error: unknown, requestId: string) => void,
 ) {
@@ -291,7 +306,7 @@ async function requireStoredRequest<Q extends RequestQuote, P extends PreparedRe
  * The request's status: confirmed with its result once Canton recorded its allocations, expired once it can no longer
  * commit.
  */
-export async function reconcileRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+async function reconcileRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   trader: Caller,
   requestId: string,
@@ -304,7 +319,7 @@ export async function reconcileRequest<Q extends RequestQuote, P extends Prepare
  * Executes the transaction the Snap wallet signed, once, and reports the status Canton then records. An explicit
  * rejection of a request that is still pending asks for a new quote.
  */
-export async function submitRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+async function submitRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   trader: Caller,
   requestId: string,
@@ -365,3 +380,39 @@ export async function returnUnsettledRequestFunds<K extends LiquidityRequestKind
     }),
   );
 }
+
+type LedgerServices<L> = { readonly db: Db; readonly ledger: L };
+
+/** The use cases of one kind of liquidity request. Each builds the kind's services from the database and ledger. */
+export function createRequestWorkflow<
+  L,
+  Q extends RequestQuote,
+  P extends PreparedRequest<Q>,
+  T extends LiquidityRequestSummary,
+>(
+  createServices: (services: LedgerServices<L>) => RequestKind<Q, P>,
+  loadPage: (db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) => Promise<RequestPageResult<T>>,
+) {
+  return {
+    quote: (services: LedgerServices<L>, trader: Caller, input: Q['input']) =>
+      quoteRequest(createServices(services), trader, input),
+    prepare: (services: LedgerServices<L>, trader: Caller, requestId: string, reviewed: Q) =>
+      prepareRequest(createServices(services), trader, requestId, reviewed),
+    submit: (services: LedgerServices<L>, trader: Caller, requestId: string, submission: LiquidityRequestSubmission) =>
+      submitRequest(createServices(services), trader, requestId, submission),
+    reconcile: (services: LedgerServices<L>, trader: Caller, requestId: string) =>
+      reconcileRequest(createServices(services), trader, requestId),
+    /** Records the requests whose allocations Canton holds, even if the trader disconnects first. */
+    record: (services: LedgerServices<L>, onError: (error: unknown, requestId: string) => void) =>
+      recordLiquidityRequests(createServices(services), onError),
+    /** One page of the requests in the operator's delegated pools, newest first, with those pools. */
+    list: (services: VenueServices, operator: Caller, query: LiquidityRequestListQuery) =>
+      listOperatorRequests(services, operator, (pools) => loadPage(services.db, pools, query)),
+  };
+}
+
+/** The use cases of one kind of liquidity request that its routes call. */
+export type RequestWorkflow<L, Q extends RequestQuote> = Omit<
+  ReturnType<typeof createRequestWorkflow<L, Q, PreparedRequest<Q>, LiquidityRequestSummary>>,
+  'record'
+>;

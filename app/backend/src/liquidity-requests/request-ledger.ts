@@ -6,6 +6,8 @@ import type {
   SettlementId,
 } from '@canton-dex/shared';
 import { TokenStandardService } from '@canton-network/core-token-standard-service';
+import type { Static, TSchema } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 import { requireObject, requireText, signingWindowMs, toDisclosedContract } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import { listHoldingContracts } from '../canton/holdings.js';
@@ -172,7 +174,7 @@ const createHistoryUnavailable = (options?: ErrorOptions) =>
   new HttpError(503, 'The venue cannot verify the request history', undefined, options);
 
 /** What identifies one request in the ledger history: its choice on the grant, its terms and where to start. */
-export interface RequestAllocationQuery<K extends LiquidityRequestKind = LiquidityRequestKind> {
+interface RequestAllocationQuery<K extends LiquidityRequestKind = LiquidityRequestKind> {
   choice: string;
   beginOffset: number;
   preparation: {
@@ -236,13 +238,33 @@ async function findRequestAllocations<K extends LiquidityRequestKind>({
   return result.outcome === 'found' ? result.result : undefined;
 }
 
+/**
+ * The kind's parser of the settlement ID of terms read from the ledger, which throws on terms of another shape, and the
+ * search for the allocations its request choice returned.
+ */
+export function createRequestHistory<K extends LiquidityRequestKind, T extends TSchema>(
+  kind: K,
+  choice: string,
+  termsSchema: T,
+  toSettlementId: (terms: Static<T>) => SettlementId<K>,
+) {
+  function parseSettlementId(terms: Record<string, unknown>) {
+    if (!Value.Check(termsSchema, terms)) throw new Error(`Invalid ${kind} terms in the ledger history`);
+    return toSettlementId(terms);
+  }
+  return {
+    parseSettlementId,
+    findAllocations: (query: Omit<RequestAllocationQuery<K>, 'choice' | 'parseSettlementId'>) =>
+      findRequestAllocations({ ...query, choice, parseSettlementId }),
+  };
+}
+
 /** Reads pools, prepares and executes the trader's requests, and observes their allocations as the venue. */
 export const requestLedger = {
   findRequestPool,
   loadRequestCommand,
   listTraderHoldings,
   prepareSnapRequest,
-  findRequestAllocations,
   loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
   executeRequest: (
     trader: Caller,

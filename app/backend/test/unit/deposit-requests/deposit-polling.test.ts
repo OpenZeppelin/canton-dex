@@ -10,7 +10,11 @@ import { createUnusedDatabase } from '../../database-fixture.js';
 vi.mock(import('../../../src/deposits/deposit-ledger.js'));
 vi.mock(import('../../../src/deposits/settlement-ledger.js'));
 vi.mock(import('../../../src/deposits/workflow.js'));
-vi.mock(import('../../../src/liquidity-requests/workflow.js'));
+// The kind's workflow module builds its use cases with the shared factory when it loads.
+vi.mock(import('../../../src/liquidity-requests/workflow.js'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  returnUnsettledRequestFunds: vi.fn(),
+}));
 vi.mock(import('../../../src/settlements/settlement-engine.js'));
 
 const db = createUnusedDatabase();

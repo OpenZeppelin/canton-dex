@@ -5,12 +5,11 @@ import {
   toDepositSettlementId,
   DepositTerms,
 } from '@canton-dex/shared';
-import { Value } from '@sinclair/typebox/value';
 import type { Caller } from '../iam/authentication.js';
 import {
   createHoldingMissing,
+  createRequestHistory,
   requestLedger,
-  type RequestAllocationQuery,
   type RequestPool,
   type SigningParty,
 } from '../liquidity-requests/request-ledger.js';
@@ -31,10 +30,13 @@ async function prepareDeposit(trader: Caller, party: SigningParty, pool: Request
   return { wallet: party.wallet, command, holdings: selection.holdings, snap } as const;
 }
 
-export function parseDepositSettlementId(terms: Record<string, unknown>) {
-  if (!Value.Check(DepositTerms, terms)) throw new Error('Invalid deposit terms in the ledger history');
-  return toDepositSettlementId(terms);
-}
+const depositHistory = createRequestHistory(
+  'deposit',
+  REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
+  DepositTerms,
+  toDepositSettlementId,
+);
+export const parseDepositSettlementId = depositHistory.parseSettlementId;
 
 /** Quotes and prepares the trader's deposit, and finds the allocations of recorded requests as the venue. */
 export const depositLedger = {
@@ -42,11 +44,6 @@ export const depositLedger = {
   loadLedgerEnd: requestLedger.loadLedgerEnd,
   prepareDeposit,
   executeDeposit: requestLedger.executeRequest,
-  findDepositAllocations: (query: Omit<RequestAllocationQuery<'deposit'>, 'choice' | 'parseSettlementId'>) =>
-    requestLedger.findRequestAllocations({
-      ...query,
-      choice: REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
-      parseSettlementId: parseDepositSettlementId,
-    }),
+  findDepositAllocations: depositHistory.findAllocations,
   isRecordTimePast: requestLedger.isRecordTimePast,
 };

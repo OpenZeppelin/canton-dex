@@ -5,12 +5,11 @@ import {
   toWithdrawalSettlementId,
   WithdrawalTerms,
 } from '@canton-dex/shared';
-import { Value } from '@sinclair/typebox/value';
 import type { Caller } from '../iam/authentication.js';
 import {
   createHoldingMissing,
+  createRequestHistory,
   requestLedger,
-  type RequestAllocationQuery,
   type RequestPool,
   type SigningParty,
 } from '../liquidity-requests/request-ledger.js';
@@ -29,10 +28,13 @@ async function prepareWithdrawal(trader: Caller, party: SigningParty, pool: Requ
   return { wallet: party.wallet, command, holdings, snap } as const;
 }
 
-export function parseWithdrawalSettlementId(terms: Record<string, unknown>) {
-  if (!Value.Check(WithdrawalTerms, terms)) throw new Error('Invalid withdrawal terms in the ledger history');
-  return toWithdrawalSettlementId(terms);
-}
+const withdrawalHistory = createRequestHistory(
+  'withdrawal',
+  REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
+  WithdrawalTerms,
+  toWithdrawalSettlementId,
+);
+export const parseWithdrawalSettlementId = withdrawalHistory.parseSettlementId;
 
 /** Quotes and prepares the trader's withdrawal, and finds the allocations of recorded requests as the venue. */
 export const withdrawalLedger = {
@@ -40,11 +42,6 @@ export const withdrawalLedger = {
   loadLedgerEnd: requestLedger.loadLedgerEnd,
   prepareWithdrawal,
   executeWithdrawal: requestLedger.executeRequest,
-  findWithdrawalAllocations: (query: Omit<RequestAllocationQuery<'withdrawal'>, 'choice' | 'parseSettlementId'>) =>
-    requestLedger.findRequestAllocations({
-      ...query,
-      choice: REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
-      parseSettlementId: parseWithdrawalSettlementId,
-    }),
+  findWithdrawalAllocations: withdrawalHistory.findAllocations,
   isRecordTimePast: requestLedger.isRecordTimePast,
 };

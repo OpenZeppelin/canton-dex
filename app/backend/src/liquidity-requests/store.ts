@@ -8,7 +8,7 @@ import type {
   LiquidityRequestSummary,
   PoolSummary,
 } from '@canton-dex/shared';
-import { sql, type NotNull, type Selectable } from 'kysely';
+import { sql, type Insertable, type NotNull, type Selectable } from 'kysely';
 import type {
   ClosedSettlementAttempt,
   Database,
@@ -41,11 +41,57 @@ type LiquidityRequestTable = (typeof requestTables)[LiquidityRequestKind];
 const recordedColumn = sql<boolean>`confirmation is not null`.as('recorded');
 
 /** Whose request a row is, what was prepared for it and whether Canton recorded it. */
-export const requestPreparationColumns = [
-  'trader_account_id as traderAccountId',
-  'preparation as stored',
-  recordedColumn,
-] as const;
+const selectPreparationColumns = <K extends LiquidityRequestKind>() =>
+  [
+    'trader_account_id as traderAccountId',
+    sql<StoredRequestPreparations[K]>`preparation`.as('stored'),
+    recordedColumn,
+  ] as const;
+
+export function findRequestPreparation<K extends LiquidityRequestKind>(db: Db, kind: K, requestId: string) {
+  const table: LiquidityRequestTable = requestTables[kind];
+  return db.selectFrom(table).select(selectPreparationColumns<K>()).where('id', '=', requestId).executeTakeFirst();
+}
+
+/** The columns of a kind's table that its quote fills. */
+type QuoteColumns<K extends LiquidityRequestKind> = Omit<
+  Insertable<Database[(typeof requestTables)[K]]>,
+  'id' | 'trader_account_id' | 'pool_id' | 'preparation'
+>;
+
+/**
+ * Saves the first preparation of the request ID and returns it, also to a concurrent retry of the same trader. Returns
+ * nothing when another trader holds the ID.
+ */
+export function saveRequestPreparation<K extends LiquidityRequestKind>(
+  db: Db,
+  kind: K,
+  traderAccountId: string,
+  stored: StoredRequestPreparations[K],
+  quoteColumns: QuoteColumns<K>,
+) {
+  const table: LiquidityRequestTable = requestTables[kind];
+  const { requestId, quote } = stored.preparation;
+  return db
+    .insertInto(table)
+    .values({
+      id: requestId,
+      trader_account_id: traderAccountId,
+      pool_id: quote.input.poolId,
+      preparation: JSON.stringify(stored),
+      ...quoteColumns,
+    })
+    .onConflict((conflict) =>
+      conflict
+        .column('id')
+        // Concurrent retries of the same request must receive the first transaction. The update changes nothing,
+        // so the row is returned only to the same trader; the workflow compares its quote with the reviewed one.
+        .doUpdateSet({ preparation: sql.ref(`${table}.preparation`) })
+        .where(`${table}.trader_account_id`, '=', traderAccountId),
+    )
+    .returning(selectPreparationColumns<K>())
+    .executeTakeFirst();
+}
 
 /**
  * Whether Canton recorded the request, its stored result, where the return of its funds stands and, until its retry

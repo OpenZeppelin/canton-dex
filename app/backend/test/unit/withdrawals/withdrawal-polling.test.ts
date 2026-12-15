@@ -7,7 +7,11 @@ import { startWithdrawalPolling } from '../../../src/withdrawals/withdrawal-poll
 import { recordWithdrawalRequests } from '../../../src/withdrawals/workflow.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 
-vi.mock(import('../../../src/liquidity-requests/workflow.js'));
+// The kind's workflow module builds its use cases with the shared factory when it loads.
+vi.mock(import('../../../src/liquidity-requests/workflow.js'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  returnUnsettledRequestFunds: vi.fn(),
+}));
 vi.mock(import('../../../src/settlements/settlement-engine.js'));
 vi.mock(import('../../../src/withdrawals/settlement-ledger.js'));
 vi.mock(import('../../../src/withdrawals/withdrawal-ledger.js'));
