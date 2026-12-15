@@ -260,19 +260,21 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     );
   }
 
-  async function signVerifiedAmounts(
+  /** Signs the verified hash. The Snap shows the operation `describe` gives for the verified amounts. */
+  async function signVerifiedAmounts<V extends { hash: Uint8Array; amounts: TokenAmount[] }>(
     keyIndex: number,
-    operation: string,
     recipient: string,
-    verification: Promise<{ hash: Uint8Array; amounts: TokenAmount[] }>,
+    verification: Promise<V>,
     kind: 'claim' | 'deposit' | 'withdrawal' | 'swap' | 'swap recovery',
+    describe: (verified: V) => string,
     onBeforeSignature?: () => void,
   ) {
-    const { hash, amounts } = await verification.catch((cause: unknown) => {
+    const verified = await verification.catch((cause: unknown) => {
       throw new WalletError('response', `The prepared transaction does not match this ${kind}.`, { cause });
     });
+    const { hash, amounts } = verified;
     const metadata = {
-      operation,
+      operation: describe(verified),
       recipient,
       tokenSymbol: amounts.map(({ instrumentId }) => instrumentId).join(', '),
       amount: formatAmounts(amounts),
@@ -316,37 +318,37 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       const { verifyPreparedDeposit } = await import('@canton-dex/shared/prepared-request');
       const verification = verifyPreparedDeposit(preparation, reviewed, partyId);
       const operation = `Liquidity deposit (minimum ${reviewed.minLpOut} LP)`;
-      return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'deposit');
+      return signVerifiedAmounts(keyIndex, reviewed.input.poolId, verification, 'deposit', () => operation);
     },
 
     async signSwap(preparation, reviewed, partyId, keyIndex, onBeforeSignature, getVenueTimeMs) {
       const { verifyPreparedSwap } = await import('@canton-dex/shared/prepared-request');
       const verification = verifyPreparedSwap(preparation, reviewed, partyId, getVenueTimeMs);
-      const { minimums } = await verification.catch(() => ({ minimums: [] }));
-      const operation = `Swap (receive at least ${formatAmounts(minimums)} by ${reviewed.terms.settlementDeadline})`;
-      return signVerifiedAmounts(keyIndex, operation, reviewed.poolId, verification, 'swap', onBeforeSignature);
+      const describe = ({ minimums }: { minimums: TokenAmount[] }) =>
+        `Swap (receive at least ${formatAmounts(minimums)} by ${reviewed.terms.settlementDeadline})`;
+      return signVerifiedAmounts(keyIndex, reviewed.poolId, verification, 'swap', describe, onBeforeSignature);
     },
 
     async signSwapRecovery(preparation, reviewed, leg, partyId, keyIndex) {
       const { verifyPreparedSwapRecovery } = await import('@canton-dex/shared/prepared-request');
       const verification = verifyPreparedSwapRecovery(preparation, reviewed, leg, partyId);
       const operation = leg === 'input' ? 'Withdraw swap input' : 'Release swap receipt permission';
-      return signVerifiedAmounts(keyIndex, operation, partyId, verification, 'swap recovery');
+      return signVerifiedAmounts(keyIndex, partyId, verification, 'swap recovery', () => operation);
     },
 
     async signWithdrawal(preparation, reviewed, partyId, keyIndex) {
       const { verifyPreparedWithdrawal } = await import('@canton-dex/shared/prepared-request');
       const verification = verifyPreparedWithdrawal(preparation, reviewed, partyId);
-      const { minimums } = await verification.catch(() => ({ minimums: [] }));
-      const operation = `Liquidity withdrawal (at least ${formatAmounts(minimums)})`;
-      return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'withdrawal');
+      const describe = ({ minimums }: { minimums: TokenAmount[] }) =>
+        `Liquidity withdrawal (at least ${formatAmounts(minimums)})`;
+      return signVerifiedAmounts(keyIndex, reviewed.input.poolId, verification, 'withdrawal', describe);
     },
 
     async signClaim(preparation, partyId, keyIndex) {
       // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
       const { verifyPreparedClaim } = await import('@canton-dex/shared/prepared-claim');
       const verification = verifyPreparedClaim(preparation, partyId);
-      return signVerifiedAmounts(keyIndex, 'Test token claim', partyId, verification, 'claim');
+      return signVerifiedAmounts(keyIndex, partyId, verification, 'claim', () => 'Test token claim');
     },
 
     async signTopology(registration, key, keyIndex) {

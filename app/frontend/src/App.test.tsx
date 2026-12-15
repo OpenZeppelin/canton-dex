@@ -596,7 +596,7 @@ it('asks the linked CIP-0103 wallet to submit before confirming the deposit with
   const { client, reviewDeposit, connection, partyId } = depositSetup('cip103');
   const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
   const approve = vi
-    .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Deposit')
+    .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103LiquidityRequest')
     .mockResolvedValue(undefined);
   connection.setSnapshot({ snapSession: null, cip103Wallet });
   client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('confirmed'));
@@ -606,7 +606,7 @@ it('asks the linked CIP-0103 wallet to submit before confirming the deposit with
   const requestId = client.depositRequests.prepareDeposit.mock.calls[0]?.[0];
   expect(cip103Wallet.reserve).toHaveBeenCalledBefore(client.depositRequests.prepareDeposit);
   expect(approve).toHaveBeenCalledOnce();
-  expect(approve.mock.lastCall?.[3]).toBe(partyId);
+  expect(approve.mock.lastCall?.slice(1, 3)).toEqual([expect.objectContaining({ kind: 'deposit' }), partyId]);
   expect(client.depositRequests.reconcileDeposit).toHaveBeenCalledExactlyOnceWith(requestId);
   expect(client.depositRequests.submitDeposit).not.toHaveBeenCalled();
 });
@@ -614,8 +614,8 @@ it('asks the linked CIP-0103 wallet to submit before confirming the deposit with
 it('keeps a failed CIP-0103 approval pending until the backend reports the request expired', async () => {
   const { client, reviewDeposit, connection } = depositSetup('cip103');
   connection.setSnapshot({ snapSession: null, cip103Wallet: createCip103WalletForTest() });
-  vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Deposit').mockImplementation(
-    (_wallet, _preparation, _quote, _partyId, onBeforeApproval) => {
+  vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103LiquidityRequest').mockImplementation(
+    (_wallet, _request, _partyId, onBeforeApproval) => {
       onBeforeApproval();
       return Promise.reject(new Error('Wallet Gateway unavailable'));
     },
@@ -644,8 +644,8 @@ it.each([
     const { client, reviewDeposit, connection } = depositSetup('cip103');
     connection.setSnapshot({ snapSession: null, cip103Wallet: createCip103WalletForTest() });
     let reportLateFailure: ((reason: Error) => void) | undefined;
-    vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Deposit').mockImplementation(
-      (_wallet, _preparation, _quote, _partyId, onBeforeApproval, onLateFailure) => {
+    vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103LiquidityRequest').mockImplementation(
+      (_wallet, _request, _partyId, onBeforeApproval, onLateFailure) => {
         onBeforeApproval();
         reportLateFailure = onLateFailure;
         return Promise.resolve();
@@ -970,7 +970,7 @@ it('asks the linked CIP-0103 wallet to submit before confirming the withdrawal w
   const { client, connection, partyId, reviewWithdrawal } = withdrawalSetup('cip103');
   const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
   const approve = vi
-    .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Withdrawal')
+    .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103LiquidityRequest')
     .mockResolvedValue(undefined);
   connection.setSnapshot({ snapSession: null, cip103Wallet });
   client.withdrawalRequests.reconcileWithdrawal.mockImplementation(createStatusReply('confirmed'));
@@ -979,7 +979,7 @@ it('asks the linked CIP-0103 wallet to submit before confirming the withdrawal w
   await screen.findByText('Withdrawal settled.');
   const requestId = client.withdrawalRequests.prepareWithdrawal.mock.calls[0]?.[0];
   expect(approve).toHaveBeenCalledOnce();
-  expect(approve.mock.lastCall?.[3]).toBe(partyId);
+  expect(approve.mock.lastCall?.slice(1, 3)).toEqual([expect.objectContaining({ kind: 'withdrawal' }), partyId]);
   expect(client.withdrawalRequests.reconcileWithdrawal).toHaveBeenCalledExactlyOnceWith(requestId);
   expect(client.withdrawalRequests.submitWithdrawal).not.toHaveBeenCalled();
 });
@@ -1055,8 +1055,8 @@ it.each([
     const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
     connection.setSnapshot({ snapSession: null, cip103Wallet });
     const approval = Promise.withResolvers<undefined>();
-    vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Deposit').mockImplementation(
-      async (_wallet, _preparation, _quote, _partyId, onBeforeApproval) => {
+    vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103LiquidityRequest').mockImplementation(
+      async (_wallet, _request, _partyId, onBeforeApproval) => {
         onBeforeApproval();
         await approval.promise;
       },

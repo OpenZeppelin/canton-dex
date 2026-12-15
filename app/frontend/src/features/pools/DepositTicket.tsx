@@ -1,5 +1,5 @@
 import type { DepositPreparation, DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
-import { approveCip103Deposit, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import { approveCip103LiquidityRequest, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { isLiquidityBps, isPositiveDecimal, isQuantized, MAX_LIQUIDITY_BPS } from '@canton-dex/shared';
 import {
   Button,
@@ -29,7 +29,8 @@ function createDepositFlow({ depositRequests }: DexClient): LiquidityRequestFlow
     prepare: depositRequests.prepareDeposit,
     signSnap: (wallet, ...signing) => wallet.signDeposit(...signing),
     submit: depositRequests.submitDeposit,
-    approveCip103: (...approval) => approveCip103Deposit(...approval),
+    approveCip103: (wallet, preparation, reviewed, ...approval) =>
+      approveCip103LiquidityRequest(wallet, { kind: 'deposit', preparation, reviewed }, ...approval),
     reconcile: depositRequests.reconcileDeposit,
     requoteCodes: ['DEPOSIT_REJECTED', 'DEPOSIT_QUOTE_CHANGED'],
   };

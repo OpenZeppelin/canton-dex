@@ -21,10 +21,9 @@ import {
   snapWithdrawal,
 } from '../test-support.js';
 import {
-  approveCip103Deposit,
+  approveCip103LiquidityRequest,
   approveCip103Swap,
   approveCip103SwapRecovery,
-  approveCip103Withdrawal,
   createLedgerReader,
 } from './cip103-wallet.js';
 
@@ -69,7 +68,14 @@ it('checks its own grant and holdings on the participant and approves only the r
     choiceArgument: { terms: { minLpOut: '1' }, lpAllocationArgs: { meta: 'extra' } },
   };
   const late = vi.fn();
-  await approveCip103Deposit(wallet, { ...cip103Deposit, command: unreviewed }, quote, partyId, onBeforeApproval, late);
+  const preparation = { ...cip103Deposit, command: unreviewed };
+  await approveCip103LiquidityRequest(
+    wallet,
+    { kind: 'deposit', preparation, reviewed: quote },
+    partyId,
+    onBeforeApproval,
+    late,
+  );
   const filtersFor = (identifierFilter: object) => ({ [partyId]: { cumulative: [{ identifierFilter }] } });
   expect(ledgerApi).toHaveBeenCalledWith({
     requestMethod: 'post',
@@ -124,7 +130,8 @@ it.each<RefusedDeposit>([
   ['no quote holding that covers the budget', {}, [account], activeGrant, funded.slice(0, 3)],
 ])('skips the approval prompt for %s', async (_, changes, accounts, response, holdings) => {
   const { wallet, onBeforeApproval } = connectCip103Wallet(accounts, response, holdings);
-  const approval = approveCip103Deposit(wallet, { ...cip103Deposit, ...changes }, quote, partyId, onBeforeApproval);
+  const request = { kind: 'deposit', preparation: { ...cip103Deposit, ...changes }, reviewed: quote } as const;
+  const approval = approveCip103LiquidityRequest(wallet, request, partyId, onBeforeApproval);
   await expect(approval).rejects.toThrow();
   expect(onBeforeApproval).not.toHaveBeenCalled();
   expect(wallet.approveTransaction).not.toHaveBeenCalled();
@@ -143,7 +150,8 @@ it('approves the reviewed withdrawal with one LP holding that covers the amount'
     createLpHolding('lp', '2'),
   ]);
   const late = vi.fn();
-  await approveCip103Withdrawal(wallet, cip103Withdrawal, cip103Withdrawal.quote, partyId, onBeforeApproval, late);
+  const request = { kind: 'withdrawal', preparation: cip103Withdrawal, reviewed: cip103Withdrawal.quote } as const;
+  await approveCip103LiquidityRequest(wallet, request, partyId, onBeforeApproval, late);
   const terms = toWithdrawalTerms(requestId, cip103Withdrawal.quote);
   const exercise = createLiquidityExercise(command, REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE, terms, { lpHoldingCid: 'lp' });
   expect(onBeforeApproval).toHaveBeenCalledBefore(wallet.approveTransaction);
@@ -159,7 +167,8 @@ it.each([
   ['a different minimum', { ...cip103Withdrawal, quote: { ...cip103Withdrawal.quote, minBaseOut: '9' } }, []],
 ])('skips the withdrawal approval prompt for %s', async (_, preparation, holdings) => {
   const { wallet, onBeforeApproval } = connectCip103Wallet([account], activeGrant, holdings);
-  const approval = approveCip103Withdrawal(wallet, preparation, cip103Withdrawal.quote, partyId, onBeforeApproval);
+  const request = { kind: 'withdrawal', preparation, reviewed: cip103Withdrawal.quote } as const;
+  const approval = approveCip103LiquidityRequest(wallet, request, partyId, onBeforeApproval);
   await expect(approval).rejects.toThrow();
   expect(onBeforeApproval).not.toHaveBeenCalled();
   expect(wallet.approveTransaction).not.toHaveBeenCalled();

@@ -1,5 +1,5 @@
 import type { DexClient, PoolSummary, WithdrawalPreparation, WithdrawalQuote } from '@canton-dex/client';
-import { approveCip103Withdrawal, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import { approveCip103LiquidityRequest, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isQuantized } from '@canton-dex/shared';
 import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -22,7 +22,8 @@ function createWithdrawalFlow({
     prepare: withdrawalRequests.prepareWithdrawal,
     signSnap: (wallet, ...signing) => wallet.signWithdrawal(...signing),
     submit: withdrawalRequests.submitWithdrawal,
-    approveCip103: (...approval) => approveCip103Withdrawal(...approval),
+    approveCip103: (wallet, preparation, reviewed, ...approval) =>
+      approveCip103LiquidityRequest(wallet, { kind: 'withdrawal', preparation, reviewed }, ...approval),
     reconcile: withdrawalRequests.reconcileWithdrawal,
     requoteCodes: ['WITHDRAWAL_REJECTED', 'WITHDRAWAL_QUOTE_CHANGED'],
   };
