@@ -30,11 +30,13 @@ function appendPage<P extends RequestPage>(previous: P, page: P): P {
 
 /**
  * Reads requests a page at a time, keeping loaded pages across a failed read. `loadMore` reads the page after the
- * loaded ones, `retry` the page whose read failed and `rereadLoaded` the loaded pages again. Pass a `listPage` that
- * stays the same across renders, such as a method of the client.
+ * loaded ones, `retry` the page whose read failed and `rereadLoaded` the loaded pages again. `getRowKey` names a row
+ * across reads. Pass a `listPage` that stays the same across renders, such as a method of the client; `rereadLoaded`
+ * changes whenever `listPage` or `getRowKey` does.
  */
 export function useRequestPages<P extends RequestPage>(
   listPage: (query: LiquidityRequestListQuery & RequestOptions) => Promise<P>,
+  getRowKey: (row: P['items'][number]) => string,
 ) {
   const [pages, setPages] = useState<RequestPages<P>>({
     search: '',
@@ -100,28 +102,33 @@ export function useRequestPages<P extends RequestPage>(
 
   const { search, results, failure } = pages;
   const refresh = useCallback(() => loadPage(search), [loadPage, search]);
-  const loadedCount = results?.items.length;
+  const hasResults = results !== undefined;
+  const lastLoaded = results?.items.at(-1);
+  const lastLoadedKey = lastLoaded && getRowKey(lastLoaded);
   /**
-   * Reads the loaded rows again under the current search without showing a pending read. It yields to any other read.
-   * A failed read keeps the list, unless the venue refused the session or access.
+   * Reads the loaded rows again under the current search without showing a pending read, through the last loaded row so
+   * that rows added at the top do not push it behind Load more. It yields to any other read. A failed read keeps the
+   * list, unless the venue refused the session or access.
    */
   const rereadLoaded = useCallback(async () => {
-    if (inFlight.current || rereading.current || loadedCount === undefined) return;
+    if (inFlight.current || rereading.current || !hasResults) return;
     const controller = new AbortController();
     rereading.current = controller;
     const query = { ...(search && { search }), signal: controller.signal };
+    const includesLastLoaded = ({ items }: P) =>
+      lastLoadedKey === undefined || items.some((row) => getRowKey(row) === lastLoadedKey);
     try {
       let reread = await listPage(query);
-      while (reread.items.length < loadedCount && reread.nextCursor !== null)
+      while (!includesLastLoaded(reread) && reread.nextCursor !== null)
         reread = appendPage(reread, await listPage({ ...query, cursor: reread.nextCursor }));
-      if (!controller.signal.aborted) setPages((previous) => ({ ...previous, results: reread }));
+      if (!controller.signal.aborted) setPages((previous) => ({ ...previous, results: reread, failure: undefined }));
     } catch (cause) {
       if (!controller.signal.aborted && isAccessRefused(cause))
         setPages({ search, results: undefined, pending: false, failure: { error: toError(cause), retryCursor: null } });
     } finally {
       if (rereading.current === controller) rereading.current = null;
     }
-  }, [listPage, search, loadedCount]);
+  }, [listPage, getRowKey, search, hasResults, lastLoadedKey]);
   return {
     ...pages,
     searchFor: (text: string) => loadPage(text.trim()),

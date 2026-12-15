@@ -37,7 +37,7 @@ export function OperatorRequestTable<T extends Pick<LiquidityRequestSummary, 'po
   renderActions?: (request: T, pool: PoolSummary | undefined) => ReactNode;
 }) {
   const titleId = useId();
-  const pages = useRequestPages(listPage);
+  const pages = useRequestPages(listPage, (request) => getRequestIdentity(request).key);
   const { results, search, pending, failure } = pages;
   const poolsById = new Map(results?.pools.map((pool) => [pool.poolId, pool]));
   const findPool = (poolId: string) => poolsById.get(poolId);

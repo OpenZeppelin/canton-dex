@@ -346,6 +346,9 @@ function SwapActivityItem({
   );
 }
 
+/** The venue pages swaps by their input allocation. */
+const getSwapKey = (swap: SwapRequest) => swap.inputAllocation;
+
 /**
  * The trader's swap requests, newest first. Recovery needs only the trader's verified party, so it works after the
  * pool access or the onboarding approval ends.
@@ -353,7 +356,7 @@ function SwapActivityItem({
 export function SwapActivity({ client }: { client: DexClient }) {
   const [keyIndexText, setKeyIndexText] = useState('0');
   const { snapSession } = useWalletConnection();
-  const pages = useRequestPages(client.swaps.listOwnSwapRequests);
+  const pages = useRequestPages(client.swaps.listOwnSwapRequests, getSwapKey);
   const { results, search, pending, failure, refresh, rereadLoaded } = pages;
   const pools = useAsync((signal) => client.pools.listPools({ signal }));
   const poolsById = new Map(pools.data?.map((pool) => [pool.poolId, pool]));

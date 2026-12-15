@@ -584,6 +584,51 @@ it('reads the loaded swaps again while they settle, keeping their pages and sear
   ]);
 });
 
+it('reads the swaps again through the last loaded one when new swaps come first', async () => {
+  const settling = createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } });
+  const newer = createSwapRequestForTest('input-N');
+  const { client } = renderActivity([], {
+    listPages: (list) => {
+      list.mockResolvedValueOnce(createPage([settling, lockedSwap]));
+      list.mockResolvedValueOnce(createPage([newer, settling], settling.inputAllocation));
+      list.mockResolvedValueOnce(createPage([lockedSwap]));
+    },
+  });
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('2 swaps loaded')).toBeDefined();
+
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(screen.getByText('3 swaps loaded')).toBeDefined();
+  expect(listShownSwaps().map(({ allocations }) => allocations[0]?.[0])).toEqual(['input-N', 'input-B', 'input-A']);
+  expect(client.swaps.listOwnSwapRequests.mock.calls.map(([query]) => query?.cursor)).toEqual([
+    undefined,
+    undefined,
+    'input-B',
+  ]);
+});
+
+it('clears a failed read of the next page once the loaded swaps are read again', async () => {
+  const settling = createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } });
+  const { client } = renderActivity([], {
+    listPages: (list) => {
+      list.mockResolvedValueOnce(createPage([settling], settling.inputAllocation));
+      list.mockRejectedValueOnce(new DexClientError('network', 'The request did not complete'));
+      list.mockResolvedValueOnce(createPage([settling], settling.inputAllocation));
+    },
+  });
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('Could not load swap activity')).toBeDefined();
+
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledTimes(3);
+  expect(screen.queryByText('Could not load swap activity')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Load more' })).toBeDefined();
+});
+
 it('pauses the reads of settling swaps while the tab is hidden', async () => {
   const settling = createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } });
   const { client } = renderActivity([settling]);
