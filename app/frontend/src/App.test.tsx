@@ -198,7 +198,7 @@ it('uses the backend operator role to open the review queue and can sign out', a
   vi.spyOn(client.admin, 'listOnboardings').mockResolvedValue([]);
   const loadOwnOnboarding = vi.spyOn(client.onboarding, 'loadOwnOnboarding');
   show();
-  await screen.findByRole('heading', { name: 'Onboarding requests' });
+  await screen.findByRole('heading', { name: 'Onboardings' });
   expect(loadOwnOnboarding).not.toHaveBeenCalled();
   expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
   expect(screen.queryByRole('link', { name: 'Pools' })).toBeNull();
@@ -537,7 +537,7 @@ it('opens the new role on its initial screen when the account role changes', asy
   show();
   await openBitcoinPool();
   fireEvent(document, new Event('visibilitychange'));
-  await screen.findByRole('heading', { name: 'Onboarding requests' });
+  await screen.findByRole('heading', { name: 'Onboardings' });
   expect(screen.queryByRole('form', { name: 'Deposit' })).toBeNull();
   expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
 });
