@@ -48,14 +48,25 @@ describe('request destination, credentials and body', () => {
     ]);
   });
 
-  const expired = new Error('Session expired');
-  it.each<[string, () => string | null | Promise<string>, Error | undefined]>([
-    ['returns null', () => null, undefined],
-    ['returns a blank token', () => '   ', undefined],
-    ['fails', () => Promise.reject(expired), expired],
-  ])('reports authentication without sending when the token provider %s', async (_name, loadAccessToken, cause) => {
+  it.each<[string, () => string | null]>([
+    ['returns null', () => null],
+    ['returns a blank token', () => '   '],
+  ])('reports authentication without sending when the token provider %s', async (_name, loadAccessToken) => {
     const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), { loadAccessToken });
-    await expect(client.loadProfile()).rejects.toMatchObject({ kind: 'authentication', cause });
+    await expect(client.loadProfile()).rejects.toMatchObject({ kind: 'authentication' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('reports a network failure without sending when the token provider cannot refresh the token', async () => {
+    const cause = new Error('Failed to fetch');
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), {
+      loadAccessToken: () => Promise.reject(cause),
+    });
+    await expect(client.loadProfile()).rejects.toMatchObject({
+      kind: 'network',
+      message: 'Could not refresh the access token',
+      cause,
+    });
     expect(calls).toHaveLength(0);
   });
 });
@@ -235,14 +246,14 @@ describe('token provider and base URL corner cases', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('reports authentication when the token provider throws synchronously', async () => {
+  it('reports a network failure when the token provider throws synchronously', async () => {
     const cause = new Error('Keycloak is not initialised');
     const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), {
       loadAccessToken: () => {
         throw cause;
       },
     });
-    await expect(client.loadProfile()).rejects.toMatchObject({ kind: 'authentication', cause });
+    await expect(client.loadProfile()).rejects.toMatchObject({ kind: 'network', cause });
     expect(calls).toHaveLength(0);
   });
 

@@ -63,7 +63,10 @@ export interface RequestOptions {
 export interface DexClientConfig {
   /** An absolute URL or a root-relative prefix such as `/api`. Trailing slashes are removed. */
   baseUrl: string;
-  /** Supplies the current access token for each request. */
+  /**
+   * Supplies the current access token for each request: `null` when there is no session, and a rejection when the
+   * session stands but its token could not be refreshed.
+   */
   loadAccessToken: () => string | null | Promise<string | null>;
   fetchImpl?: typeof fetch;
 }
@@ -71,7 +74,7 @@ export interface DexClientConfig {
 /**
  * - `authentication`: no usable token, so nothing was sent.
  * - `http`: the server answered with a non-2xx status.
- * - `network`: the request failed before a response was returned.
+ * - `network`: the access token could not be refreshed, or the request failed before a response was returned.
  * - `response`: a 2xx body was unreadable or was not a JSON object or array.
  */
 export type DexClientErrorKind = 'authentication' | 'http' | 'network' | 'response';
@@ -190,7 +193,8 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     } catch (cause) {
       // An aborted signal takes precedence over every later failure.
       signal?.throwIfAborted();
-      throw new DexClientError('authentication', 'The access token provider failed', { cause });
+      // The provider gives no token once the session ended, so a failure leaves the session standing.
+      throw new DexClientError('network', 'Could not refresh the access token', { cause });
     }
     signal?.throwIfAborted();
     if (!token?.trim()) throw new DexClientError('authentication', 'No access token is available');

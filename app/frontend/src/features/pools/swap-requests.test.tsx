@@ -603,6 +603,22 @@ it('pauses the reads of settling swaps while the tab is hidden', async () => {
   expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledTimes(2);
 });
 
+it('keeps the loaded swaps and checks them again when the access token could not be refreshed', async () => {
+  const settling = createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } });
+  const { client } = renderActivity([settling]);
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  client.swaps.listOwnSwapRequests
+    .mockRejectedValueOnce(new DexClientError('network', 'Could not refresh the access token'))
+    .mockResolvedValueOnce(createPage([{ ...settling, settlement: settled }]));
+
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('1 swap loaded')).toBeDefined();
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(screen.getByText('Settled')).toBeDefined();
+});
+
 it('asks for a verified party and refreshes the list after verification', async () => {
   const prerequisite = Promise.withResolvers<OwnSwapRequestPage>();
   renderActivity([], {

@@ -245,12 +245,23 @@ it('gives no token when the session has none', async () => {
   await expect(auth.loadAccessToken()).resolves.toBeNull();
 });
 
-it('rejects with the cause when the refresh fails', async () => {
+it('rejects with the cause when the refresh fails while the session stands', async () => {
   const { auth, keycloak } = setup();
   signIn(keycloak);
   const cause = new Error('network');
   keycloak.updateToken.mockRejectedValueOnce(cause);
   await expect(auth.loadAccessToken()).rejects.toBe(cause);
+});
+
+it('gives no token when keycloak ends the session on a refused refresh', async () => {
+  const { auth, keycloak } = setup();
+  signIn(keycloak);
+  keycloak.updateToken.mockImplementationOnce(() => {
+    keycloak.authenticated = false;
+    keycloak.token = undefined;
+    return Promise.reject(new Error('400'));
+  });
+  await expect(auth.loadAccessToken()).resolves.toBeNull();
 });
 
 it('keeps the session when a background refresh fails and refreshes again once back online', async () => {

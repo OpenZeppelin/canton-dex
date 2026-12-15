@@ -17,8 +17,9 @@ export interface AuthAdapter {
   register: () => Promise<void>;
   logout: () => Promise<void>;
   /**
-   * Only the API client calls this, before each request. Nothing stores its result. Gives `null` while signed out and
-   * rejects with the cause when the refresh fails.
+   * Only the API client calls this, before each request. Nothing stores its result. Gives `null` while signed out,
+   * also when the refresh finds that the session ended, and rejects with the cause when a refresh fails while the
+   * session stands.
    */
   loadAccessToken: () => Promise<string | null>;
 }
@@ -121,8 +122,14 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
     logout: () => keycloak.logout({ redirectUri }),
     async loadAccessToken() {
       if (!keycloak.authenticated) return null;
-      await keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS);
-      return keycloak.token ?? null;
+      return keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS).then(
+        () => keycloak.token ?? null,
+        (cause: unknown) => {
+          // keycloak-js clears the token when the provider answers that the session ended. Any other failure is transient.
+          if (!keycloak.authenticated) return null;
+          throw cause;
+        },
+      );
     },
   };
 }
