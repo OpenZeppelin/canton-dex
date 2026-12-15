@@ -6,15 +6,15 @@ import {
   DepositTerms,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
+import type { VerifiedParty } from '../onboarding/workflow.js';
 import {
   createHoldingMissing,
   createRequestHistory,
   requestLedger,
   type RequestPool,
-  type SigningParty,
 } from '../liquidity-requests/request-ledger.js';
 
-async function prepareDeposit(trader: Caller, party: SigningParty, pool: RequestPool, terms: DepositTerms) {
+async function prepareDeposit(trader: Caller, party: VerifiedParty, pool: RequestPool, terms: DepositTerms) {
   const command = await requestLedger.loadRequestCommand(party, pool);
   const instruments = {
     base: { admin: pool.base.admin, id: pool.base.id },

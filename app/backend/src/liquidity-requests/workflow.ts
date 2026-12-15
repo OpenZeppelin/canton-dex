@@ -16,13 +16,12 @@ import {
 import { ledgerTimeToleranceMs, signingWindowMs, toLedgerRejection } from '../canton/helpers.js';
 import type { Caller } from '../iam/authentication.js';
 import { verifySignedHash } from '../onboarding/party-topology.js';
-import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
-import { requireApproval } from '../onboarding/workflow.js';
+import { requireVerifiedParty, type VerifiedParty } from '../onboarding/workflow.js';
 import type { Db, RecordedLiquidityRequest, SettlementKind, StoredRequestPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { loadPausedPoolIds } from '../venue/store.js';
 import { getDelegatedPools, type PoolQueries, type VenueServices } from '../venue/workflow.js';
-import type { RequestPool, SigningParty } from './request-ledger.js';
+import type { RequestPool } from './request-ledger.js';
 import {
   clearRecordCheckFailures,
   findRequestPreparation,
@@ -40,17 +39,17 @@ import {
   type RequestPageResult,
 } from './store.js';
 
-/** The trader's verified party and how it signs: with the registered Snap key, or through its CIP-0103 wallet. */
-export async function requireSigningParty(db: Db, trader: Caller): Promise<SigningParty> {
-  const row = await selectOwnOnboarding(db, trader.account.id).executeTakeFirst();
-  if (row) requireApproval(row);
-  const partyId = row && getVerifiedPartyId(row);
-  if (row && partyId) {
-    const path = getPartyPath(row);
-    if (path === 'registered' && row.topology) return { wallet: 'snap', ...row.topology };
-    if (path === 'linked' && row.party_challenge) return { wallet: 'cip103', partyId };
-  }
-  throw new HttpError(409, 'Verify your party before you trade in a pool', 'PARTY_REQUIRED');
+/** The trader's verified party and the pool with the party's grant, or 403 without a grant. */
+export async function requirePoolAccess(
+  db: Db,
+  trader: Caller,
+  poolId: string,
+  findPool: (partyId: string, poolId: string) => Promise<RequestPool | undefined>,
+) {
+  const party = await requireVerifiedParty(db, trader);
+  const pool = await findPool(party.partyId, poolId);
+  if (!pool) throw new AccessDenied();
+  return { party, pool };
 }
 
 /**
@@ -120,12 +119,12 @@ export interface RequestServices<
     trader: Caller,
     input: Q['input'],
     deadline: string,
-  ): Promise<{ party: SigningParty; pool: RequestPool; quote: Q }>;
+  ): Promise<{ party: VerifiedParty; pool: RequestPool; quote: Q }>;
   isSameQuote(left: Q, right: Q): boolean;
   /** The preparation for the trader's wallet and the settlement ID of its terms. */
   prepare(
     trader: Caller,
-    party: SigningParty,
+    party: VerifiedParty,
     pool: RequestPool,
     requestId: string,
     quote: Q,
@@ -133,7 +132,7 @@ export interface RequestServices<
   loadLedgerEnd(): Promise<number>;
   execute(
     trader: Caller,
-    party: Extract<SigningParty, { wallet: 'snap' }>,
+    party: Extract<VerifiedParty, { wallet: 'snap' }>,
     prepared: string,
     signature: string,
   ): Promise<void>;
@@ -336,7 +335,7 @@ async function submitRequest<Q extends RequestQuote, P extends PreparedRequest<Q
   if (preparation.wallet !== 'snap') throw new AccessDenied();
   const prior = await recordLiquidityRequest(services, stored, recorded);
   if (prior.outcome !== 'pending' || isPreparationExpired(preparation.snap.expiresAt)) return prior;
-  const party = await requireSigningParty(services.db, trader);
+  const party = await requireVerifiedParty(services.db, trader);
   const { snap, command } = preparation;
   if (party.wallet !== 'snap' || party.partyId !== command.partyId) throw new AccessDenied();
   verifySignedHash(party.publicKey, snap.hash, signature);

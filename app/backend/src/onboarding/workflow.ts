@@ -21,6 +21,7 @@ import type { OperatorPools } from '../venue/pools.js';
 import {
   createApprovalRequiredError,
   createOperatorUnavailableError,
+  createPartyRequiredError,
   createReviewAuthorityChangedError,
   createStalePreparationError,
 } from './errors.js';
@@ -43,6 +44,27 @@ type IssuanceServices = Pick<OnboardingServices, 'db' | 'ledger' | 'log'>;
 export function requireApproval(row: store.OnboardingRow) {
   if (row.review_decision !== 'APPROVED' || !row.reviewed_by) throw createApprovalRequiredError();
   return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
+}
+
+/** The account's verified party and how it signs: with the registered Snap key, or through its CIP-0103 wallet. */
+export type VerifiedParty = Pick<PartyTopology, 'partyId'> &
+  ({ wallet: 'snap'; publicKey: string } | { wallet: 'cip103' });
+
+/** The trader's verified party while the venue's approval stands: a cleared or rejected review closes trading. */
+export async function requireVerifiedParty(db: Db, trader: Caller): Promise<VerifiedParty> {
+  const row = await store.selectOwnOnboarding(db, trader.account.id).executeTakeFirst();
+  if (!row) throw createPartyRequiredError();
+  requireApproval(row);
+  const partyId = store.getVerifiedPartyId(row);
+  if (!partyId) throw createPartyRequiredError();
+  return row.topology ? { wallet: 'snap', partyId, publicKey: row.topology.publicKey } : { wallet: 'cip103', partyId };
+}
+
+/** The account's party without the approval check, so a trader still sees and recovers their swaps after a review ends. */
+export async function requireAccountParty(db: Db, trader: Caller) {
+  const partyId = await loadAccountParty(db, trader.account.id);
+  if (!partyId) throw createPartyRequiredError();
+  return partyId;
 }
 
 /** Enables the trader's Ledger API user. A participant failure answers 503, which the trader can retry. */

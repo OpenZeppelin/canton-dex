@@ -10,11 +10,11 @@ import {
   createPoolCannotQuote,
   createRequestStore,
   createRequestWorkflow,
-  requireSigningParty,
+  requirePoolAccess,
   type RequestServices,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
-import { AccessDenied, HttpError } from '../platform/errors.js';
+import { HttpError } from '../platform/errors.js';
 import type { depositLedger } from './deposit-ledger.js';
 import { loadDepositRequestPage, saveDepositPreparation } from './store.js';
 
@@ -29,9 +29,7 @@ function createDepositServices({
   return {
     ...createRequestStore(db, 'deposit'),
     async requireQuote(trader, input, settlementDeadline) {
-      const party = await requireSigningParty(db, trader);
-      const pool = await ledger.findDepositPool(party.partyId, input.poolId);
-      if (!pool) throw new AccessDenied();
+      const { party, pool } = await requirePoolAccess(db, trader, input.poolId, ledger.findDepositPool);
       const result = calculateDepositQuote(input, pool);
       if (result.outcome === 'invalid-pool') throw createPoolCannotQuote('deposit');
       if (result.outcome === 'invalid-tolerance')

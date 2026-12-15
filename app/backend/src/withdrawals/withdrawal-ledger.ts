@@ -6,15 +6,15 @@ import {
   WithdrawalTerms,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
+import type { VerifiedParty } from '../onboarding/workflow.js';
 import {
   createHoldingMissing,
   createRequestHistory,
   requestLedger,
   type RequestPool,
-  type SigningParty,
 } from '../liquidity-requests/request-ledger.js';
 
-async function prepareWithdrawal(trader: Caller, party: SigningParty, pool: RequestPool, terms: WithdrawalTerms) {
+async function prepareWithdrawal(trader: Caller, party: VerifiedParty, pool: RequestPool, terms: WithdrawalTerms) {
   const command = await requestLedger.loadRequestCommand(party, pool);
   const lpInstrument = { admin: pool.lp.admin, id: pool.lp.id };
   // A linked wallet reads its party's LP holdings on its own participant and selects one before it submits.

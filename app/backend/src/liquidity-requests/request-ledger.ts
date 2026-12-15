@@ -20,6 +20,7 @@ import {
   type Transaction,
 } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
+import type { VerifiedParty } from '../onboarding/workflow.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import { loadPackages } from '../venue/packages.js';
@@ -37,10 +38,6 @@ export const createHoldingMissing = (kind: LiquidityRequestKind, amount: string,
   new HttpError(409, `This ${kind} needs one available holding of at least ${amount} ${instrumentId}`);
 
 type SnapCommand = Pick<LiquidityWalletCommand, 'partyId' | 'synchronizerId' | 'disclosedContracts'>;
-
-/** The trader's verified party, with the key that signs for a Snap wallet. */
-export type SigningParty = Pick<PartyTopology, 'partyId'> &
-  ({ wallet: 'snap'; publicKey: string } | { wallet: 'cip103' });
 
 /** Reads the grant, pool, configuration and reserves from the same snapshot with the DVV's rights. */
 async function findRequestPool(partyId: string, poolId: string) {
@@ -91,7 +88,7 @@ async function findRequestPool(partyId: string, poolId: string) {
 export type RequestPool = NonNullable<Awaited<ReturnType<typeof findRequestPool>>>;
 
 /** The trader's command on their grant, with the pool, configuration, grant and allocation factories disclosed. */
-async function loadRequestCommand(party: SigningParty, pool: RequestPool): Promise<LiquidityWalletCommand> {
+async function loadRequestCommand(party: VerifiedParty, pool: RequestPool): Promise<LiquidityWalletCommand> {
   const factories = await listTokenDisclosures(
     pool.dvv,
     getFactoryCids(pool.config, ['base', 'quote', 'lp'], ['allocationFactory']),

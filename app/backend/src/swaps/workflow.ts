@@ -1,8 +1,8 @@
 import * as api from '@canton-dex/shared';
 import { toDisclosedContract } from '../canton/helpers.js';
 import type { Caller } from '../iam/authentication.js';
-import { loadAccountParty } from '../iam/store.js';
-import { requestLedger, type RequestPool, type SigningParty } from '../liquidity-requests/request-ledger.js';
+import { requireAccountParty, type VerifiedParty } from '../onboarding/workflow.js';
+import { requestLedger, type RequestPool } from '../liquidity-requests/request-ledger.js';
 import {
   createRequestConflict,
   getCip103SubmissionDeadline,
@@ -10,7 +10,7 @@ import {
   listOperatorRequests,
   requireRequestPage,
   requireRunningPool,
-  requireSigningParty,
+  requirePoolAccess,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
@@ -39,12 +39,8 @@ export async function loadSwapSnapshot(db: Db, trader: Caller, poolId: string): 
   };
 }
 
-async function requireSwapPool(db: Db, trader: Caller, poolId: string) {
-  const party = await requireSigningParty(db, trader);
-  const pool = await requestLedger.findRequestPool(party.partyId, poolId);
-  if (!pool) throw new AccessDenied();
-  return { party, pool };
-}
+const requireSwapPool = (db: Db, trader: Caller, poolId: string) =>
+  requirePoolAccess(db, trader, poolId, requestLedger.findRequestPool);
 
 async function requirePoolForNewSwap(db: Db, trader: Caller, poolId: string) {
   const access = await requireSwapPool(db, trader, poolId);
@@ -52,7 +48,12 @@ async function requirePoolForNewSwap(db: Db, trader: Caller, poolId: string) {
   return access;
 }
 
-function requireSwapIntent(party: SigningParty, pool: RequestPool, grantCid: string, terms: api.LiquidityRequestTerms) {
+function requireSwapIntent(
+  party: VerifiedParty,
+  pool: RequestPool,
+  grantCid: string,
+  terms: api.LiquidityRequestTerms,
+) {
   if (pool.grant.contractId !== grantCid)
     throw new HttpError(409, 'Pool access changed. Review the swap again.', 'SWAP_REVIEW_CHANGED');
   return { partyId: party.partyId, grantCid, requestId: terms.requestId };
@@ -131,7 +132,7 @@ export async function submitSnapSwap(
   grantCid: string,
   { signature }: api.LiquidityRequestSubmission,
 ) {
-  const intent = { partyId: await requireOwnerParty(db, trader), grantCid, requestId };
+  const intent = { partyId: await requireAccountParty(db, trader), grantCid, requestId };
   const row = await store.findSwapPreparation(db, intent);
   if (!row) throw new NotFound();
   const { preparation } = row;
@@ -150,12 +151,6 @@ export async function submitSnapSwap(
   return result;
 }
 
-export async function requireOwnerParty(db: Db, trader: Caller) {
-  const partyId = await loadAccountParty(db, trader.account.id);
-  if (!partyId) throw new HttpError(409, 'Verify your party to see your swaps', 'PARTY_REQUIRED');
-  return partyId;
-}
-
 /**
  * The status of the trader's swap. A Snap swap expires with its preparation. A CIP-0103 wallet submits without the
  * venue, so its trader passes the settlement deadline, which only affects what that trader sees.
@@ -166,7 +161,7 @@ export async function reconcileSwapRequest(
   requestId: string,
   { grantCid, settlementDeadline }: api.SwapStatusQuery,
 ) {
-  const intent = { partyId: await requireOwnerParty(db, trader), grantCid, requestId };
+  const intent = { partyId: await requireAccountParty(db, trader), grantCid, requestId };
   const prepared = await store.findSwapPreparationStatus(db, intent);
   if (!prepared && settlementDeadline === undefined) throw new NotFound();
   return inspectSwap(db, intent, { prepared, settlementDeadline });
@@ -211,7 +206,7 @@ export async function listOwnSwapRequests(
   trader: Caller,
   query: api.SwapListQuery,
 ): Promise<api.OwnSwapRequestPage> {
-  const partyId = await requireOwnerParty(db, trader);
+  const partyId = await requireAccountParty(db, trader);
   return { ...requireRequestPage(await store.loadSwapRequestPage(db, { partyId }, query)), reportedAtMs: Date.now() };
 }
 

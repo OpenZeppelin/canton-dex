@@ -8,11 +8,12 @@ import { loadSynchronizerId } from '../venue/pools.js';
 import { syncSwapHistory } from './discovery.js';
 import { findOwnSwapLeg, saveRecoveryPreparation } from './store.js';
 import * as ledger from './swap-ledger.js';
-import { isPastSwapDeadline, requireOwnerParty } from './workflow.js';
+import { requireAccountParty } from '../onboarding/workflow.js';
+import { isPastSwapDeadline } from './workflow.js';
 
 /** The owner's leg, read again after a scan unless its withdrawal is known. Recovery needs no grant or onboarding. */
 async function requireOwnSwapLeg(db: Db, trader: Caller, query: api.SwapRecoveryQuery, fresh = false) {
-  const partyId = await requireOwnerParty(db, trader);
+  const partyId = await requireAccountParty(db, trader);
   const recorded = await findOwnSwapLeg(db, partyId, query);
   if (recorded?.settlementResult?.outcome === 'settled') throw new HttpError(409, 'This swap has already settled');
   if (recorded?.withdrawalUpdateId) return { ...recorded, history: undefined };

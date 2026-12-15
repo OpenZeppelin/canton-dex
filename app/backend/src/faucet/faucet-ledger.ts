@@ -23,6 +23,9 @@ import { requireList, requireObject, requireText, parseDecimal } from '../canton
 const WITHDRAW_CHOICE = 'TestTokenGrant_Withdraw';
 const ISSUE_GRANT_CHOICE = 'TestTokenFaucet_IssueGrant';
 
+/** A registered party with the key of the Snap wallet that signs for it. */
+type SnapParty = Pick<PartyTopology, 'partyId' | 'publicKey'>;
+
 /** An unclaimed grant or the receipt of a claimed one. */
 type Grant = FaucetClaim & Pick<Contract, 'contractId'>;
 
@@ -136,7 +139,7 @@ export const faucetLedger = {
    * disclosed, since the trader is not one of its stakeholders. Returns the transaction and the
    * base64 hash the wallet signs. The participant refuses the transaction after `expiresAt`.
    */
-  async prepareClaim(trader: Caller, party: PartyTopology, faucet: Faucet, grantCid: string, expiresAt: string) {
+  async prepareClaim(trader: Caller, party: SnapParty, faucet: Faucet, grantCid: string, expiresAt: string) {
     const claim = createExerciseCommand(faucet.templates.grant, grantCid, FAUCET_CLAIM_CHOICE, {});
     return prepareSubmission(
       createLedgerForCaller(ledgerApiUrl, trader.accessToken),
@@ -149,7 +152,7 @@ export const faucetLedger = {
   },
 
   /** Executes a prepared claim with the wallet's signature and waits for Canton to commit it. */
-  executeClaim(trader: Caller, party: PartyTopology, preparedTransaction: string, signature: string) {
+  executeClaim(trader: Caller, party: SnapParty, preparedTransaction: string, signature: string) {
     return executeSubmission(
       createLedgerForCaller(ledgerApiUrl, trader.accessToken),
       party,

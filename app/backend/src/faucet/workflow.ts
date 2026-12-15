@@ -8,14 +8,12 @@ import {
   type FaucetPreparation,
   type FaucetRequest,
   type FaucetSubmission,
-  type PartyTopology,
   type WalletFaucetGrant,
 } from '@canton-dex/shared';
 import { signingWindowMs } from '../canton/helpers.js';
 import type { Caller } from '../iam/authentication.js';
 import { verifySignedHash } from '../onboarding/party-topology.js';
-import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
-import { requireApproval } from '../onboarding/workflow.js';
+import { requireVerifiedParty } from '../onboarding/workflow.js';
 import type { Db } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import type { FaucetLedger } from './faucet-ledger.js';
@@ -31,31 +29,17 @@ export interface FaucetServices {
  */
 const preparations = new Map<string, FaucetPreparation>();
 
-const createPartyRequiredError = () =>
-  new HttpError(409, 'Register your party before using the faucet', 'PARTY_REQUIRED');
 const createFaucetMissingError = () =>
   new HttpError(409, 'This venue has no test-token faucet', 'FAUCET_NOT_CONFIGURED');
 
 /**
- * Returns the trader's onboarding and the party the venue verified for it, by registration or by Ping.
- * The venue's approval must still stand, so a cleared or rejected review closes the faucet.
+ * Returns the party the DEX registered for the trader, with the key of the Snap wallet that signs for it. A linked
+ * party has none: its CIP-0103 wallet prepares and submits the claim.
  */
-async function requireVerifiedParty(db: Db, trader: Caller) {
-  const row = await selectOwnOnboarding(db, trader.account.id).executeTakeFirst();
-  if (row) requireApproval(row);
-  const partyId = row && getVerifiedPartyId(row);
-  if (!row || !partyId) throw createPartyRequiredError();
-  return { row, partyId };
-}
-
-/**
- * Returns the party the DEX registered for the trader, with the wallet key that signs for it. A wallet-linked
- * party has none: its wallet prepares and submits the claim.
- */
-async function requireRegisteredParty(db: Db, trader: Caller): Promise<PartyTopology> {
-  const { row } = await requireVerifiedParty(db, trader);
-  if (!row.topology) throw new HttpError(409, 'Approve the claim with your Canton wallet', 'PARTY_REQUIRED');
-  return row.topology;
+async function requireRegisteredParty(db: Db, trader: Caller) {
+  const party = await requireVerifiedParty(db, trader);
+  if (party.wallet !== 'snap') throw new HttpError(409, 'Approve the claim in your CIP-0103 wallet', 'PARTY_REQUIRED');
+  return party;
 }
 
 /** Lists the instruments a trader can claim. The list is empty on a venue without a faucet. */
@@ -110,14 +94,8 @@ export async function prepareWalletGrant(
   trader: Caller,
   { amounts }: FaucetRequest,
 ): Promise<WalletFaucetGrant> {
-  const { row, partyId } = await requireVerifiedParty(db, trader);
-  const { faucet, grantId, grantCid } = await issueGrant(
-    ledger,
-    trader,
-    partyId,
-    amounts,
-    getPartyPath(row) === 'linked',
-  );
+  const { wallet, partyId } = await requireVerifiedParty(db, trader);
+  const { faucet, grantId, grantCid } = await issueGrant(ledger, trader, partyId, amounts, wallet === 'cip103');
   const { templateId, contractId, createdEventBlob } = faucet.rules;
   return {
     grantId,
@@ -161,8 +139,8 @@ export async function submitClaim(
  * read with the trader's own rights. A wallet-linked party is read by the venue, for its own instruments.
  */
 export async function listBalances({ db, ledger }: FaucetServices, trader: Caller): Promise<Balance[]> {
-  const { row, partyId } = await requireVerifiedParty(db, trader);
-  if (getPartyPath(row) === 'registered') return ledger.listBalances(trader, partyId);
+  const { wallet, partyId } = await requireVerifiedParty(db, trader);
+  if (wallet === 'snap') return ledger.listBalances(trader, partyId);
   const balances = await ledger.listLinkedBalances(partyId);
   if (!balances) throw createFaucetMissingError();
   return balances;
@@ -188,7 +166,7 @@ export async function listClaims(
   const faucet = await ledger.loadFaucet({
     trader,
     party: party.partyId,
-    ...(getPartyPath(party.row) === 'linked' && { isWalletLinked: true }),
+    ...(party.wallet === 'cip103' && { isWalletLinked: true }),
   });
   const ids = new Set(grantIds);
   return (faucet?.claims ?? [])

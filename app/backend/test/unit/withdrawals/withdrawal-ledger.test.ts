@@ -5,7 +5,7 @@ import * as ledger from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
 import { venueTemplates } from '../../venue-fixture.js';
 import type { Caller } from '../../../src/iam/authentication.js';
-import type { SigningParty } from '../../../src/liquidity-requests/request-ledger.js';
+import type { VerifiedParty } from '../../../src/onboarding/workflow.js';
 import { withdrawalLedger } from '../../../src/withdrawals/withdrawal-ledger.js';
 import * as fixture from '../../deposit-fixture.js';
 import { createFakeLedger } from '../../ledger-fixture.js';
@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-async function prepareWithdrawal(signer: SigningParty = party) {
+async function prepareWithdrawal(signer: VerifiedParty = party) {
   const pool = await withdrawalLedger.findWithdrawalPool(signer.partyId, fixture.depositPoolId);
   assert.isDefined(pool);
   return withdrawalLedger.prepareWithdrawal(trader, signer, pool, terms);

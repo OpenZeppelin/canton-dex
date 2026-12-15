@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { SwapAuthorization, SwapRequestPage } from '@canton-dex/shared';
 import { describe, expect, it, vi } from 'vitest';
-import * as liquidity from '../../../src/liquidity-requests/workflow.js';
+import * as onboarding from '../../../src/onboarding/workflow.js';
 import { depositPoolId as poolId } from '../../deposit-fixture.js';
 import { createSwapRequestRow, createSwapTerms, mockSwapVenue, pauseSwapPool } from '../../swap-fixture.js';
 import { createDelegated, hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
@@ -26,7 +26,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
   it('refuses new swap quotes and authorizations while paused', async () => {
     const subject = 'swap-paused';
     const partyId = 'paused-trader::participant';
-    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId });
+    vi.spyOn(onboarding, 'requireVerifiedParty').mockResolvedValue({ wallet: 'cip103', partyId });
     const { scan } = mockSwapVenue(partyId);
     await pauseSwapPool(app.db);
     const responses = [
@@ -39,7 +39,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
 
   it('discloses only the two token factories to a CIP-0103 wallet', async () => {
     const partyId = 'trader::participant';
-    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId });
+    vi.spyOn(onboarding, 'requireVerifiedParty').mockResolvedValue({ wallet: 'cip103', partyId });
     const { config } = mockSwapVenue(partyId);
     const factory = (allocationFactory: string) => ({ allocationFactory });
     config.value.factories = { base: factory('a'), quote: factory('b'), lp: factory('unused') };
