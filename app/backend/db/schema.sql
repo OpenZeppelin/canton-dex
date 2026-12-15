@@ -80,8 +80,17 @@ CREATE TABLE IF NOT EXISTS settlements (
 -- A settlements table that an older backend created lacks the swap columns and kind.
 ALTER TABLE settlements ADD COLUMN IF NOT EXISTS swap_input_allocation TEXT;
 ALTER TABLE settlements ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp();
-ALTER TABLE settlements DROP CONSTRAINT IF EXISTS settlements_kind_check;
-ALTER TABLE settlements ADD CONSTRAINT settlements_kind_check CHECK (kind IN ('deposit', 'withdrawal', 'swap'));
+-- Replaced only while it lacks 'swap', so a restart takes no exclusive lock on settlements.
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'settlements'::regclass AND conname = 'settlements_kind_check'
+          AND pg_get_constraintdef(oid) LIKE '%swap%'
+    ) THEN
+        ALTER TABLE settlements DROP CONSTRAINT IF EXISTS settlements_kind_check;
+        ALTER TABLE settlements ADD CONSTRAINT settlements_kind_check CHECK (kind IN ('deposit', 'withdrawal', 'swap'));
+    END IF;
+END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS settlements_open_pool
     ON settlements (pool_id) WHERE result IS NULL;
