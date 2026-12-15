@@ -23,8 +23,8 @@ function createWithdrawalFlow({
     prepare: withdrawalRequests.prepareWithdrawal,
     signSnap: (wallet, ...signing) => wallet.signWithdrawal(...signing),
     submit: withdrawalRequests.submitWithdrawal,
-    approveCip103: (wallet, preparation, reviewed, ...approval) =>
-      approveCip103LiquidityRequest(wallet, { kind: 'withdrawal', preparation, reviewed }, ...approval),
+    approveCip103: (wallet, preparation, reviewed, ...liquidityRequest) =>
+      approveCip103LiquidityRequest(wallet, { kind: 'withdrawal', preparation, reviewed }, ...liquidityRequest),
     reconcile: withdrawalRequests.reconcileWithdrawal,
     requoteCodes: ['WITHDRAWAL_REJECTED', 'WITHDRAWAL_QUOTE_CHANGED'],
   };
@@ -60,8 +60,8 @@ export function WithdrawTicket({
   const [reviewing, setReviewing] = useState(false);
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
-  const approval = useLiquidityRequest(client, createWithdrawalFlow(client), poolId, onFinished);
-  const { pendingId, recorded } = approval;
+  const liquidityRequest = useLiquidityRequest(client, createWithdrawalFlow(client), poolId, onFinished);
+  const { pendingId, recorded } = liquidityRequest;
   const recordedId = recorded?.requestId;
   const position = positionRead.outcome === 'current' ? positionRead.position : undefined;
   // Known only while the last read is current, so neither Max nor the limit uses a stale position.
@@ -75,7 +75,8 @@ export function WithdrawTicket({
   // A request needs a known balance: an amount checked only for its form could exceed it.
   const valid = isWellFormed && lpAvailable !== undefined && !exceedsAvailable;
   const needsQuote = canWithdraw && valid && !pendingId && !recordedId && !reviewing;
-  const canSign = canWithdraw && approval.canSign && (!approval.needsKeyIndex || keyIndex !== undefined);
+  const canAuthorize =
+    canWithdraw && liquidityRequest.canAuthorize && (!liquidityRequest.needsKeyIndex || keyIndex !== undefined);
 
   useEffect(() => {
     if (!needsQuote) return;
@@ -105,7 +106,7 @@ export function WithdrawTicket({
     setReviewing(false);
     setQuote(undefined);
     setQuoteError(undefined);
-    approval.reset();
+    liquidityRequest.reset();
   }
 
   const payouts =
@@ -124,7 +125,7 @@ export function WithdrawTicket({
           If Canton records no withdrawal by the settlement deadline, the request expires and you can review a new
           quote.
         </p>
-        <LoadingButton loading={approval.pending} onClick={() => void approval.perform()}>
+        <LoadingButton loading={liquidityRequest.pending} onClick={() => void liquidityRequest.checkStatus()}>
           Check status
         </LoadingButton>
       </>
@@ -137,7 +138,7 @@ export function WithdrawTicket({
           <summary className="cursor-pointer">Request reference</summary>
           <code className="break-all text-xs">{recorded.requestId}</code>
         </details>
-        {!approval.following && (
+        {!liquidityRequest.following && (
           <Button
             variant="outline"
             onClick={() => {
@@ -159,7 +160,7 @@ export function WithdrawTicket({
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canSign) void approval.perform(quote, keyIndex);
+          if (canAuthorize) void liquidityRequest.authorize(quote, keyIndex);
         }}
       >
         <DefinitionList
@@ -171,19 +172,19 @@ export function WithdrawTicket({
             ['Settlement deadline', <LocalTime key="deadline" time={quote.settlementDeadline} />],
           ]}
         />
-        {approval.needsKeyIndex && (
-          <SnapKeyIndexField value={keyIndexText} disabled={approval.pending} onChange={setKeyIndexText} />
+        {liquidityRequest.needsKeyIndex && (
+          <SnapKeyIndexField value={keyIndexText} disabled={liquidityRequest.pending} onChange={setKeyIndexText} />
         )}
-        {canWithdraw && !approval.canSign && !approval.requiresQuote && (
+        {canWithdraw && !liquidityRequest.canAuthorize && !liquidityRequest.requiresQuote && (
           <p className="pool-caption">Connect the wallet for your verified party to sign.</p>
         )}
-        <LoadingButton type="submit" loading={approval.pending} disabled={!canSign}>
+        <LoadingButton type="submit" loading={liquidityRequest.pending} disabled={!canAuthorize}>
           Sign withdrawal request
         </LoadingButton>
         <Button
           type="button"
           variant="outline"
-          disabled={approval.pending}
+          disabled={liquidityRequest.pending}
           onClick={() => {
             editTerms(() => undefined);
           }}
@@ -209,7 +210,7 @@ export function WithdrawTicket({
               type="button"
               variant="ghost"
               size="sm"
-              disabled={!position || approval.pending}
+              disabled={!position || liquidityRequest.pending}
               onClick={() => {
                 editTerms(() => {
                   if (position) setLpAmount(position.lpAvailable);
@@ -225,7 +226,7 @@ export function WithdrawTicket({
             inputMode="decimal"
             placeholder="0.00"
             className="liquidity-amount-input"
-            disabled={approval.pending}
+            disabled={liquidityRequest.pending}
             aria-invalid={invalid}
             aria-describedby={invalid ? `${inputId}-error` : undefined}
             onChange={(event) => {
@@ -245,7 +246,7 @@ export function WithdrawTicket({
         </div>
         <TolerancePicker
           toleranceBps={toleranceBps}
-          disabled={approval.pending}
+          disabled={liquidityRequest.pending}
           onChange={(preset) => {
             editTerms(() => {
               setToleranceBps(preset);
@@ -270,8 +271,8 @@ export function WithdrawTicket({
         {title}
       </h2>
       {panel}
-      <ErrorBanner error={quoteError ?? approval.error} title="Withdrawal request failed" size="compact" />
-      <ErrorBanner error={approval.followError} title="Could not check the request" size="compact" />
+      <ErrorBanner error={quoteError ?? liquidityRequest.error} title="Withdrawal request failed" size="compact" />
+      <ErrorBanner error={liquidityRequest.followError} title="Could not check the request" size="compact" />
     </>
   );
 }

@@ -20,8 +20,8 @@ function createDepositFlow({ depositRequests }: DexClient): LiquidityRequestFlow
     prepare: depositRequests.prepareDeposit,
     signSnap: (wallet, ...signing) => wallet.signDeposit(...signing),
     submit: depositRequests.submitDeposit,
-    approveCip103: (wallet, preparation, reviewed, ...approval) =>
-      approveCip103LiquidityRequest(wallet, { kind: 'deposit', preparation, reviewed }, ...approval),
+    approveCip103: (wallet, preparation, reviewed, ...liquidityRequest) =>
+      approveCip103LiquidityRequest(wallet, { kind: 'deposit', preparation, reviewed }, ...liquidityRequest),
     reconcile: depositRequests.reconcileDeposit,
     requoteCodes: ['DEPOSIT_REJECTED', 'DEPOSIT_QUOTE_CHANGED'],
   };
@@ -52,14 +52,15 @@ export function DepositTicket({
   const [reviewing, setReviewing] = useState(false);
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
-  const approval = useLiquidityRequest(client, createDepositFlow(client), poolId, onFinished);
-  const { pendingId, recorded } = approval;
+  const liquidityRequest = useLiquidityRequest(client, createDepositFlow(client), poolId, onFinished);
+  const { pendingId, recorded } = liquidityRequest;
   const recordedId = recorded?.requestId;
   const amount = input.amount.trim();
   const validAmount =
     isPositiveDecimal(amount) && isQuantized(amount, input.side === 'base' ? baseDecimals : quoteDecimals);
   const needsQuote = canDeposit && validAmount && !pendingId && !recordedId && !reviewing;
-  const canSign = canDeposit && approval.canSign && (!approval.needsKeyIndex || keyIndex !== undefined);
+  const canAuthorize =
+    canDeposit && liquidityRequest.canAuthorize && (!liquidityRequest.needsKeyIndex || keyIndex !== undefined);
 
   useEffect(() => {
     if (!needsQuote) return;
@@ -90,7 +91,7 @@ export function DepositTicket({
     setReviewing(false);
     setQuote(undefined);
     setQuoteError(undefined);
-    approval.reset();
+    liquidityRequest.reset();
   }
 
   function editAmount(name: keyof typeof amounts, value: string) {
@@ -115,7 +116,7 @@ export function DepositTicket({
         <p className="pool-caption">
           If Canton records no deposit by the settlement deadline, the request expires and you can review a new quote.
         </p>
-        <LoadingButton loading={approval.pending} onClick={() => void approval.perform()}>
+        <LoadingButton loading={liquidityRequest.pending} onClick={() => void liquidityRequest.checkStatus()}>
           Check status
         </LoadingButton>
       </>
@@ -128,7 +129,7 @@ export function DepositTicket({
           <summary className="cursor-pointer">Request reference</summary>
           <code className="break-all text-xs">{recorded.requestId}</code>
         </details>
-        {!approval.following && (
+        {!liquidityRequest.following && (
           <Button
             variant="outline"
             onClick={() => {
@@ -148,7 +149,7 @@ export function DepositTicket({
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canSign) void approval.perform(quote, keyIndex);
+          if (canAuthorize) void liquidityRequest.authorize(quote, keyIndex);
         }}
       >
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 text-sm tabular-nums [&>dt]:text-muted-foreground [&>dd]:wrap-anywhere [&>dd]:text-right [&>dd]:font-medium">
@@ -169,16 +170,16 @@ export function DepositTicket({
             <LocalTime time={quote.settlementDeadline} />
           </dd>
         </dl>
-        {approval.needsKeyIndex && (
-          <SnapKeyIndexField value={keyIndexText} disabled={approval.pending} onChange={setKeyIndexText} />
+        {liquidityRequest.needsKeyIndex && (
+          <SnapKeyIndexField value={keyIndexText} disabled={liquidityRequest.pending} onChange={setKeyIndexText} />
         )}
-        {canDeposit && !approval.canSign && !approval.requiresQuote && (
+        {canDeposit && !liquidityRequest.canAuthorize && !liquidityRequest.requiresQuote && (
           <p className="pool-caption">Connect the wallet for your verified party to sign.</p>
         )}
-        <LoadingButton type="submit" loading={approval.pending} disabled={!canSign}>
+        <LoadingButton type="submit" loading={liquidityRequest.pending} disabled={!canAuthorize}>
           Sign deposit request
         </LoadingButton>
-        <Button type="button" variant="outline" disabled={approval.pending} onClick={onEditAmounts}>
+        <Button type="button" variant="outline" disabled={liquidityRequest.pending} onClick={onEditAmounts}>
           Edit amounts
         </Button>
       </form>
@@ -207,7 +208,7 @@ export function DepositTicket({
                   inputMode="decimal"
                   placeholder="0.00"
                   className="liquidity-amount-input"
-                  disabled={approval.pending}
+                  disabled={liquidityRequest.pending}
                   aria-invalid={invalid}
                   aria-describedby={invalid ? `${id}-error` : undefined}
                   onChange={(event) => {
@@ -230,7 +231,7 @@ export function DepositTicket({
         )}
         <TolerancePicker
           toleranceBps={toleranceBps}
-          disabled={approval.pending}
+          disabled={liquidityRequest.pending}
           onChange={(preset) => {
             onEditAmounts();
             setToleranceBps(preset);
@@ -253,8 +254,8 @@ export function DepositTicket({
         {title}
       </h2>
       {panel}
-      <ErrorBanner error={quoteError ?? approval.error} title="Deposit request failed" size="compact" />
-      <ErrorBanner error={approval.followError} title="Could not check the request" size="compact" />
+      <ErrorBanner error={quoteError ?? liquidityRequest.error} title="Deposit request failed" size="compact" />
+      <ErrorBanner error={liquidityRequest.followError} title="Could not check the request" size="compact" />
     </>
   );
 }

@@ -38,17 +38,17 @@ const PARTY_CHECK_INTERVAL_MS = 5_000;
 /**
  * The CIP-0103 wallet received the request, the venue received the Snap signature, or the answer never came back.
  */
-type Submission = 'wallet' | 'venue' | 'unknown';
+type RecoveryDestination = 'wallet' | 'venue' | 'unknown';
 
-const submissionNotes: Record<Submission, string> = {
+const destinationNotes: Record<RecoveryDestination, string> = {
   wallet: 'Your wallet was asked to withdraw the allocation.',
   venue: 'The venue received your signed withdrawal.',
   unknown: 'Your signed withdrawal may have reached Canton.',
 };
 
-type RecoveryProgress = { attempt: symbol } & (
+type RecoveryProgress = { token: symbol } & (
   | { outcome: 'signing' | 'confirmed' | 'unconfirmed'; error?: never }
-  | { outcome: 'pending'; source: Submission; error?: Error }
+  | { outcome: 'pending'; destination: RecoveryDestination; error?: Error }
   | { outcome: 'rejected'; error: Error }
 );
 type Recoveries = Partial<Record<SwapLeg, RecoveryProgress>>;
@@ -99,7 +99,7 @@ function useRecoveryEvidence(
   const search = getSwapSearch(swap);
   useEffect(() => {
     if (progress?.outcome !== 'pending') return;
-    const { attempt } = progress;
+    const { token } = progress;
     const controller = new AbortController();
     let nextCheck: ReturnType<typeof setTimeout>;
     const timeout = setTimeout(() => {
@@ -109,7 +109,7 @@ function useRecoveryEvidence(
     function finish(outcome: 'confirmed' | 'unconfirmed') {
       if (controller.signal.aborted) return;
       controller.abort();
-      setRecoveries((current) => (current[leg] === progress ? { ...current, [leg]: { attempt, outcome } } : current));
+      setRecoveries((current) => (current[leg] === progress ? { ...current, [leg]: { token, outcome } } : current));
     }
 
     async function checkRecovery() {
@@ -175,29 +175,29 @@ function SwapActivityItem({
   // swap, so the recovery needs no pool grant or onboarding.
   const recovery = useAction(async (leg: SwapLeg) => {
     if (!session && !wallet) return;
-    const attempt = Symbol();
+    const token = Symbol();
     function updateRecovery(progress: RecoveryProgress) {
       setRecoveries((current) => {
         const previous = current[leg];
         if (
-          previous?.attempt !== attempt ||
+          previous?.token !== token ||
           previous.outcome === 'confirmed' ||
           previous.outcome === 'rejected' ||
-          (progress.outcome === 'pending' && progress.source === 'wallet' && previous.outcome !== 'signing')
+          (progress.outcome === 'pending' && progress.destination === 'wallet' && previous.outcome !== 'signing')
         )
           return current;
         return { ...current, [leg]: progress };
       });
     }
-    function markPending(source: Submission, error?: Error) {
-      updateRecovery({ attempt, outcome: 'pending', source, ...(error && { error }) });
+    function markPending(destination: RecoveryDestination, error?: Error) {
+      updateRecovery({ token, outcome: 'pending', destination, ...(error && { error }) });
       focusShownElement(heading.current);
     }
     const verifyCurrentWallet = () => {
       verify('The wallet connection changed. Try the withdrawal again.');
     };
     setRecovering(leg);
-    setRecoveries((current) => ({ ...current, [leg]: { attempt, outcome: 'signing' } }));
+    setRecoveries((current) => ({ ...current, [leg]: { token, outcome: 'signing' } }));
     if (session) {
       if (keyIndex === undefined) return;
       const preparation = await client.swaps.prepareSwapRecovery(swap.inputAllocation, leg);
@@ -213,7 +213,7 @@ function SwapActivityItem({
       if (result.outcome === 'expired')
         throw new Error('The withdrawal expired before Canton recorded it. Withdraw the allocation again.');
       if (result.outcome === 'confirmed') {
-        updateRecovery({ attempt, outcome: 'confirmed' });
+        updateRecovery({ token, outcome: 'confirmed' });
         focusShownElement(heading.current);
       } else markPending('venue');
       return;
@@ -223,7 +223,7 @@ function SwapActivityItem({
       const allocation = await client.swaps.loadSwapRecovery(swap.inputAllocation, leg);
       verifyCurrentWallet();
       await approveCip103SwapRecovery(wallet, allocation, shown, leg, shown.partyId, (error) => {
-        if (isUserRejection(error)) updateRecovery({ attempt, outcome: 'rejected', error });
+        if (isUserRejection(error)) updateRecovery({ token, outcome: 'rejected', error });
         else markPending('unknown', error);
       });
     });
@@ -313,7 +313,7 @@ function SwapActivityItem({
               </span>
               {!done && progress?.outcome === 'pending' && (
                 <p className="pool-caption basis-full">
-                  {submissionNotes[progress.source]} This list shows the change when Canton records it.
+                  {destinationNotes[progress.destination]} This list shows the change when Canton records it.
                 </p>
               )}
               {!done && progress?.outcome === 'unconfirmed' && (

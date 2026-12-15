@@ -42,6 +42,9 @@ export interface LiquidityRequestFlow<Q, P extends PreparedRequest> {
   requoteCodes: ProblemCode[];
 }
 
+/** What the ticket knows of its request: the venue's status, or that the trader must review a new quote. */
+type RequestState = LiquidityRequestStatus | { outcome: 'requote' };
+
 /** How often a ticket checks a recorded request until its result is final. */
 export const RESULT_POLL_MS = 2_000;
 
@@ -72,16 +75,18 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
   const { session, wallet, isMounted, verify, withReservation } = useWalletAttempt();
   const { kind } = flow;
   const pendingKey = JSON.stringify([`${kind}-request`, identity, poolId]);
-  const [status, setStatus] = useState<LiquidityRequestStatus | { outcome: 'requote' } | undefined>(() => {
+  const [status, setStatus] = useState<RequestState | undefined>(() => {
     const requestId = sessionStorage.getItem(pendingKey);
     return requestId ? { outcome: 'pending', requestId } : undefined;
   });
   const [lateFailure, setLateFailure] = useState<Error>();
   const requiresQuote = status?.outcome === 'expired' || status?.outcome === 'requote';
-  const attemptId = useRef<string>(undefined);
+  const nextRequestId = useRef<string>(undefined);
+
+  const isPendingSaved = (requestId: string) => sessionStorage.getItem(pendingKey) === requestId;
 
   function clearPendingRequest(requestId: string) {
-    if (sessionStorage.getItem(pendingKey) === requestId) sessionStorage.removeItem(pendingKey);
+    if (isPendingSaved(requestId)) sessionStorage.removeItem(pendingKey);
   }
 
   /** Forgets a request that a definite refusal proves did not reach Canton, also after the trader left the pool. */
@@ -110,7 +115,7 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
     // A request discarded while the check ran stays discarded.
     const reconcileRequest = (id: string) =>
       flow.reconcile(id).then((next) => {
-        if (next.outcome !== 'pending' || sessionStorage.getItem(pendingKey) === id) return saveRequestStatus(next);
+        if (next.outcome !== 'pending' || isPendingSaved(id)) return saveRequestStatus(next);
       });
     if (pendingId) return reconcileRequest(pendingId);
     if (!quote || requiresQuote || (!session && !wallet)) return;
@@ -118,14 +123,14 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
       verify(`The wallet connection changed. Review the ${kind} again.`);
     };
 
-    const requestId = (attemptId.current ??= crypto.randomUUID());
+    const requestId = (nextRequestId.current ??= crypto.randomUUID());
     const markPending = () => {
       verifyCurrentWallet();
       saveRequestStatus({ outcome: 'pending', requestId });
     };
     // The wallet can report a failure after the approval returned. Only a rejection proves that nothing was submitted.
     const onLateFailure = (reason: Error) => {
-      if (sessionStorage.getItem(pendingKey) !== requestId) return;
+      if (!isPendingSaved(requestId)) return;
       if (isUserRejection(reason)) discardRequest(requestId);
       if (isMounted()) setLateFailure(reason);
     };
@@ -143,7 +148,7 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
         }
         if (preparation.wallet === 'snap') {
           const snap = requireSnapParty(onboarding, session, 'Connect the Snap wallet for your verified party.');
-          attemptId.current = undefined;
+          nextRequestId.current = undefined;
           const signed = await flow.signSnap(snap.session.wallet, preparation, quote, partyId, keyIndex);
           verifySnapFingerprint(signed.fingerprint, snap.party.publicKeyFingerprint, keyIndex);
           markPending();
@@ -155,14 +160,14 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
         return true;
       } catch (cause) {
         const requote = cause instanceof DexClientError && cause.hasCode(...flow.requoteCodes);
-        const marked = sessionStorage.getItem(pendingKey) === requestId;
+        const marked = isPendingSaved(requestId);
         if (requote || (marked && wallet && isUserRejection(cause))) {
           discardRequest(requestId);
           if (requote && isMounted()) setStatus({ outcome: 'requote' });
           throw cause;
         }
         if (!isMounted()) throw cause;
-        if (session && cause instanceof WalletError && cause.kind === 'rejected') attemptId.current = requestId;
+        if (session && cause instanceof WalletError && cause.kind === 'rejected') nextRequestId.current = requestId;
         if (marked && (await reconcileRequest(requestId)) === 'confirmed') return false;
         throw cause;
       }
@@ -211,17 +216,19 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
   }, [finishedId, onFinished]);
 
   return {
-    ...action,
+    pending: action.pending,
     error: action.error ?? lateFailure,
     followError,
     following: Boolean(followedId),
     pendingId,
     recorded,
     requiresQuote,
-    canSign: Boolean(!requiresQuote && (session || wallet)),
+    canAuthorize: Boolean(!requiresQuote && (session || wallet)),
     needsKeyIndex: Boolean(session),
+    authorize: (quote: Q, keyIndex = 0) => action.perform(quote, keyIndex),
+    checkStatus: () => action.perform(),
     reset() {
-      attemptId.current = undefined;
+      nextRequestId.current = undefined;
       setStatus(undefined);
       setLateFailure(undefined);
       action.clearError();

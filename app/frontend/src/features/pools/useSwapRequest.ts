@@ -16,7 +16,7 @@ type ReviewedSwap = Omit<SwapTerms, 'requestId'>;
  * A swap that the wallet may have submitted. Session storage keeps no amounts, only what the venue checks it by. The
  * venue reports a CIP-0103 swap expired only from its settlement deadline.
  */
-interface SwapIntent {
+interface SwapReference {
   requestId: string;
   grantCid: string;
   settlementDeadline: string;
@@ -26,17 +26,17 @@ interface SwapIntent {
  * The venue's status of a swap the wallet may have submitted: `pending` until Canton records it (`confirmed`) or the
  * ledger passes its deadline without it (`expired`). While it is pending, the trader must not authorize it again.
  */
-type SwapIntentStatus = { outcome: SwapRequestStatus['outcome']; intent: SwapIntent };
+type SwapStatus = { outcome: SwapRequestStatus['outcome']; reference: SwapReference };
 
-/** One authorization of a review, with its clock and the Snap key to use for signing. */
-interface SwapAttempt {
+/** One authorization of a review: the wallet signs or approves it on this clock, a Snap with this key. */
+interface ReviewSigning {
   reviewed: ReviewedSwap;
   isReviewCurrent: () => boolean;
   getVenueTimeMs: () => number;
   keyIndex: number;
 }
 
-function parseSwapIntent(text: string | null): SwapIntent | undefined {
+function parseSwapReference(text: string | null): SwapReference | undefined {
   try {
     const value: unknown = JSON.parse(text ?? 'null');
     if (
@@ -62,82 +62,82 @@ function parseSwapIntent(text: string | null): SwapIntent | undefined {
  * marked pending in session storage before it can reach the ledger, so a reload or a later visit asks the venue for its
  * status instead of asking the wallet again.
  */
-export function useSwapAuthorization(client: DexClient, poolId: string) {
+export function useSwapRequest(client: DexClient, poolId: string) {
   const { identity } = useWalletConnection();
   const { session, wallet, isMounted, verify, withReservation } = useWalletAttempt();
-  const intentKey = JSON.stringify(['swap-request', identity, poolId]);
-  const [status, setStatus] = useState<SwapIntentStatus | undefined>(() => {
-    const intent = parseSwapIntent(sessionStorage.getItem(intentKey));
-    return intent && { outcome: 'pending', intent };
+  const pendingKey = JSON.stringify(['swap-request', identity, poolId]);
+  const [status, setStatus] = useState<SwapStatus | undefined>(() => {
+    const reference = parseSwapReference(sessionStorage.getItem(pendingKey));
+    return reference && { outcome: 'pending', reference };
   });
   const [lateFailure, setLateFailure] = useState<Error>();
 
-  const isIntentSaved = (requestId: string) =>
-    parseSwapIntent(sessionStorage.getItem(intentKey))?.requestId === requestId;
+  const isPendingSaved = (requestId: string) =>
+    parseSwapReference(sessionStorage.getItem(pendingKey))?.requestId === requestId;
 
-  function clearIntent(requestId: string) {
-    if (isIntentSaved(requestId)) sessionStorage.removeItem(intentKey);
+  function clearPendingRequest(requestId: string) {
+    if (isPendingSaved(requestId)) sessionStorage.removeItem(pendingKey);
   }
 
-  /** Forgets an attempt that cannot reach the ledger. */
-  function discardIntent(requestId: string) {
-    clearIntent(requestId);
+  /** Forgets a request that cannot reach the ledger. */
+  function discardRequest(requestId: string) {
+    clearPendingRequest(requestId);
     if (isMounted())
       setStatus((current) =>
-        current?.outcome === 'pending' && current.intent.requestId === requestId ? undefined : current,
+        current?.outcome === 'pending' && current.reference.requestId === requestId ? undefined : current,
       );
   }
 
-  function applyStatus(intent: SwapIntent, { outcome }: SwapRequestStatus) {
-    if (outcome === 'pending') sessionStorage.setItem(intentKey, JSON.stringify(intent));
-    else clearIntent(intent.requestId);
-    if (isMounted()) setStatus({ outcome, intent });
+  function saveRequestStatus(reference: SwapReference, { outcome }: SwapRequestStatus) {
+    if (outcome === 'pending') sessionStorage.setItem(pendingKey, JSON.stringify(reference));
+    else clearPendingRequest(reference.requestId);
+    if (isMounted()) setStatus({ outcome, reference });
   }
 
-  async function checkIntent(intent: SwapIntent) {
-    const { requestId, grantCid, settlementDeadline } = intent;
+  async function reconcileRequest(reference: SwapReference) {
+    const { requestId, grantCid, settlementDeadline } = reference;
     const query = { grantCid, settlementDeadline };
     const result = await client.swaps.reconcileSwapRequest(requestId, query).catch((cause: unknown) => {
-      if (isIntentSaved(requestId)) throw cause;
+      if (isPendingSaved(requestId)) throw cause;
     });
-    if (!isIntentSaved(requestId)) discardIntent(requestId);
-    else if (result) applyStatus(intent, result);
+    if (!isPendingSaved(requestId)) discardRequest(requestId);
+    else if (result) saveRequestStatus(reference, result);
   }
 
-  const pendingIntent = status?.outcome === 'pending' ? status.intent : undefined;
-  const action = useAction(async (attempt?: SwapAttempt) => {
+  const pendingReference = status?.outcome === 'pending' ? status.reference : undefined;
+  const action = useAction(async (signing?: ReviewSigning) => {
     setLateFailure(undefined);
-    if (pendingIntent) return checkIntent(pendingIntent);
-    if (!attempt || (!session && !wallet) || status) return;
-    const { reviewed, isReviewCurrent, getVenueTimeMs, keyIndex } = attempt;
+    if (pendingReference) return reconcileRequest(pendingReference);
+    if (!signing || (!session && !wallet) || status) return;
+    const { reviewed, isReviewCurrent, getVenueTimeMs, keyIndex } = signing;
 
-    function verifyAttempt() {
+    function verifySigning() {
       verify('The wallet connection changed. Review the swap again.');
       if (!isReviewCurrent()) throw new Error('The review of this swap is no longer valid. Review the swap again.');
     }
 
-    // A new ID for every attempt, so an attempt that may have reached the ledger is never sent again.
+    // A new ID for every signing, so a request that may have reached the ledger is never sent again.
     const requestId = crypto.randomUUID();
     // The wallet can report a failure after the approval returned. Only a rejection proves that nothing was submitted.
     const onLateFailure = (reason: Error) => {
-      if (!isIntentSaved(requestId)) return;
-      if (isUserRejection(reason)) discardIntent(requestId);
+      if (!isPendingSaved(requestId)) return;
+      if (isUserRejection(reason)) discardRequest(requestId);
       if (isMounted()) setLateFailure(reason);
     };
     await withReservation(async () => {
       try {
         const onboarding = await client.onboarding.loadOwnOnboarding();
-        verifyAttempt();
+        verifySigning();
         const partyId = onboarding?.verifiedPartyId;
         if (!partyId) throw new Error('Your account needs a verified party to authorize a swap.');
         const authorization = await client.swaps.loadSwapAuthorization(poolId);
-        verifyAttempt();
+        verifySigning();
         const grantCid = authorization.command.grantContractId;
-        const intent = { requestId, grantCid, settlementDeadline: reviewed.settlementDeadline };
+        const reference = { requestId, grantCid, settlementDeadline: reviewed.settlementDeadline };
         // The last check before the swap can reach the ledger. A refresh can withdraw the review at any time.
         const markPending = () => {
-          verifyAttempt();
-          applyStatus(intent, { requestId, outcome: 'pending' });
+          verifySigning();
+          saveRequestStatus(reference, { requestId, outcome: 'pending' });
         };
 
         if (authorization.wallet === 'snap') {
@@ -145,9 +145,9 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
           const { session: snap, party } = requireSnapParty(onboarding, session, snapMessage);
           const input = { poolId, grantCid, terms: { requestId, ...reviewed } };
           const preparation = await client.swaps.prepareSnapSwap(requestId, input);
-          verifyAttempt();
+          verifySigning();
           if (preparation.outcome !== 'prepared') {
-            applyStatus(intent, preparation);
+            saveRequestStatus(reference, preparation);
             return;
           }
           const { signature, fingerprint } = await snap.wallet.signSwap(
@@ -155,7 +155,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
             input,
             partyId,
             keyIndex,
-            verifyAttempt,
+            verifySigning,
             getVenueTimeMs,
           );
           verifySnapFingerprint(fingerprint, party.publicKeyFingerprint, keyIndex);
@@ -163,10 +163,10 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
           const submitted = await client.swaps
             .submitSnapSwap(requestId, grantCid, { signature })
             .catch((cause: unknown) => {
-              if (isRejectedSignature(cause)) discardIntent(requestId);
+              if (isRejectedSignature(cause)) discardRequest(requestId);
               throw cause;
             });
-          applyStatus(intent, submitted);
+          saveRequestStatus(reference, submitted);
           return;
         }
 
@@ -180,9 +180,9 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
           onLateFailure,
           getVenueTimeMs,
         );
-        if (isMounted()) await checkIntent(intent);
+        if (isMounted()) await reconcileRequest(reference);
       } catch (cause) {
-        if (isUserRejection(cause)) discardIntent(requestId);
+        if (isUserRejection(cause)) discardRequest(requestId);
         throw cause;
       }
     });
@@ -198,7 +198,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
     authorize: (reviewed: ReviewedSwap, isReviewCurrent: () => boolean, keyIndex = 0, getVenueTimeMs: () => number) =>
       action.perform({ reviewed, isReviewCurrent, keyIndex, getVenueTimeMs }),
     checkStatus: () => action.perform(),
-    /** Closes a finished attempt. */
+    /** Closes a finished request. */
     reset() {
       if (status?.outcome === 'pending') return;
       setStatus(undefined);
