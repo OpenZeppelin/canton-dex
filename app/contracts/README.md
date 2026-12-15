@@ -236,8 +236,9 @@ data-dependencies:
 - Factory cids in a proposal or a configuration update are exercised by the DVV through
   `PublicFetch` and checked against the instrument admin, nothing more; the DVV's tooling
   verifies they are the known registries' contracts before signing.
-- `PoolProposal_Withdraw` leaves the seed locked until its deadline; only `PoolProposal_Reject`
-  returns it at once.
+- `PoolProposal_Reject` and `PoolProposal_Withdraw` both leave the seed locked until its deadline.
+  Rejection exercises no seed allocation, because the admins that would vouch for the allocations
+  are named by the proposal itself; the provider recovers the seed with `Allocation_Withdraw`.
 - The DVV's external signing keys are not bound by the pool choices; the consortium's confirmation
   threshold and its commitment to use them only for the listed transactions are the control.
 - Pause exists only in the backend: a batch submitted while paused settles.

@@ -25,7 +25,7 @@ Stores the proposed settings, the seed and the factory reference.
 | Choice | Controller | Action |
 | --- | --- | --- |
 | **`PoolProposal_Accept`** | `dvv` | Consumes the proposal, checks its factory, the three registries' factories and the seed's deadline, creates `Pool` and `PoolConfig`, settles the seed into the pool account, and creates the funded `PoolState` and the seed's `LiquidityReceipt` (`LiquiditySeeded`), all atomically. Takes the reserve registries' issuer arguments (`seedArgs`) and returns the four contract ids. |
-| **`PoolProposal_Reject`** | `dvv` | Consumes the proposal and cancels the two seed allocations as executor with reason `rejected`, returning the seed. |
+| **`PoolProposal_Reject`** | `dvv` | Consumes the proposal and touches nothing else: the seed stays locked until its deadline, when the provider recovers it. Exercising the seed allocations would run their implementations with `dvv`'s authority. |
 | **`PoolProposal_Withdraw`** | `venueOperator` | Consumes the proposal; the seed stays locked until its deadline. |
 
 Tests: `test_acceptance_seeds_and_locks_pool`, `test_proposal_checks_settings_and_seed`, `test_acceptance_checks_factory_tokens_deadline`, `test_rejection_returns_seed_withdrawal_keeps_it`, `test_seed_locked_by_any_party`, `test_pending_proposal_rejected_after_handover`.

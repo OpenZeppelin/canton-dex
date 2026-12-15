@@ -3,6 +3,8 @@
 module PoolCreation where
 
 import DA.Assert ((===), (=/=))
+import DA.Either (isRight)
+import DA.Optional (isNone)
 import DA.Time (addRelTime, minutes)
 import Daml.Script
 import Errors
@@ -126,36 +128,36 @@ test_acceptance_checks_factory_tokens_deadline = script do
   setTime (laterBy shortSeed.terms.settlementDeadline)
   submitFailsWith (deadlineError shortSeed.terms.settlementDeadline) (acceptAs parties) $ exerciseCmd expiring acceptArgs
 
-  -- Archiving the factory blocks acceptance; rejection still returns the seed.
+  -- Archiving the factory blocks acceptance; rejection still ends the proposal, and the seed
+  -- stays locked until its deadline.
   proposal <- propose venue settings seed
   submit parties.dvv $ archiveCmd venue.factoryCid
   submitMustFail (acceptAs parties) $ exerciseCmd proposal acceptArgs
-  submit parties.dvv $ exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
-  assertAllocationsGone seed.provider (seedAllocations seed)
+  submit parties.dvv $ exerciseCmd proposal PoolProposal_Reject
+  queryContractId parties.dvv proposal >>= (=== None)
+  assertAllocationsPending seed.provider (seedAllocations seed)
 
--- | Rejecting a proposal returns the seed at once; withdrawing it leaves the seed locked until its deadline; the operator cannot take it.
--- Verifies INV-24, INV-31, INV-32, INV-58, INV-66. Rejection returns the seed at once; withdrawal leaves it locked until its deadline, after
--- which the provider recovers it directly. The operator's cancel cannot reach a seed.
-test_rejection_returns_seed_withdrawal_keeps_it : Script ()
-test_rejection_returns_seed_withdrawal_keeps_it = script do
+-- | Rejecting or withdrawing a proposal leaves the seed locked until its deadline, after which the provider recovers it; the operator cannot take it.
+-- Verifies INV-24, INV-31, INV-32, INV-58, INV-66. Neither rejection nor withdrawal touches the seed: rejection
+-- exercises no seed allocation, so no allocation implementation runs with the DVV's authority. After the deadline
+-- the provider recovers the seed directly. The operator's cancel cannot reach a seed.
+test_rejection_and_withdrawal_leave_seed_until_deadline : Script ()
+test_rejection_and_withdrawal_leave_seed_until_deadline = script do
   (venue, settings, seed) <- creationFixture ()
   let parties = venue.parties
-  -- A proposal the operator wrote by hand with other terms cannot return the seed: the
-  -- allocations are bound to the terms the provider signed.
+  -- Rejecting never touches the seed: a proposal the operator wrote by hand with other terms is
+  -- discarded and the provider's allocations stay locked.
   let alteredSeed = seed with terms = (seed.terms with baseAmount = 101.0)
   mismatched <- submit parties.venueOperator $ createCmd PoolProposal with
     factoryCid = venue.factoryCid; venueOperator = parties.venueOperator; settings; seed = alteredSeed
-  submitFailsWith eAllocationSettlementMismatch (actAs parties.dvv) $
-    exerciseCmd mismatched PoolProposal_Reject with cancelArgs = emptyArgs
+  submit parties.dvv $ exerciseCmd mismatched PoolProposal_Reject
   assertAllocationsPending seed.provider (seedAllocations seed)
 
   rejected <- propose venue settings seed
-  submitFailsAuthorization (actAs parties.venueOperator) $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
-  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
+  submitFailsAuthorization (actAs parties.venueOperator) $ exerciseCmd rejected PoolProposal_Reject
+  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject
   queryContractId parties.venueOperator rejected >>= (=== None)
-  assertAllocationsGone seed.provider (seedAllocations seed)
-  availableBalance seed.provider settings.baseToken.instrument >>= (=== 100.0)
-  availableBalance seed.provider settings.quoteToken.instrument >>= (=== 200.0)
+  assertAllocationsPending seed.provider (seedAllocations seed)
 
   -- A seed binds the factory, not a pool, so the operator's cancel on any pool cannot reach it.
   f <- poolFixture venue 10.0 10.0
@@ -173,6 +175,10 @@ test_rejection_returns_seed_withdrawal_keeps_it = script do
   recoverDirectly f freshSeed.provider (seedAllocations freshSeed)
   availableBalance freshSeed.provider settings.baseToken.instrument >>= (=== 100.0)
   availableBalance freshSeed.provider settings.quoteToken.instrument >>= (=== 200.0)
+  -- The rejected seed, whose deadline is earlier, is recovered the same way.
+  recoverDirectly f seed.provider (seedAllocations seed)
+  availableBalance seed.provider settings.baseToken.instrument >>= (=== 100.0)
+  availableBalance seed.provider settings.quoteToken.instrument >>= (=== 200.0)
 
 -- | Anyone, the operator or the DVV included, may provide a seed.
 -- Verifies INV-16, INV-24. Any party may lock the seed, the operator and the DVV included: acceptance is the DVV's own
@@ -193,11 +199,13 @@ test_seed_locked_by_any_party = script do
   availableBalance parties.venueOperator pool.lpToken.instrument >>= (=== 0.0)
   availableBalance parties.venueOperator settings.baseToken.instrument >>= (=== 0.0)
 
-  -- The DVV's own seed is proposed like any other and returns on rejection.
+  -- The DVV's own seed is proposed like any other; after a rejection it returns at its deadline.
   dvvSeed <- seedBy parties settings venue.factoryCid parties.dvv terms
   rejected <- propose venue settings dvvSeed
-  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
-  assertAllocationsGone parties.dvv (seedAllocations dvvSeed)
+  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject
+  assertAllocationsPending parties.dvv (seedAllocations dvvSeed)
+  setTime (laterBy terms.settlementDeadline)
+  recoverDirectly (PoolFixture with venue; parties; pool = contracts; poolValue = pool) parties.dvv (seedAllocations dvvSeed)
   availableBalance parties.dvv settings.baseToken.instrument >>= (=== 100.0)
   availableBalance parties.dvv settings.quoteToken.instrument >>= (=== 200.0)
 
@@ -214,3 +222,27 @@ test_duplicate_pool_id_not_prevented_on_ledger = script do
   Some b <- queryContractId venue.parties.dvv second.poolCid
   first.poolCid =/= second.poolCid
   (a.lpToken, a.account) === (b.lpToken, b.account)
+
+-- | The DVV can reject a proposal whose seed the provider has already recovered (finding M-05).
+-- After the seed's deadline its provider may recover the seed directly, as CIP-0112 allows, and
+-- acceptance is past its deadline; rejection, which touches no seed allocation, still removes the
+-- proposal.
+test_rejection_survives_recovered_seed : Script ()
+test_rejection_survives_recovered_seed = script do
+  (venue, settings, seed) <- creationFixture ()
+  let parties = venue.parties
+  -- A pool of the venue, only for the registries' disclosures the recovery needs.
+  f <- poolFixture venue 10.0 10.0
+  proposal <- propose venue settings seed
+
+  -- The deadline passes and the provider takes the base seed allocation back.
+  setTime (laterBy seed.terms.settlementDeadline)
+  recoverDirectly f seed.provider [seed.baseAllocation]
+
+  -- The DVV rejects the dead proposal.
+  rejection <- trySubmit (actAs parties.dvv) $ exerciseCmd proposal PoolProposal_Reject
+  remaining <- queryContractId parties.dvv proposal
+  assertMsg ("M-05: after the provider recovered one seed allocation, the DVV's rejection "
+      <> either (\e -> "failed: " <> show e) (const "succeeded") rejection
+      <> "; the proposal is " <> (if isNone remaining then "gone" else "still on the ledger"))
+    (isRight rejection && isNone remaining)

@@ -28,7 +28,8 @@ explicit disclosures.
 | Command | Disclose | Read as |
 |---|---|---|
 | `PoolFactory_ProposePool` | the two reserve registries' rules contracts | `dvv`, which fetches the seed allocations as their executor |
-| `PoolProposal_Accept`, `PoolProposal_Reject` | the reserve registries' rules contracts | the reserve registrars, for the registries' factories |
+| `PoolProposal_Accept` | the reserve registries' rules contracts | the reserve registrars, for the registries' factories |
+| `PoolProposal_Reject` | nothing | nothing; the rejection reads no other contract |
 | `PoolAccess_Request*` | the three registries' rules, `Pool`, `PoolConfig` | the trader alone |
 | `VenueDelegation_Settle*` | the three registries' rules, `Pool`, `PoolConfig`, the two reserve holdings of the cited `PoolState` | `dvv`, for the traders' allocations and the registries' locked holdings |
 | `VenueDelegation_CancelRequest` | the three registries' rules, `Pool`, `PoolConfig` | `dvv` |
@@ -104,8 +105,8 @@ Update the pair when the registry replaces the factory.
   allocation, into whose metadata the pool inserts the code under `cancelReasonKey`.
 - A swap cites exactly its input and its receipt; a deposit or withdrawal may cite any of its
   three allocations that are still pending.
-- `Rejected` is refused here; the seed returns only through `PoolProposal_Reject` or the
-  provider's own `Allocation_Withdraw` after the deadline.
+- `Rejected` is refused here; a seed returns only through the provider's own
+  `Allocation_Withdraw` after its deadline.
 - A cancel needs the trader's node to confirm. When it does not, the trader withdraws after the
   deadline without any venue contract.
 

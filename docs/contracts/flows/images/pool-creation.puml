@@ -60,9 +60,9 @@ else (dvv decision)
     :Exercise **PoolProposal_Reject**
     on **PoolProposal**;
     |DEX\nContracts · on-ledger|
-    :Archive **PoolProposal**;
-    :Cancel the two seed allocations as executor
-    with reason "rejected": the seed returns;
+    :Archive **PoolProposal**
+    without touching the seed:
+    it returns at its deadline;
     stop
   endif
 endif
