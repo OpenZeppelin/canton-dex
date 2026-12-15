@@ -13,7 +13,7 @@ import {
   type ReviewDecision,
   type WalletUser,
 } from '@canton-dex/shared';
-import type { Account, Caller } from '../iam/authentication.js';
+import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound, REQUEST_FAILED_MESSAGE } from '../platform/errors.js';
@@ -152,8 +152,8 @@ async function admitOrReopenReview(
 
 export async function challengeParty(
   services: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   { partyId }: PartyChallengeRequest,
 ): Promise<PartyChallenge> {
   const { db, ledger } = services;
@@ -193,8 +193,8 @@ export async function challengeParty(
 
 export async function confirmPartyChallenge(
   services: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   preparationId: string,
 ): Promise<Onboarding> {
   const { db, ledger } = services;
@@ -227,8 +227,8 @@ export async function confirmPartyChallenge(
 
 export async function discardPartyChallenge(
   { db, ledger }: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   preparationId: string,
 ): Promise<Onboarding> {
   const accountId = trader.account.id;
@@ -241,8 +241,8 @@ export async function discardPartyChallenge(
 
 export async function retryIssuance(
   services: IssuanceServices,
-  id: string,
   trader: Pick<Caller, 'account'>,
+  id: string,
 ): Promise<Onboarding> {
   const { reload, row } = await requireApprovedOnboarding(services.db, trader.account.id, id);
   if (row.party_status !== 'CONFIRMED')
@@ -269,7 +269,7 @@ function warnUnresolved(log: OnboardingServices['log'], onboardingId: string, op
 /** Saves one application for a trader without a verified party. A second application conflicts. */
 export async function submitApplication(
   { db }: OnboardingServices,
-  trader: Account,
+  { account: trader }: Caller,
   application: OnboardingApplication,
 ): Promise<Onboarding> {
   if (new Set(application.documents.map((document) => document.id)).size !== application.documents.length) {
@@ -294,8 +294,8 @@ export async function listOnboardings(services: OnboardingServices, operator: Ca
  */
 export async function reviewOnboarding(
   services: OnboardingServices,
-  id: string,
   caller: Caller,
+  id: string,
   decision: ReviewDecision,
 ): Promise<Onboarding> {
   const { db } = services;
@@ -340,8 +340,8 @@ export async function reviewOnboarding(
 /** Creates the topology for the approved name and wallet key. An unsigned preparation expires in ten minutes. */
 export async function prepareParty(
   services: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   publicKey: string,
 ): Promise<Onboarding> {
   const { db, parties, log } = services;
@@ -388,8 +388,8 @@ function requireApprovedPreparation(row: store.OnboardingRow, submission: PartyS
 /** Saves the wallet's signature and resumes registration and pool issuance. A retry may reuse the saved signature. */
 export async function submitParty(
   services: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   submission: PartySubmission,
 ): Promise<Onboarding> {
   const { db } = services;
