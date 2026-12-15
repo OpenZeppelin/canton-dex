@@ -387,7 +387,7 @@ export class WalletNotifications {
 }
 
 /** Both wallet transports emit txChanged for all transactions, including intermediate states. */
-export function createPingReply(
+export function createApprovalReply(
   commandId: string,
   signal: AbortSignal,
   { resolve, reject }: WalletReply<undefined>,

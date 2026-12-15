@@ -121,7 +121,7 @@ it('drops the session and its listeners when the wallet account or network chang
   expect(connection.getSnapshot()).toBe(snapshot);
 });
 
-it('keeps a handed-over Canton wallet through account refreshes and drops it only when it disconnects', () => {
+it('keeps a handed-over CIP-0103 wallet through account refreshes and drops it only when it disconnects', () => {
   const connection = createWalletConnection('trader');
   const wallet = createFakeCip103Wallet();
   connection.adoptCip103Wallet(wallet);
@@ -137,7 +137,7 @@ it('keeps a handed-over Canton wallet through account refreshes and drops it onl
   expect(wallet.dispose).toHaveBeenCalledOnce();
 });
 
-it('explains a disconnection for which the Canton wallet gives no reason', () => {
+it('explains a disconnection for which the CIP-0103 wallet gives no reason', () => {
   const connection = createWalletConnection('trader');
   const wallet = createFakeCip103Wallet();
   connection.adoptCip103Wallet(wallet);

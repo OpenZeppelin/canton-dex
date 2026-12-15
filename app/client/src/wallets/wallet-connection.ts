@@ -21,7 +21,7 @@ export interface WalletConnectionState {
 export type WalletConnection = ReturnType<typeof createWalletConnection>;
 
 /** What the trader sees for each wallet kind. */
-export const walletLabels = { snap: 'MetaMask + Canton Snap', cip103: 'Canton wallet (CIP-0103)' } as const;
+export const walletLabels = { snap: 'MetaMask + Canton Snap', cip103: 'CIP-0103 wallet' } as const;
 
 /** Holds one wallet for one signed-in trader at a time: the MetaMask Canton Snap or a CIP-0103 wallet. */
 export function createWalletConnection(

@@ -55,7 +55,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const action = useAction(async () => {
     if (!partyId) return;
     if (grant || (wallet && !prep)) {
-      if (!wallet) throw new Error('Reconnect your Canton wallet to continue.');
+      if (!wallet) throw new Error('Reconnect your CIP-0103 wallet to continue.');
       if (!grant) {
         const prepared = await client.faucet.prepareWalletGrant({ amounts });
         if (isCurrent()) {
@@ -75,7 +75,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
           const accounts = await wallet.listAccounts();
           if (!isCurrent()) return false;
           if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
-            throw new Error('Select your registered party in the wallet. Set it as primary in the Wallet Gateway.');
+            throw new Error('Select your verified party in the wallet. Set it as primary in the Wallet Gateway.');
           setRequestedGrantId(grant.grantId);
           saveActivityReference(identity, { kind: 'claim', id: grant.grantId });
           await wallet.approveTransaction(
@@ -197,7 +197,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
           )}
           {partyId && !session && !wallet && <p>Connect your wallet in the navigation bar.</p>}
           {partyId && !party && session && (
-            <p>Disconnect MetaMask and connect the Canton wallet for your registered party.</p>
+            <p>Disconnect MetaMask and connect the CIP-0103 wallet for your verified party.</p>
           )}
           {review && (
             <div className="claim-review">

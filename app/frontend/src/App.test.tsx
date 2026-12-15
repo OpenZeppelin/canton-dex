@@ -566,7 +566,7 @@ it('quotes the edited side and shows the exact amounts and limits before prepari
   expect(screen.getByText('100.5 cUSDC')).toBeDefined();
   expect(screen.getByText('3.25 LP')).toBeDefined();
   expect(screen.getByText('3.23375 LP')).toBeDefined();
-  expect(screen.getByText('50 bps (0.5%)')).toBeDefined();
+  expect(within(screen.getByRole('form', { name: 'Review deposit' })).getByText('0.5%')).toBeDefined();
   expect(client.depositRequests.prepareDeposit).not.toHaveBeenCalled();
 
   await clickButton('Edit amounts');
@@ -575,12 +575,9 @@ it('quotes the edited side and shows the exact amounts and limits before prepari
   await screen.findByDisplayValue('100.5');
   client.depositRequests.quoteDeposit.mockRejectedValue(new Error('Quote unavailable'));
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '120' } });
-  fireEvent.change(screen.getByRole('textbox', { name: 'Maximum slippage (bps)' }), { target: { value: '100' } });
-  expect(screen.getByRole('textbox', { name: 'Maximum slippage (bps)' }).getAttribute('aria-describedby')).toBe(
-    screen.getByText('100 bps (1%)').id,
-  );
-  fireEvent.focus(screen.getByRole('button', { name: 'About basis points' }));
-  expect((await screen.findByRole('tooltip')).textContent).toContain('100 bps is 1%');
+  const amounts = within(screen.getByRole('form', { name: 'Amounts' }));
+  fireEvent.click(amounts.getByRole('button', { name: '1%' }));
+  expect(amounts.getByRole('button', { name: '1%' }).getAttribute('aria-pressed')).toBe('true');
   await screen.findByText('Quote unavailable');
   expect(client.depositRequests.quoteDeposit.mock.lastCall?.[0]).toEqual({
     poolId: bitcoinPool.poolId,
