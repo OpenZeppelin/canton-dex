@@ -124,9 +124,10 @@ export function saveRecoveryPreparation(
     .executeTakeFirst();
 }
 
-export function isSwapSettlementDeferred(reason: string) {
-  return ['BelowMinOut', 'OutputNotPositive', 'OutputOffCurve'].includes(reason);
-}
+/** The pool's skip reasons that a later pool state can clear, so the venue retries the swap. */
+export const DEFERRED_SWAP_SKIPS = ['BelowMinOut', 'OutputNotPositive', 'OutputOffCurve'];
+
+export const isSwapSettlementDeferred = (reason: string) => DEFERRED_SWAP_SKIPS.includes(reason);
 
 function toSwapSettlement(
   commandId: string | null,

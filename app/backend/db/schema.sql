@@ -83,6 +83,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS settlements_open_pool
 CREATE INDEX IF NOT EXISTS settlements_pool_latest
     ON settlements (pool_id, created_at DESC, command_id DESC);
 
+CREATE INDEX IF NOT EXISTS settlements_swap_input
+    ON settlements (swap_input_allocation) WHERE swap_input_allocation IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS deposit_requests (
     id UUID PRIMARY KEY,
     trader_account_id UUID NOT NULL REFERENCES accounts(id),

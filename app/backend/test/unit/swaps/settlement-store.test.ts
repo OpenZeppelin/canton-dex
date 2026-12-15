@@ -207,6 +207,47 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect(findSwapGrantRejection).toHaveBeenCalledWith('dvv', 1, 'access');
   });
 
+  async function deferAll(count: number) {
+    const waiting = [];
+    for (let offset = 1; offset <= count; offset++) waiting.push(await recordSwap(offset));
+    await checkpoint(count);
+    loadState.mockResolvedValue({ stateCid: 'state', configCid: 'config' });
+    for (const inputAllocation of waiting)
+      expect((await poll(deferred('state')))?.requests[0]?.inputAllocation).toBe(inputAllocation);
+    return waiting;
+  }
+
+  it('reads the pool once per pass and skips the waiting swaps without a ledger read each', async () => {
+    await deferAll(3);
+    const next = await recordSwap(4);
+    await checkpoint(4);
+    loadState.mockClear();
+    vi.mocked(findSwapGrantRejection).mockClear();
+
+    expect((await poll(settled))?.requests[0]).toMatchObject({ inputAllocation: next, cancelReason: null });
+    expect(loadState).toHaveBeenCalledOnce();
+    expect(findSwapGrantRejection).not.toHaveBeenCalled();
+  });
+
+  it('settles a swap until its signed deadline instead of cancelling it within the ledger time tolerance', async () => {
+    const inputAllocation = await recordSwap(1, 0, new Date(Date.now() + 30_000).toISOString());
+    await checkpoint(1);
+    expect((await poll(settled))?.requests[0]).toMatchObject({ inputAllocation, cancelReason: null });
+  });
+
+  it('checks one waiting grant per idle pass and returns the revoked one in turn', async () => {
+    const [, revoked] = await deferAll(2);
+    const rejection = { outcome: 'grant-archived', contractId: 'access', ledgerOffset: 101 } as const;
+    vi.mocked(findSwapGrantRejection).mockReset();
+    vi.mocked(findSwapGrantRejection).mockImplementation((_dvv, offset) =>
+      Promise.resolve(offset === 2 ? rejection : undefined),
+    );
+
+    const attempts = [await poll(returned), await poll(returned)].filter(Boolean);
+    expect(attempts).toMatchObject([{ requests: [{ inputAllocation: revoked, cancelReason: 'Access' }] }]);
+    expect(findSwapGrantRejection).toHaveBeenCalledTimes(2);
+  });
+
   it('resumes the original command after a restart and an observed withdrawal', async () => {
     const inputAllocation = await recordSwap(1);
     await checkpoint(1);

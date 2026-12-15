@@ -1,6 +1,5 @@
 import type { CancelReason } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
-import { ledgerTimeToleranceMs } from '../canton/helpers.js';
 import type { Db, SwapSettlementResult } from '../platform/database.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
 import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
@@ -13,9 +12,35 @@ import {
   swapSettlementLedger,
   type SwapSettlementRequest,
 } from './settlement-ledger.js';
-import { decodeText, isSwapSettlementDeferred, loadSwapHistoryCursor } from './store.js';
+import { decodeText, DEFERRED_SWAP_SKIPS, isSwapSettlementDeferred, loadSwapHistoryCursor } from './store.js';
 
 const MAX_DEFERRED_PRICES = 3;
+
+/** Per pool, the last waiting swap whose grant an idle pass checked, so the checks go through the queue in turn. */
+const grantChecks = new Map<string, { ledgerOffset: string; nodeId: number }>();
+
+type PoolState = Awaited<ReturnType<typeof loadSwapSettlementState>>;
+
+const isDeadlineReached = (now: string) =>
+  sql<boolean>`(r.terms->>'settlementDeadline')::timestamptz <= ${now}::timestamptz`;
+
+/** The distinct pool states and configurations at which the pool skipped the swap. */
+const countDeferredPrices = sql<number>`(
+  select count(distinct (s.result->>'stateCid', s.result->>'configCid'))::integer from settlements as s
+  where s.swap_input_allocation = r.input_allocation and s.result->>'outcome' = 'skipped'
+)`;
+
+/** A deferred swap waits while the pool keeps the state and configuration that skipped it, below the price limit. */
+function isWaiting({ stateCid, configCid }: PoolState, now: string) {
+  return sql<boolean>`coalesce(
+    attempt.result->>'outcome' = 'skipped'
+    and attempt.result->>'reason' in (${sql.join(DEFERRED_SWAP_SKIPS)})
+    and (attempt.result->>'stateCid', attempt.result->>'configCid') = (${stateCid}, ${configCid})
+    and not ${isDeadlineReached(now)}
+    and ${countDeferredPrices} < ${MAX_DEFERRED_PRICES},
+    false
+  )`;
+}
 
 function selectSettlementQueue(db: Db) {
   return db
@@ -42,90 +67,56 @@ function selectSettlementQueue(db: Db) {
     );
 }
 
-function selectSwapSettlement(db: Db, poolId: string) {
-  const deadlineThreshold = new Date(Date.now() + ledgerTimeToleranceMs).toISOString();
-  return (
-    selectSettlementQueue(db)
-      .where('r.pool_id', '=', poolId)
-      .select([
-        'r.pool_id as poolId',
-        'r.input_allocation as inputAllocation',
-        'r.output_allocation as outputAllocation',
-        'r.trader_party as partyId',
-        'r.grant_id as grantCid',
-        'r.terms',
-        'r.swap_id as swapId',
-        'r.cancel_reason as cancelReason',
-        'r.ledger_offset as ledgerOffset',
-        'r.node_id as nodeId',
-        sql<boolean>`(r.terms->>'settlementDeadline')::timestamptz <= ${deadlineThreshold}::timestamptz`.as(
-          'deadlineReached',
-        ),
-        'attempt.result',
-        'running.command_id as commandId',
-        'running.operator_party as operator',
-        'running.begin_offset as beginOffset',
-      ])
-      // Cancellation leaves the pool state alone, so an expired swap can return ahead of a deferred head.
-      .orderBy('deadlineReached', 'desc')
-      .orderBy('r.ledger_offset')
-      .orderBy('r.node_id')
-      .limit(1)
-  );
+/** The pool's queue: an open attempt, else expired swaps first, then Canton order. `current` leaves out waiting swaps. */
+function selectSwapSettlement(db: Db, poolId: string, current?: PoolState) {
+  const now = new Date().toISOString();
+  const queue = selectSettlementQueue(db)
+    .where('r.pool_id', '=', poolId)
+    .select([
+      'r.pool_id as poolId',
+      'r.input_allocation as inputAllocation',
+      'r.output_allocation as outputAllocation',
+      'r.trader_party as partyId',
+      'r.grant_id as grantCid',
+      'r.terms',
+      'r.swap_id as swapId',
+      'r.cancel_reason as cancelReason',
+      'r.ledger_offset as ledgerOffset',
+      'r.node_id as nodeId',
+      // The pool skips a settlement at or after the deadline, so the venue cancels from then on, not earlier.
+      isDeadlineReached(now).as('deadlineReached'),
+      countDeferredPrices.as('deferredPrices'),
+      'attempt.result',
+      'running.command_id as commandId',
+      'running.operator_party as operator',
+      'running.begin_offset as beginOffset',
+    ])
+    // Cancellation leaves the pool state alone, so an expired swap can return ahead of a deferred head.
+    .orderBy('deadlineReached', 'desc')
+    .orderBy('r.ledger_offset')
+    .orderBy('r.node_id')
+    .limit(1);
+  return current ? queue.where((eb) => eb.not(isWaiting(current, now))) : queue;
 }
 
 type QueuedSwap = InferResult<ReturnType<typeof selectSwapSettlement>>[number];
 
-async function chooseSwapSettlement(
-  db: Db,
-  row: QueuedSwap,
-  operator: string,
-  dvv: string,
-): Promise<CancelReason | 'settle' | 'defer'> {
-  if (row.deadlineReached) return 'Deadline';
-  const { result } = row;
+const isDeferredSkip = ({ result, deadlineReached }: QueuedSwap) =>
+  !deadlineReached && result?.outcome === 'skipped' && isSwapSettlementDeferred(result.reason);
+
+/** What a queued swap gets next. A deferred swap reaches this only once the pool changed or it hit the price limit. */
+function chooseSwapSettlement({ deadlineReached, result, deferredPrices }: QueuedSwap): CancelReason | 'settle' {
+  if (deadlineReached) return 'Deadline';
   if (!result) return 'settle';
   if (result.outcome === 'grant-archived' || result.outcome === 'grant-inactive') return 'Access';
   if (result.outcome !== 'skipped') throw new Error('Invalid result in the swap settlement queue');
   if (result.reason === 'AccessMismatch') return 'Access';
   if (result.reason === 'Expired') return 'Deadline';
   if (!isSwapSettlementDeferred(result.reason)) return 'Terms';
-
-  const { states } = await db
-    .selectFrom('settlements')
-    .where('swap_input_allocation', '=', row.inputAllocation)
-    .where(sql<string>`result->>'outcome'`, '=', 'skipped')
-    .select(sql<number>`count(distinct (result->>'stateCid', result->>'configCid'))::integer`.as('states'))
-    .executeTakeFirstOrThrow();
-  if (states >= MAX_DEFERRED_PRICES) return 'Limit';
-  const { stateCid, configCid } = await loadSwapSettlementState(row.poolId, operator);
-  if (stateCid !== result.stateCid || configCid !== result.configCid) return 'settle';
-  return (await findSwapGrantRejection(dvv, Number(row.ledgerOffset), row.grantCid)) ? 'Access' : 'defer';
+  return deferredPrices >= MAX_DEFERRED_PRICES ? 'Limit' : 'settle';
 }
 
-async function findNextSettlement(db: Db, poolId: string) {
-  const queue = selectSwapSettlement(db, poolId);
-  let row = await queue.executeTakeFirst();
-  if (!row) return;
-  const operator = row.operator ?? (await swapSettlementLedger.loadOperator());
-  let { cancelReason } = row;
-  if (row.commandId === null) {
-    const dvv = await loadVenueDvv(operator);
-    if (!dvv) return;
-    const offset = await loadSwapHistoryCursor(db, dvv);
-    for (;;) {
-      if (Number(row.ledgerOffset) > offset) return;
-      const decision = await chooseSwapSettlement(db, row, operator, dvv);
-      if (decision !== 'defer') {
-        cancelReason = decision === 'settle' ? null : decision;
-        break;
-      }
-      row = await queue
-        .where(sql<boolean>`(r.ledger_offset, r.node_id) > (${row.ledgerOffset}, ${row.nodeId})`)
-        .executeTakeFirst();
-      if (!row) return;
-    }
-  }
+function toSwapSettlement(poolId: string, operator: string, row: QueuedSwap, cancelReason: CancelReason | null) {
   const { commandId, beginOffset, partyId, grantCid, inputAllocation, outputAllocation, swapId, terms } = row;
   return {
     commandId,
@@ -144,6 +135,50 @@ async function findNextSettlement(db: Db, poolId: string) {
       },
     ],
   };
+}
+
+/**
+ * Checks the grant of one waiting swap per idle pass, in queue order, so a revoked grant returns the funds before the
+ * pool changes, without a ledger read per waiting swap.
+ */
+async function findRevokedWaitingSwap(db: Db, poolId: string, operator: string, dvv: string, current: PoolState) {
+  const now = new Date().toISOString();
+  const waiting = selectSwapSettlement(db, poolId).where(isWaiting(current, now));
+  const previous = grantChecks.get(poolId);
+  const row =
+    (previous &&
+      (await waiting
+        .where(sql<boolean>`(r.ledger_offset, r.node_id) > (${previous.ledgerOffset}, ${previous.nodeId})`)
+        .executeTakeFirst())) ??
+    (await waiting.executeTakeFirst());
+  if (!row) {
+    grantChecks.delete(poolId);
+    return;
+  }
+  grantChecks.set(poolId, { ledgerOffset: row.ledgerOffset, nodeId: row.nodeId });
+  if (await findSwapGrantRejection(dvv, Number(row.ledgerOffset), row.grantCid))
+    return toSwapSettlement(poolId, operator, row, 'Access');
+}
+
+/**
+ * The open attempt, or the next swap to settle or cancel once discovery has passed it. One pool read per pass: the
+ * queue then leaves out the deferred swaps the current state still holds back.
+ */
+async function findNextSettlement(db: Db, poolId: string) {
+  const head = await selectSwapSettlement(db, poolId).executeTakeFirst();
+  if (!head) return;
+  const operator = head.operator ?? (await swapSettlementLedger.loadOperator());
+  if (head.commandId !== null) return toSwapSettlement(poolId, operator, head, head.cancelReason);
+  const dvv = await loadVenueDvv(operator);
+  if (!dvv) return;
+  const offset = await loadSwapHistoryCursor(db, dvv);
+  const current = isDeferredSkip(head) ? await loadSwapSettlementState(poolId, operator) : undefined;
+  const row = current ? await selectSwapSettlement(db, poolId, current).executeTakeFirst() : head;
+  if (row && Number(row.ledgerOffset) <= offset) {
+    const decision = chooseSwapSettlement(row);
+    return toSwapSettlement(poolId, operator, row, decision === 'settle' ? null : decision);
+  }
+  if (current) return findRevokedWaitingSwap(db, poolId, operator, dvv, current);
 }
 
 async function insertSwapSettlement(db: Db, attempt: SettlementAttempt<SwapSettlementRequest>) {
