@@ -9,6 +9,7 @@ import {
 } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
+import { sendNullableJson } from '../platform/helpers.js';
 import {
   challengeParty,
   confirmPartyChallenge,
@@ -35,7 +36,7 @@ interface OnboardingRoute {
 export function registerOnboardingRoutes(app: FastifyInstance, services: OnboardingServices): void {
   /** Sends the literal JSON body `null` before the trader has applied. */
   app.get('/v1/onboardings/mine', { config: trader }, async (request, reply) =>
-    reply.type('application/json').send(JSON.stringify(await loadOwnOnboarding(services, requireCaller(request)))),
+    sendNullableJson(reply, await loadOwnOnboarding(services, requireCaller(request))),
   );
 
   app.post('/v1/onboardings/mine/wallet-user', { config: trader }, (request) =>

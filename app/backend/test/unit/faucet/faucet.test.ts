@@ -166,7 +166,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
       ['an unknown field', { grantId: randomUUID(), signature: 'c2lnbmF0dXJl', signedBy: 'key' }],
     ])('rejects a submission with %s', async (_case, body) => {
       const response = await request('faucet-validation', 'POST', '/v1/faucet/claims/submit', body);
-      expect(response.statusCode).toBe(400);
+      expect([response.statusCode, response.headers['cache-control']]).toEqual([400, 'no-store']);
       expect(response.json()).toMatchObject({ code: 'INVALID_REQUEST' });
     });
 
@@ -449,7 +449,9 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     const signer = await registerSigner('receipt-holder');
     const grantId = randomUUID();
     const requestClaim = () => request('receipt-holder', 'GET', '/v1/faucet/claims/' + grantId);
-    expect((await requestClaim()).json()).toBeNull();
+    const missing = await requestClaim();
+    expect([missing.json(), missing.headers['cache-control']]).toEqual([null, 'no-store']);
+    expect((await request('receipt-holder', 'GET', '/v1/faucet/claims/%20')).statusCode).toBe(400);
     recordClaim(grantId);
     expect((await requestClaim()).json()).toEqual({ grantId, amounts });
     const recipient = faucet.loadFaucet.mock.lastCall?.[0];

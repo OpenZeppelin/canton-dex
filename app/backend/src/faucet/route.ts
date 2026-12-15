@@ -1,6 +1,7 @@
-import { FaucetClaimLookup, FaucetRequest, FaucetSubmission } from '@canton-dex/shared';
+import { FaucetClaimLookup, FaucetClaimPath, FaucetRequest, FaucetSubmission } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
+import { sendNullableJson } from '../platform/helpers.js';
 import {
   listInstruments,
   prepareWalletGrant,
@@ -38,10 +39,11 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
     (request) => submitClaim(services, requireCaller(request), request.body),
   );
 
-  app.get<{ Params: { id: string } }>('/v1/faucet/claims/:id', { config: trader }, async (request, reply) =>
-    reply
-      .type('application/json')
-      .send(JSON.stringify(await loadClaim(services, requireCaller(request), request.params.id))),
+  app.get<{ Params: FaucetClaimPath }>(
+    '/v1/faucet/claims/:id',
+    { config: trader, schema: { params: FaucetClaimPath } },
+    async (request, reply) =>
+      sendNullableJson(reply, await loadClaim(services, requireCaller(request), request.params.id)),
   );
 
   app.post<{ Body: FaucetClaimLookup }>(

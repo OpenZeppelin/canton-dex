@@ -61,6 +61,11 @@ export async function createApp({
     findOrCreateAccount: (tokenIssuer, subject, displayName) =>
       findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
+  // A response for a caller carries that account's data, which no cache may keep.
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (request.caller) reply.header('Cache-Control', 'no-store');
+    return payload;
+  });
   registerIamRoutes(app, db);
   registerVenueRoutes(app, { db, loadOperatorPools, listTraderPools });
   registerDepositRequestRoutes(app, { db, loadOperatorPools, listTraderPools });

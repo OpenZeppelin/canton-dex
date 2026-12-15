@@ -77,6 +77,10 @@ export const FaucetClaimLookup = Type.Object(
 );
 export type FaucetClaimLookup = Static<typeof FaucetClaimLookup>;
 
+/** The path of `GET /v1/faucet/claims/:id`: the claim's grant ID. */
+export const FaucetClaimPath = Type.Object({ id: grantId }, { additionalProperties: false });
+export type FaucetClaimPath = Static<typeof FaucetClaimPath>;
+
 /** What a party holds of one instrument. Locked holdings are committed to a pending settlement. */
 export interface Balance {
   admin: string;

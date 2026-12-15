@@ -58,6 +58,7 @@ export {
   FaucetSubmission,
   FaucetClaim,
   FaucetClaimLookup,
+  FaucetClaimPath,
 } from './api/faucet.js';
 export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
