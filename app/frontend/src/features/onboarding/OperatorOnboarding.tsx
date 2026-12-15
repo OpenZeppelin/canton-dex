@@ -23,7 +23,7 @@ import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { poolLoadErrorMessage, poolsLoadingMessage } from '../pools/helpers';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
-import { formatCount } from './helpers';
+import { formatCount } from '../../app/helpers';
 
 const requestsHeading = 'Onboarding requests';
 

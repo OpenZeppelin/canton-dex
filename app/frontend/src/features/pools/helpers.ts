@@ -9,7 +9,6 @@ import {
   type SwapRequest,
   type SwapSettlement,
 } from '@canton-dex/client';
-import { isKeyIndex } from '@canton-dex/client/wallets';
 import { DAML_DECIMAL_PLACES, decimalToUnits, MAX_SETTLEMENT_DEFERRALS, unitsToDecimal } from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
@@ -181,9 +180,6 @@ export function getSwapSettlement({ settlement, inputReturned, outputReleased }:
  */
 export const isRejectedSignature = (cause: unknown) =>
   cause instanceof DexClientError && cause.hasCode('INVALID_PREPARATION_SIGNATURE');
-
-/** The Snap key index the trader entered, or undefined if it is not a valid index. */
-export const parseSnapKeyIndex = (text: string) => (text !== '' && isKeyIndex(Number(text)) ? Number(text) : undefined);
 
 /** Throws unless the Snap key at `keyIndex` is the key that the trader's party registered. */
 export function verifySnapFingerprint(fingerprint: string, registeredFingerprint: string, keyIndex: number) {

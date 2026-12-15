@@ -18,7 +18,7 @@ import {
 import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { accountActivityHash, toError } from '../../app/helpers';
+import { accountActivityHash, parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
 import {
   DEFAULT_TOLERANCE_BPS,
@@ -27,13 +27,12 @@ import {
   formatReserve,
   formatShortId,
   formatTolerance,
-  parseSnapKeyIndex,
   swapReservesConflictMessage,
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
 } from './helpers';
 import { LocalTime } from './LocalTime';
-import { SnapKeyIndexField } from './SnapKeyIndexField';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { TolerancePicker } from './TolerancePicker';
 import { useSwapAuthorization } from './useSwapAuthorization';
 import { useTimeReached } from './useTimeReached';

@@ -1,5 +1,5 @@
 import type { DepositPreparation, DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
-import { approveCip103LiquidityRequest, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import { approveCip103LiquidityRequest } from '@canton-dex/client/wallets';
 import { isLiquidityBps, isPositiveDecimal, isQuantized, MAX_LIQUIDITY_BPS } from '@canton-dex/shared';
 import {
   Button,
@@ -13,7 +13,8 @@ import {
 } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
-import { toError } from '../../app/helpers';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { parseSnapKeyIndex, toError } from '../../app/helpers';
 import { focusShownElement } from './helpers';
 import { LocalTime } from './LocalTime';
 import { RequestResult } from './RequestResult';
@@ -59,7 +60,8 @@ export function DepositTicket({
   const [quote, setQuote] = useState<DepositQuote>();
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
-  const [keyIndex, setKeyIndex] = useState('0');
+  const [keyIndexText, setKeyIndexText] = useState('0');
+  const keyIndex = parseSnapKeyIndex(keyIndexText);
   const approval = useLiquidityRequest(client, createDepositFlow(client), poolId, onFinished);
   const { pendingId, recorded } = approval;
   const recordedId = recorded?.requestId;
@@ -68,8 +70,7 @@ export function DepositTicket({
     isPositiveDecimal(amount) && isQuantized(amount, input.side === 'base' ? baseDecimals : quoteDecimals);
   const validSlippage = /^\d+$/.test(slippage) && isLiquidityBps(Number(slippage));
   const needsQuote = canDeposit && validAmount && validSlippage && !pendingId && !recordedId && !reviewing;
-  const canSign =
-    canDeposit && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
+  const canSign = canDeposit && approval.canSign && (!approval.needsKeyIndex || keyIndex !== undefined);
 
   useEffect(() => {
     if (!needsQuote) return;
@@ -157,7 +158,7 @@ export function DepositTicket({
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canSign) void approval.perform(quote, Number(keyIndex));
+          if (canSign) void approval.perform(quote, keyIndex);
         }}
       >
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 text-sm tabular-nums [&>dt]:text-muted-foreground [&>dd]:wrap-anywhere [&>dd]:text-right [&>dd]:font-medium">
@@ -179,20 +180,7 @@ export function DepositTicket({
           </dd>
         </dl>
         {approval.needsKeyIndex && (
-          <div className="grid gap-2">
-            <Label htmlFor={`${headingId}-key`}>Wallet key index</Label>
-            <Input
-              id={`${headingId}-key`}
-              type="number"
-              min={0}
-              max={MAX_KEY_INDEX}
-              value={keyIndex}
-              disabled={approval.pending}
-              onChange={(event) => {
-                setKeyIndex(event.target.value);
-              }}
-            />
-          </div>
+          <SnapKeyIndexField value={keyIndexText} disabled={approval.pending} onChange={setKeyIndexText} />
         )}
         {canDeposit && !approval.canSign && !approval.requiresQuote && (
           <p className="pool-caption">Connect the wallet for your verified party to sign.</p>

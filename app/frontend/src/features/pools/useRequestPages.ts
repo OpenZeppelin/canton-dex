@@ -28,7 +28,8 @@ function appendPage<P extends RequestPage>(previous: P, page: P): P {
 }
 
 /**
- * Reads requests a page at a time, keeping loaded pages across a failed read. Pass a `listPage` that stays the same
+ * Reads requests a page at a time, keeping loaded pages across a failed read. `loadMore` reads the page after the
+ * loaded ones and `retry` the page whose read failed. Pass a `listPage` that stays the same
  * across renders, such as a method of the client.
  */
 export function useRequestPages<P extends RequestPage>(
@@ -97,5 +98,13 @@ export function useRequestPages<P extends RequestPage>(
     };
   }, [loadPage]);
 
-  return { ...pages, loadPage };
+  const { search, results, failure } = pages;
+  const refresh = useCallback(() => loadPage(search), [loadPage, search]);
+  return {
+    ...pages,
+    searchFor: (text: string) => loadPage(text.trim()),
+    refresh,
+    loadMore: () => loadPage(search, results?.nextCursor ?? null),
+    retry: () => loadPage(search, failure?.retryCursor ?? null),
+  };
 }

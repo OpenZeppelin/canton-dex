@@ -7,7 +7,7 @@ import {
 } from '@canton-dex/client';
 import { approveCip103SwapRecovery, isUserRejection } from '@canton-dex/client/wallets';
 import { createVenueClock, SwapListQuery } from '@canton-dex/shared';
-import { Badge, Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import { Badge, Card, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
@@ -19,14 +19,15 @@ import {
   getSwapLegs,
   getSwapSettlement,
   isRejectedSignature,
-  parseSnapKeyIndex,
   poolLoadErrorMessage,
   type SwapLeg,
   type SwapSettlementState,
   verifySnapFingerprint,
 } from './helpers';
 import { useRequestPages } from './useRequestPages';
-import { SnapKeyIndexField } from './SnapKeyIndexField';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { formatCount, parseSnapKeyIndex } from '../../app/helpers';
+import { LoadMoreButton, RequestListToolbar } from './RequestListToolbar';
 import { useTimeReached } from './useTimeReached';
 import './pools.css';
 
@@ -343,11 +344,10 @@ function SwapActivityItem({
  * pool access or the onboarding approval ends.
  */
 export function SwapActivity({ client }: { client: DexClient }) {
-  const searchId = useId();
-  const [searchInput, setSearchInput] = useState('');
   const [keyIndexText, setKeyIndexText] = useState('0');
   const { snapSession } = useWalletConnection();
-  const { results, search, pending, failure, loadPage } = useRequestPages(client.swaps.listOwnSwapRequests);
+  const pages = useRequestPages(client.swaps.listOwnSwapRequests);
+  const { results, search, pending, failure, refresh } = pages;
   const pools = useAsync((signal) => client.pools.listPools({ signal }));
   const poolsById = new Map(pools.data?.map((pool) => [pool.poolId, pool]));
   const reportedAtMs = results?.reportedAtMs;
@@ -358,11 +358,11 @@ export function SwapActivity({ client }: { client: DexClient }) {
   const requiresParty = failure?.error instanceof DexClientError && failure.error.hasCode('PARTY_REQUIRED');
   useEffect(() => {
     if (!requiresParty) return;
-    const timer = setInterval(() => void loadPage(search), PARTY_CHECK_INTERVAL_MS);
+    const timer = setInterval(() => void refresh(), PARTY_CHECK_INTERVAL_MS);
     return () => {
       clearInterval(timer);
     };
-  }, [requiresParty, loadPage, search]);
+  }, [requiresParty, refresh]);
 
   if (requiresParty) return <p role="status">Verify your party to see your swaps.</p>;
 
@@ -378,50 +378,21 @@ export function SwapActivity({ client }: { client: DexClient }) {
           <SnapKeyIndexField value={keyIndexText} disabled={false} onChange={setKeyIndexText} />
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        <form
-          role="search"
-          aria-label="Swap activity"
-          className="flex min-w-0 flex-1 gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void loadPage(searchInput.trim());
-          }}
-        >
-          <Label className="sr-only" htmlFor={searchId}>
-            Search swaps
-          </Label>
-          <Input
-            id={searchId}
-            type="search"
-            placeholder="Search by request or pool ID"
-            className="h-9 w-full min-w-0 text-sm sm:w-56"
-            maxLength={SwapListQuery.properties.search.maxLength}
-            value={searchInput}
-            onChange={(event) => {
-              setSearchInput(event.target.value);
-            }}
-          />
-          <Button type="submit" variant="secondary" disabled={pending}>
-            Search
-          </Button>
-        </form>
-        <Button type="button" variant="outline" disabled={pending} onClick={() => void loadPage(search)}>
-          Refresh
-        </Button>
-      </div>
+      <RequestListToolbar
+        pages={pages}
+        label="Swap activity"
+        searchLabel="Search swaps"
+        placeholder="Search by request or pool ID"
+        maxLength={SwapListQuery.properties.search.maxLength}
+      />
       <ErrorBanner error={pools.error} title={poolLoadErrorMessage} size="compact" onRetry={pools.reload} />
       {failure && (
-        <ErrorBanner
-          error={failure.error}
-          title="Could not load swap activity"
-          onRetry={() => void loadPage(search, failure.retryCursor)}
-        />
+        <ErrorBanner error={failure.error} title="Could not load swap activity" onRetry={() => void pages.retry()} />
       )}
       {pending && !results && <p role="status">Loading swap activity…</p>}
       {results && (
         <p className="pool-caption" aria-live="polite" aria-atomic="true">
-          {String(results.items.length)} {results.items.length === 1 ? 'swap' : 'swaps'} loaded
+          {formatCount(results.items.length, 'swap')} loaded
         </p>
       )}
       {results?.items.length === 0 && <p>{search ? 'No matching swaps.' : 'No swaps yet.'}</p>}
@@ -440,17 +411,7 @@ export function SwapActivity({ client }: { client: DexClient }) {
           ))}
         </ul>
       )}
-      {results?.nextCursor && (
-        <Button
-          type="button"
-          variant="secondary"
-          className="self-center"
-          disabled={pending}
-          onClick={() => void loadPage(search, results.nextCursor)}
-        >
-          Load more
-        </Button>
-      )}
+      <LoadMoreButton pages={pages} className="self-center" />
     </div>
   );
 }

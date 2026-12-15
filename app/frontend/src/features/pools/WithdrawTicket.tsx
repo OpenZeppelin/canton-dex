@@ -1,10 +1,11 @@
 import type { DexClient, PoolSummary, WithdrawalPreparation, WithdrawalQuote } from '@canton-dex/client';
-import { approveCip103LiquidityRequest, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import { approveCip103LiquidityRequest } from '@canton-dex/client/wallets';
 import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isQuantized } from '@canton-dex/shared';
 import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
-import { toError } from '../../app/helpers';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
 import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatTolerance, type PositionRead } from './helpers';
 import { LocalTime } from './LocalTime';
@@ -57,7 +58,8 @@ export function WithdrawTicket({
   const [quote, setQuote] = useState<WithdrawalQuote>();
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
-  const [keyIndex, setKeyIndex] = useState('0');
+  const [keyIndexText, setKeyIndexText] = useState('0');
+  const keyIndex = parseSnapKeyIndex(keyIndexText);
   const approval = useLiquidityRequest(client, createWithdrawalFlow(client), poolId, onFinished);
   const { pendingId, recorded } = approval;
   const recordedId = recorded?.requestId;
@@ -73,8 +75,7 @@ export function WithdrawTicket({
   // A request needs a known balance: an amount checked only for its form could exceed it.
   const valid = isWellFormed && lpAvailable !== undefined && !exceedsAvailable;
   const needsQuote = canWithdraw && valid && !pendingId && !recordedId && !reviewing;
-  const canSign =
-    canWithdraw && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
+  const canSign = canWithdraw && approval.canSign && (!approval.needsKeyIndex || keyIndex !== undefined);
 
   useEffect(() => {
     if (!needsQuote) return;
@@ -158,7 +159,7 @@ export function WithdrawTicket({
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canSign) void approval.perform(quote, Number(keyIndex));
+          if (canSign) void approval.perform(quote, keyIndex);
         }}
       >
         <DefinitionList
@@ -171,20 +172,7 @@ export function WithdrawTicket({
           ]}
         />
         {approval.needsKeyIndex && (
-          <div className="grid gap-2">
-            <Label htmlFor={`${headingId}-key`}>Wallet key index</Label>
-            <Input
-              id={`${headingId}-key`}
-              type="number"
-              min={0}
-              max={MAX_KEY_INDEX}
-              value={keyIndex}
-              disabled={approval.pending}
-              onChange={(event) => {
-                setKeyIndex(event.target.value);
-              }}
-            />
-          </div>
+          <SnapKeyIndexField value={keyIndexText} disabled={approval.pending} onChange={setKeyIndexText} />
         )}
         {canWithdraw && !approval.canSign && !approval.requiresQuote && (
           <p className="pool-caption">Connect the wallet for your verified party to sign.</p>

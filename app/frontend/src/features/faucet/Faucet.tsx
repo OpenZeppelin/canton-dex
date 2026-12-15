@@ -6,11 +6,13 @@ import {
   type FaucetSubmission,
 } from '@canton-dex/client';
 import { FAUCET_CLAIM_CHOICE, formatAmounts, isGrantable, isPreparationExpired } from '@canton-dex/shared';
-import { isKeyIndex, isUserRejection, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import { isUserRejection } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { useEffect, useState } from 'react';
 import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import { parseSnapKeyIndex } from '../../app/helpers';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import './faucet.css';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useWalletAttempt } from '../../app/walletAttempt';
@@ -36,7 +38,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const review = grant ?? prep;
   const [signed, setSigned] = useState<FaucetSubmission>();
   const [notice, setNotice] = useState('');
-  const [keyIndex, setKeyIndex] = useState('0');
+  const [keyIndexText, setKeyIndexText] = useState('0');
+  const keyIndex = parseSnapKeyIndex(keyIndexText);
   useEffect(
     () => () => {
       onClaimActive(false);
@@ -125,7 +128,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
         setPrep(undefined);
         throw new Error('The claim expired. Prepare it again.');
       }
-      const result = await session.wallet.signClaim(prep, party.partyId, Number(keyIndex));
+      if (keyIndex === undefined) return;
+      const result = await session.wallet.signClaim(prep, party.partyId, keyIndex);
       if (!isCurrent()) return;
       if (result.fingerprint !== party.publicKeyFingerprint)
         throw new Error('Select the key index for your registered party.');
@@ -205,20 +209,11 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
                 <dd>{formatAmounts(review.amounts)}</dd>
               </dl>
               {prep && (
-                <>
-                  <Label htmlFor="claim-key">Wallet key index</Label>
-                  <Input
-                    id="claim-key"
-                    type="number"
-                    min={0}
-                    max={MAX_KEY_INDEX}
-                    value={keyIndex}
-                    disabled={action.pending || !!signed}
-                    onChange={(e) => {
-                      setKeyIndex(e.target.value);
-                    }}
-                  />
-                </>
+                <SnapKeyIndexField
+                  value={keyIndexText}
+                  disabled={action.pending || !!signed}
+                  onChange={setKeyIndexText}
+                />
               )}
             </div>
           )}
@@ -230,7 +225,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               !partyId ||
               !valid ||
               action.pending ||
-              (!!prep && (!keyIndex || !isKeyIndex(Number(keyIndex))))
+              (!!prep && keyIndex === undefined)
             }
             onClick={() => void action.perform()}
           >
