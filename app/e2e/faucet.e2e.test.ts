@@ -62,7 +62,7 @@ describe.concurrent('the test-token faucet', () => {
       signature: wallet.sign(preparation.hash),
     });
     expect(receipt).toEqual({ grantId: preparation.grantId, amounts });
-    expect(await trader.client.faucet.loadClaim(preparation.grantId)).toEqual(receipt);
+    expect(await trader.client.faucet.findClaim(preparation.grantId)).toEqual(receipt);
     expect(await trader.client.faucet.listBalances()).toEqual([
       {
         admin: expect.any(String) as string,
@@ -101,7 +101,7 @@ describe.concurrent('the test-token faucet', () => {
     const grant = await claimCip103Grant(trader, { amounts });
 
     expect(grant.partyId).toBe(trader.partyId);
-    expect(await trader.client.faucet.loadClaim(grant.grantId)).toEqual({ grantId: grant.grantId, amounts });
+    expect(await trader.client.faucet.findClaim(grant.grantId)).toEqual({ grantId: grant.grantId, amounts });
     expect(await trader.client.faucet.listBalances()).toMatchObject([
       { instrumentId: instrument.instrumentId, available: instrument.defaultAmount, locked: '0' },
     ]);

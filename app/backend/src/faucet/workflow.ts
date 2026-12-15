@@ -87,7 +87,7 @@ async function issueGrant(
 
 /**
  * Has the operator replace the trader's unclaimed grant and returns what a CIP-0103 wallet needs to
- * claim it. The wallet prepares, signs and submits the claim, and `loadClaim` reports its receipt.
+ * claim it. The wallet prepares, signs and submits the claim, and `findClaim` reports its receipt.
  */
 export async function prepareCip103Grant(
   { db, ledger }: FaucetServices,
@@ -147,7 +147,7 @@ export async function listBalances({ db, ledger }: FaucetServices, trader: Calle
 }
 
 /** Reads the current trader's ledger receipt after a submission loses its reply. */
-export async function loadClaim(
+export async function findClaim(
   services: FaucetServices,
   trader: Caller,
   grantId: string,

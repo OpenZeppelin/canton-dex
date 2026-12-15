@@ -321,7 +321,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       prepareCip103Grant: (request: FaucetRequest, options?: RequestOptions) =>
         send<WalletFaucetGrant>('/v1/faucet/wallet-grants', options, { body: request }),
       /** The ledger receipt of a claimed grant, or null while Canton has recorded none. */
-      loadClaim: (grantId: string, options?: RequestOptions) =>
+      findClaim: (grantId: string, options?: RequestOptions) =>
         send<FaucetClaim | null>('/v1/faucet/claims/' + encodePathSegment(grantId), options, { nullable: true }),
       /** Loads the trader's recorded receipts for a page of grant IDs. */
       listClaims: (grantIds: readonly string[], options?: RequestOptions) =>

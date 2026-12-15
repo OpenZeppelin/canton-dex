@@ -134,7 +134,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
         if (!approved) return;
       }
       if (!isCurrent()) return;
-      const receipt = await client.faucet.loadClaim(grant.grantId);
+      const receipt = await client.faucet.findClaim(grant.grantId);
       if (!isCurrent()) return;
       if (!receipt)
         throw new Error('Canton has not recorded the claim. Check your wallet activity and check the receipt again.');
@@ -168,7 +168,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     saveActivityReference(identity, { kind: 'claim', id: submission.grantId });
     const receipt = await client.faucet.submitSnapClaim(submission).catch(async (error: unknown) => {
       // A failed check of the receipt keeps the submission's error.
-      const confirmed = await client.faucet.loadClaim(prep.grantId).catch(() => undefined);
+      const confirmed = await client.faucet.findClaim(prep.grantId).catch(() => undefined);
       if (confirmed) return confirmed;
       if (error instanceof DexClientError && error.hasCode('CLAIM_EXPIRED')) {
         clearActivityReference(identity, { kind: 'claim', id: submission.grantId });

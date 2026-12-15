@@ -40,7 +40,7 @@ it.each([
   vi.spyOn(client.faucet, 'listBalances').mockResolvedValue([]);
   const prepare = vi.spyOn(client.faucet, 'prepareSnapClaim').mockResolvedValue(prepared);
   const submit = vi.spyOn(client.faucet, 'submitSnapClaim').mockRejectedValue(new Error('Lost response'));
-  const loadClaim = vi.spyOn(client.faucet, 'loadClaim').mockImplementation(loadReceipt);
+  const findClaim = vi.spyOn(client.faucet, 'findClaim').mockImplementation(loadReceipt);
   const signClaim = vi
     .fn<SnapWallet['signClaim']>()
     .mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
@@ -68,7 +68,7 @@ it.each([
   // The wallet receives the prepared transaction, so it can check the claim before it signs.
   expect(signClaim).toHaveBeenCalledExactlyOnceWith(prepared, expect.any(String), 0);
   expect(submit).toHaveBeenCalledExactlyOnceWith({ grantId: 'grant', signature: 'signed' });
-  expect(loadClaim).toHaveBeenCalledExactlyOnceWith('grant');
+  expect(findClaim).toHaveBeenCalledExactlyOnceWith('grant');
 });
 
 it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the approval returns', async (outcome) => {
@@ -91,8 +91,8 @@ it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the
     registry,
   };
   vi.spyOn(client.faucet, 'prepareCip103Grant').mockResolvedValue(grant);
-  const loadClaim = vi
-    .spyOn(client.faucet, 'loadClaim')
+  const findClaim = vi
+    .spyOn(client.faucet, 'findClaim')
     .mockResolvedValueOnce(null)
     .mockResolvedValue({ grantId: grant.grantId, amounts });
   const cip103Wallet = createCip103WalletForTest({
@@ -138,6 +138,6 @@ it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the
   }
   await clickButton('Check claim receipt');
   await screen.findByText(/Claim confirmed.*10 BASE/);
-  expect(loadClaim).toHaveBeenCalledTimes(2);
+  expect(findClaim).toHaveBeenCalledTimes(2);
   expect(approveTransaction).toHaveBeenCalledOnce();
 });

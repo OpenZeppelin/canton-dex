@@ -8,7 +8,7 @@ import {
   prepareSnapClaim,
   listBalances,
   listClaims,
-  loadClaim,
+  findClaim,
   submitSnapClaim,
   type FaucetServices,
 } from './workflow.js';
@@ -43,7 +43,7 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
     '/v1/faucet/claims/:id',
     { config: trader, schema: { params: FaucetClaimPath } },
     async (request, reply) =>
-      sendNullableJson(reply, await loadClaim(services, requireCaller(request), request.params.id)),
+      sendNullableJson(reply, await findClaim(services, requireCaller(request), request.params.id)),
   );
 
   app.post<{ Body: FaucetClaimLookup }>(
