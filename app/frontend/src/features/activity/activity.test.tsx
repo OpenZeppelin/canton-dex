@@ -27,14 +27,14 @@ it('adds a faucet claim to the open activity list when the trader sends it, with
     { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' },
   ]);
   client.faucet.listBalances.mockResolvedValue([]);
-  client.faucet.prepareClaim.mockResolvedValue({
+  client.faucet.prepareSnapClaim.mockResolvedValue({
     grantId: 'grant-1',
     amounts,
     preparedTransaction: 'prepared-transaction',
     hash: 'hash',
     expiresAt: new Date(Date.now() + 45_000).toISOString(),
   });
-  client.faucet.submitClaim.mockResolvedValue({ grantId: 'grant-1', amounts });
+  client.faucet.submitSnapClaim.mockResolvedValue({ grantId: 'grant-1', amounts });
   client.faucet.listClaims.mockResolvedValue([{ grantId: 'grant-1', amounts }]);
   const wallet = createSnapWalletForTest();
   wallet.signClaim.mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });

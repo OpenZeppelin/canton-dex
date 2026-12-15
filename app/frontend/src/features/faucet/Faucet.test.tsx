@@ -38,8 +38,8 @@ it.each([
   };
   vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([instrument]);
   vi.spyOn(client.faucet, 'listBalances').mockResolvedValue([]);
-  const prepare = vi.spyOn(client.faucet, 'prepareClaim').mockResolvedValue(prepared);
-  const submit = vi.spyOn(client.faucet, 'submitClaim').mockRejectedValue(new Error('Lost response'));
+  const prepare = vi.spyOn(client.faucet, 'prepareSnapClaim').mockResolvedValue(prepared);
+  const submit = vi.spyOn(client.faucet, 'submitSnapClaim').mockRejectedValue(new Error('Lost response'));
   const loadClaim = vi.spyOn(client.faucet, 'loadClaim').mockImplementation(loadReceipt);
   const signClaim = vi
     .fn<SnapWallet['signClaim']>()
@@ -90,7 +90,7 @@ it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the
     synchronizerId: 'sync',
     registry,
   };
-  vi.spyOn(client.faucet, 'prepareWalletGrant').mockResolvedValue(grant);
+  vi.spyOn(client.faucet, 'prepareCip103Grant').mockResolvedValue(grant);
   const loadClaim = vi
     .spyOn(client.faucet, 'loadClaim')
     .mockResolvedValueOnce(null)

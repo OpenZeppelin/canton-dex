@@ -300,13 +300,13 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       /** What the trader's verified party holds of each instrument. */
       listBalances: (options?: RequestOptions) => send<Balance[]>('/v1/balances', options),
       /** Issues a grant and prepares its claim for the Canton Snap to check and sign. */
-      prepareClaim: (request: FaucetRequest, options?: RequestOptions) =>
+      prepareSnapClaim: (request: FaucetRequest, options?: RequestOptions) =>
         send<FaucetPreparation>('/v1/faucet/claims', options, { body: request }),
       /** Executes the claim the Snap signed and returns its receipt. */
-      submitClaim: (request: FaucetSubmission, options?: RequestOptions) =>
+      submitSnapClaim: (request: FaucetSubmission, options?: RequestOptions) =>
         send<FaucetClaim>('/v1/faucet/claims/submit', options, { body: request }),
       /** Issues a grant for a CIP-0103 wallet to claim with its own transaction. */
-      prepareWalletGrant: (request: FaucetRequest, options?: RequestOptions) =>
+      prepareCip103Grant: (request: FaucetRequest, options?: RequestOptions) =>
         send<WalletFaucetGrant>('/v1/faucet/wallet-grants', options, { body: request }),
       /** The ledger receipt of a claimed grant, or null while Canton has recorded none. */
       loadClaim: (grantId: string, options?: RequestOptions) =>

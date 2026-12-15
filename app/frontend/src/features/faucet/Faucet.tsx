@@ -57,7 +57,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     if (grant || (wallet && !prep)) {
       if (!wallet) throw new Error('Reconnect your CIP-0103 wallet to continue.');
       if (!grant) {
-        const prepared = await client.faucet.prepareWalletGrant({ amounts });
+        const prepared = await client.faucet.prepareCip103Grant({ amounts });
         if (isCurrent()) {
           setGrant(prepared);
           setNotice('');
@@ -118,7 +118,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     if (!party || !session) return;
     setNotice('');
     if (!prep) {
-      const prepared = await client.faucet.prepareClaim({ amounts });
+      const prepared = await client.faucet.prepareSnapClaim({ amounts });
       if (isCurrent()) setPrep(prepared);
       return;
     }
@@ -137,7 +137,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       setSigned(submission);
     }
     saveActivityReference(identity, { kind: 'claim', id: submission.grantId });
-    const receipt = await client.faucet.submitClaim(submission).catch(async (error: unknown) => {
+    const receipt = await client.faucet.submitSnapClaim(submission).catch(async (error: unknown) => {
       // A failed check of the receipt keeps the submission's error.
       const confirmed = await client.faucet.loadClaim(prep.grantId).catch(() => undefined);
       if (confirmed) return confirmed;

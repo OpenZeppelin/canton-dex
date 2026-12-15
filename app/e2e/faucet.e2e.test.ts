@@ -28,7 +28,7 @@ describe.concurrent('the test-token faucet', () => {
     const { instrument, amounts } = await loadDefaultClaim(trader);
     expect(await trader.client.faucet.listBalances()).toEqual([]);
 
-    const preparation = await trader.client.faucet.prepareClaim({ amounts });
+    const preparation = await trader.client.faucet.prepareSnapClaim({ amounts });
     // The wallet adapter runs the same checks before the Snap signs.
     const claim = await verifyPreparedClaim(preparation, partyId);
     expect(claim.amounts).toEqual(amounts);
@@ -49,7 +49,7 @@ describe.concurrent('the test-token faucet', () => {
     );
     expect(outcomes).toEqual(forgeries.map(() => 'mismatch'));
 
-    const receipt = await trader.client.faucet.submitClaim({
+    const receipt = await trader.client.faucet.submitSnapClaim({
       grantId: preparation.grantId,
       signature: wallet.sign(preparation.hash),
     });
@@ -71,24 +71,24 @@ describe.concurrent('the test-token faucet', () => {
     const { faucet } = trader.client;
 
     const tooMuch = [{ instrumentId: instrument.instrumentId, amount: `${instrument.maxAmount}1` }];
-    await expectProblem(() => faucet.prepareClaim({ amounts: tooMuch }), 400, 'AMOUNT_NOT_GRANTED');
-    const replaced = await faucet.prepareClaim({ amounts });
-    const current = await faucet.prepareClaim({ amounts });
+    await expectProblem(() => faucet.prepareSnapClaim({ amounts: tooMuch }), 400, 'AMOUNT_NOT_GRANTED');
+    const replaced = await faucet.prepareSnapClaim({ amounts });
+    const current = await faucet.prepareSnapClaim({ amounts });
 
     await expectProblem(
-      () => faucet.submitClaim({ grantId: replaced.grantId, signature: wallet.sign(replaced.hash) }),
+      () => faucet.submitSnapClaim({ grantId: replaced.grantId, signature: wallet.sign(replaced.hash) }),
       409,
       'CLAIM_EXPIRED',
     );
     await expect(
-      faucet.submitClaim({ grantId: current.grantId, signature: wallet.sign(current.hash) }),
+      faucet.submitSnapClaim({ grantId: current.grantId, signature: wallet.sign(current.hash) }),
     ).resolves.toEqual({ grantId: current.grantId, amounts });
   });
 
   it('mints a CIP-0103 wallet the grant it claims, and refuses it the Snap claim', async () => {
     const trader = await linkCip103Trader(operator, poolId);
     const { instrument, amounts } = await loadDefaultClaim(trader);
-    await expectProblem(() => trader.client.faucet.prepareClaim({ amounts }), 409, 'PARTY_REQUIRED');
+    await expectProblem(() => trader.client.faucet.prepareSnapClaim({ amounts }), 409, 'PARTY_REQUIRED');
 
     const grant = await claimCip103Grant(trader, { amounts });
 
