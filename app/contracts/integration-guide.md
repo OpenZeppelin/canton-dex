@@ -130,7 +130,10 @@ it, because they bind the pool and not a factory. Serve the new configuration ci
 3. Re-key the backend to the new operator, serve the successor cids, pass on the existing grant
    cids and resume the queues in their original order; grants keep their cids and pending
    requests settle under the new operator. The new operator needs the same view of the DVV's
-   contracts as the old one (see Topology).
+   contracts as the old one (see Topology), and the old one stops receiving it: unless its
+   organization stays in the consortium, `dvv`'s owners remove its node from `dvv`'s hosting, or
+   its disclosures stop. The handover choice changes neither. Check that `dvv`'s confirmation
+   threshold still matches the consortium.
 4. A pool missing from the list fails settlement with `eConfigurationAuthorityMismatch`; `dvv`
    repairs it with `VenueDelegation_AdoptPools`.
 

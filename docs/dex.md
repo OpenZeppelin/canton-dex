@@ -794,7 +794,9 @@ Consequences:
   only `dvv` sees, the traders' grants and, after a handover, the `Pool`: the
   operator is hosted on one of `dvv`'s participants and reads as `dvv`, or a
   separate service reads as `dvv` and passes those contracts to the operator
-  as explicit disclosures.
+  as explicit disclosures. The handover choice does not change who hosts
+  `dvv`: giving the new operator this view, and taking it from the former one,
+  is a separate topology step.
 - **The venue adds no cross-trader visibility.** No venue contract or choice
   shows one trader another trader's requests, legs, receipts or holdings:
   receipts have a single trader observer, allocations are per trader, and
