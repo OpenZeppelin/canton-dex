@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { startDepositPolling } from '../../../src/deposits/deposit-polling.js';
+import { depositPolling } from '../../../src/deposits/deposit-polling.js';
 import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { depositSettlementStore } from '../../../src/deposits/store.js';
 import { recordDepositRequests } from '../../../src/deposits/workflow.js';
@@ -23,7 +23,8 @@ const engine = { poll: vi.fn<() => Promise<void>>(), drain: vi.fn<() => Promise<
 const record = vi.mocked(recordDepositRequests);
 const returnFunds = vi.mocked(returnUnsettledRequestFunds);
 const log = { error: vi.fn() };
-const start = () => startDepositPolling({ db, settlementDb, log });
+const hasOtherReady = vi.fn(() => Promise.resolve(false));
+const start = () => depositPolling.start({ db, settlementDb, log }, hasOtherReady);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -39,11 +40,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('settles on the settlement database and runs every pass at start and every second until stopped', async () => {
+it('settles on the settlement database on its turn and runs every pass at start and every second until stopped', async () => {
   const stop = start();
   expect(createSettlementEngine).toHaveBeenCalledExactlyOnceWith(
     settlementDb,
-    depositSettlementStore,
+    { ...depositSettlementStore, findNextSettlement: expect.any(Function) as unknown },
     depositSettlementLedger,
     expect.any(Function),
   );
@@ -108,9 +109,6 @@ it('logs settlement failures that the engine reports', () => {
   const onSettlementError = vi.mocked(createSettlementEngine).mock.calls[0]?.[3];
   const error = new Error('Canton unavailable');
   onSettlementError?.(error);
-  expect(log.error).toHaveBeenCalledExactlyOnceWith(
-    { err: error, kind: 'deposit' },
-    'Liquidity request settlement failed',
-  );
+  expect(log.error).toHaveBeenCalledExactlyOnceWith({ err: error, kind: 'deposit' }, 'Settlement failed');
   void stop();
 });

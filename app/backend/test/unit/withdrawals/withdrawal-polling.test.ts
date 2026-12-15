@@ -3,7 +3,7 @@ import { returnUnsettledRequestFunds } from '../../../src/liquidity-requests/wor
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
-import { startWithdrawalPolling } from '../../../src/withdrawals/withdrawal-polling.js';
+import { withdrawalPolling } from '../../../src/withdrawals/withdrawal-polling.js';
 import { recordWithdrawalRequests } from '../../../src/withdrawals/workflow.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 
@@ -30,12 +30,12 @@ it('settles withdrawals on the settlement database, records those Canton recorde
   const [db, settlementDb] = [createUnusedDatabase(), createUnusedDatabase()];
   const log = { error: vi.fn() };
 
-  const stop = startWithdrawalPolling({ db, settlementDb, log });
+  const stop = withdrawalPolling.start({ db, settlementDb, log }, () => Promise.resolve(false));
   await stop();
 
   expect(createSettlementEngine).toHaveBeenCalledExactlyOnceWith(
     settlementDb,
-    withdrawalSettlementStore,
+    { ...withdrawalSettlementStore, findNextSettlement: expect.any(Function) as unknown },
     withdrawalSettlementLedger,
     expect.any(Function),
   );

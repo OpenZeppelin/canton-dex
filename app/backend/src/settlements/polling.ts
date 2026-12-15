@@ -1,21 +1,35 @@
-import { depositLedger } from '../deposits/deposit-ledger.js';
-import { depositSettlementLedger } from '../deposits/settlement-ledger.js';
-import { depositSettlementStore } from '../deposits/store.js';
-import { recordDepositRequests } from '../deposits/workflow.js';
-import { startRequestPolling, type RequestPollingServices } from '../liquidity-requests/request-polling.js';
-import { returnUnsettledRequestFunds } from '../liquidity-requests/workflow.js';
+import type { FastifyBaseLogger } from 'fastify';
 import type { Db, SettlementKind } from '../platform/database.js';
-import { swapSettlementLedger } from '../swaps/settlement-ledger.js';
-import { swapSettlementStore } from '../swaps/settlement-store.js';
-import { withdrawalSettlementLedger } from '../withdrawals/settlement-ledger.js';
-import { withdrawalSettlementStore } from '../withdrawals/store.js';
-import { withdrawalLedger } from '../withdrawals/withdrawal-ledger.js';
-import { recordWithdrawalRequests } from '../withdrawals/workflow.js';
-import { createSettlementEngine, type SettlementStore } from './settlement-engine.js';
+import { createSettlementEngine, type SettlementLedger, type SettlementStore } from './settlement-engine.js';
 import { hasSettlementTurn } from './store.js';
 
-const SWAP_SETTLEMENT_POLL_INTERVAL_MS = 1_000;
+const POLL_INTERVAL_MS = 1_000;
 
+export interface PollingServices {
+  readonly db: Db;
+  /** Settlement holds a connection per active pool while Canton processes its command. */
+  readonly settlementDb: Db;
+  readonly log: Pick<FastifyBaseLogger, 'error'>;
+}
+
+/** A pass that runs every second beside settlement, such as recording requests or returning funds. */
+export interface PollingPass {
+  failureMessage: string;
+  run(db: Db, onError: (error: unknown, requestId: string) => void): Promise<void>;
+}
+
+/** One settlement kind as the polling sees it: whether its queue is ready for a pool, and how it starts. */
+export interface PolledSettlementKind {
+  kind: SettlementKind;
+  hasReady(db: Db, poolId: string): Promise<boolean>;
+  /** Settles and runs the kind's passes every second; the returned stop waits for all. */
+  start(services: PollingServices, hasOtherReady: (db: Db, poolId: string) => Promise<boolean>): () => Promise<void>;
+}
+
+/**
+ * Lets a kind open a new attempt only on its turn: liquidity requests and swaps of a pool alternate while the other
+ * side has a request ready.
+ */
 export function withSettlementTurn<Request, Result>(
   store: SettlementStore<Request, Result>,
   kind: SettlementKind,
@@ -36,52 +50,75 @@ export function withSettlementTurn<Request, Result>(
   };
 }
 
-export function startSettlementPolling(services: RequestPollingServices) {
-  const { settlementDb, log } = services;
-  async function hasSwapReady(connection: Db, poolId: string) {
-    try {
-      return Boolean(await swapSettlementStore.findNextSettlement(connection, poolId));
-    } catch (err) {
-      // Keep liquidity moving if reading the swap queue fails before it has an open attempt.
-      log.error({ err, poolId }, 'Checking the swap queue failed');
+/** A kind's settlement queue and ledger, with its other passes. Each pass runs on its own, so a slow one delays none. */
+export function createPolledSettlementKind<Request, Result>({
+  kind,
+  store,
+  ledger,
+  passes = [],
+}: {
+  kind: SettlementKind;
+  store: SettlementStore<Request, Result>;
+  ledger: SettlementLedger<Request, Result>;
+  passes?: readonly PollingPass[];
+}): PolledSettlementKind {
+  return {
+    kind,
+    hasReady: async (db, poolId) => Boolean(await store.findNextSettlement(db, poolId)),
+    start({ db, settlementDb, log }, hasOtherReady) {
+      const engine = createSettlementEngine(
+        settlementDb,
+        withSettlementTurn(store, kind, hasOtherReady),
+        ledger,
+        (err) => {
+          log.error({ err, kind }, 'Settlement failed');
+        },
+      );
+      const running = new Map<PollingPass, Promise<void>>();
+      function poll() {
+        void engine.poll();
+        for (const pass of passes) {
+          if (running.has(pass)) continue;
+          const onError = (err: unknown, requestId?: string) => {
+            log.error({ err, kind, requestId }, pass.failureMessage);
+          };
+          const run = pass
+            .run(db, onError)
+            .catch(onError)
+            .finally(() => running.delete(pass));
+          running.set(pass, run);
+        }
+      }
+      const timer = setInterval(poll, POLL_INTERVAL_MS);
+      poll();
+      return async () => {
+        clearInterval(timer);
+        await Promise.all([...running.values(), engine.drain()]);
+      };
+    },
+  };
+}
+
+/**
+ * Polls every kind. Liquidity requests and swaps of a pool take turns; a queue that cannot be read counts as not ready,
+ * so it never blocks the other side.
+ */
+export function startSettlementPolling(services: PollingServices, kinds: readonly PolledSettlementKind[]) {
+  const stops = kinds.map((polled) => {
+    const others = kinds.filter((other) => (other.kind === 'swap') !== (polled.kind === 'swap'));
+    async function hasOtherReady(connection: Db, poolId: string) {
+      for (const other of others) {
+        try {
+          if (await other.hasReady(connection, poolId)) return true;
+        } catch (err) {
+          services.log.error({ err, kind: other.kind, poolId }, 'Checking the settlement queue failed');
+        }
+      }
       return false;
     }
-  }
-
-  async function hasLiquidityReady(connection: Db, poolId: string) {
-    return Boolean(
-      (await depositSettlementStore.findNextSettlement(connection, poolId)) ??
-        (await withdrawalSettlementStore.findNextSettlement(connection, poolId)),
-    );
-  }
-
-  const stopDeposits = startRequestPolling(services, {
-    kind: 'deposit',
-    store: withSettlementTurn(depositSettlementStore, 'deposit', hasSwapReady),
-    ledger: depositSettlementLedger,
-    recordRequests: (db, onError) => recordDepositRequests({ db, ledger: depositLedger }, onError),
-    returnFunds: (db, onError) => returnUnsettledRequestFunds(db, 'deposit', depositSettlementLedger, onError),
+    return polled.start(services, hasOtherReady);
   });
-  const stopWithdrawals = startRequestPolling(services, {
-    kind: 'withdrawal',
-    store: withSettlementTurn(withdrawalSettlementStore, 'withdrawal', hasSwapReady),
-    ledger: withdrawalSettlementLedger,
-    recordRequests: (db, onError) => recordWithdrawalRequests({ db, ledger: withdrawalLedger }, onError),
-    returnFunds: (db, onError) => returnUnsettledRequestFunds(db, 'withdrawal', withdrawalSettlementLedger, onError),
-  });
-  const swaps = createSettlementEngine(
-    settlementDb,
-    withSettlementTurn(swapSettlementStore, 'swap', hasLiquidityReady),
-    swapSettlementLedger,
-    (err) => {
-      log.error({ err }, 'Swap settlement failed');
-    },
-  );
-  const timer = setInterval(() => void swaps.poll(), SWAP_SETTLEMENT_POLL_INTERVAL_MS);
-  void swaps.poll();
-
   return async () => {
-    clearInterval(timer);
-    await Promise.all([stopDeposits(), stopWithdrawals(), swaps.drain()]);
+    await Promise.all(stops.map((stop) => stop()));
   };
 }
