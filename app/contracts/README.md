@@ -229,10 +229,16 @@ data-dependencies:
   request's own checks skip. Simulate before submitting and cancel what can never settle.
 - A fully skipped batch returns the cited state cid: nothing was consumed.
 - The both-legs rule applies to swap cancels only; a deposit or withdrawal can be cancelled one
-  allocation at a time.
+  allocation at a time. Cancel every allocation of it that is still active: once some are
+  cancelled the request can no longer settle, and the rest stay locked until their deadline.
+- `VenueDelegation_GrantPoolAccess` creates a new grant on every call, and settlement accepts any
+  grant naming the pool, the DVV and the trader. Revoking a trader means revoking every grant
+  they hold for the pool.
 - The ledger enforces neither one pool per `poolId` or instrument pair nor one active delegation
-  per venue: two pools with one `poolId` both accept and share the LP instrument and account.
-  The backend and the DVV's tooling enforce uniqueness before proposing and accepting.
+  per venue: two pools with one `poolId` both accept and share the LP instrument and account, so
+  shares minted by one redeem against the other's reserves and the other pool's providers can no
+  longer withdraw in full. The backend and the DVV's tooling enforce uniqueness before proposing
+  and accepting.
 - Factory cids in a proposal or a configuration update are exercised by the DVV through
   `PublicFetch` and checked against the instrument admin, nothing more; the DVV's tooling
   verifies they are the known registries' contracts before signing.
@@ -246,6 +252,9 @@ data-dependencies:
   `excludedNoConfirmationKey` in a batch's `meta`, which nothing on ledger reads.
 - LP tokens are ordinary holdings of the DVV's registry; whether they transfer outside the venue
   is the adopter's policy.
+- A seed needs each side below 10^14 and their product below 10^18, because the initial supply's
+  square root is taken at 20 decimals (`Lib.Math.initialLpSupply`). A larger pool is seeded
+  smaller and grown through deposits, which have no such limit.
 - The suite relies on registry behaviour: one merged holding per settlement, budget refund in the
   same transaction, executor cancel, admin-signed allocations, template pinning at settlement. A
   registry with other behaviour needs its own run of the suite before listing.
