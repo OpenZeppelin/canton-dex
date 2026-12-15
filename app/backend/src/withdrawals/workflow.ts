@@ -40,7 +40,7 @@ function createWithdrawalServices({
           'This LP amount exceeds the pool supply or pays nothing of a pool token',
           'INVALID_REQUEST',
         );
-      return { party, pool, quote: { input, stateCid: pool.stateCid, ...result.amounts, settlementDeadline } };
+      return { party, pool, quote: { input, stateCid: pool.state.contractId, ...result.amounts, settlementDeadline } };
     },
     isSameQuote: isSameWithdrawalQuote,
     async prepare(trader, party, pool, requestId, quote) {

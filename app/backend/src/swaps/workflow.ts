@@ -27,7 +27,7 @@ export async function loadSwapSnapshot(db: Db, trader: Caller, poolId: string): 
   const { pool } = await requirePoolForNewSwap(db, trader, poolId);
   return {
     poolId,
-    stateCid: pool.stateCid,
+    stateCid: pool.state.contractId,
     disclosedState: toDisclosedContract(pool.state),
     baseReserve: pool.baseReserve,
     quoteReserve: pool.quoteReserve,

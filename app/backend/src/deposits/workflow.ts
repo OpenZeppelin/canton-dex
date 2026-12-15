@@ -36,7 +36,7 @@ function createDepositServices({
         throw new HttpError(400, 'Invalid deposit tolerance', 'INVALID_REQUEST');
       if (result.outcome !== 'quoted')
         throw new HttpError(400, 'This amount cannot be matched at the pool token precision', 'INVALID_REQUEST');
-      return { party, pool, quote: { input, stateCid: pool.stateCid, ...result.amounts, settlementDeadline } };
+      return { party, pool, quote: { input, stateCid: pool.state.contractId, ...result.amounts, settlementDeadline } };
     },
     isSameQuote: isSameDepositQuote,
     async prepare(trader, party, pool, requestId, quote) {

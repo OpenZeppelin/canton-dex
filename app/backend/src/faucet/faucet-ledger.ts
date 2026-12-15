@@ -17,7 +17,7 @@ import {
 import type { Caller } from '../iam/authentication.js';
 import { findPartyReader } from '../iam/ledger-user.js';
 import { ledgerApiUrl } from '../platform/config.js';
-import { operatorLedger, loadSynchronizerId, loadVenueDvv } from '../venue/pools.js';
+import { operatorLedger, loadSynchronizerId, loadVenueDvv, parseTokenDecimals } from '../venue/pools.js';
 import { loadFaucetPackages, type FaucetPackages } from './packages.js';
 import { requireList, requireObject, requireText, parseDecimal } from '../canton/helpers.js';
 
@@ -97,10 +97,10 @@ export const faucetLedger = {
       contractId: faucet.contractId,
       rules,
       instruments: requireList(faucet.value.instruments).map((entry): FaucetInstrument => {
-        const { instrumentId, decimals, defaultAmount, maxAmount } = requireObject(entry);
+        const { instrumentId, defaultAmount, maxAmount } = requireObject(entry);
         return {
           instrumentId: requireText(instrumentId),
-          decimals: Number(requireText(decimals)),
+          decimals: parseTokenDecimals(entry),
           defaultAmount: parseDecimal(defaultAmount),
           maxAmount: parseDecimal(maxAmount),
         };

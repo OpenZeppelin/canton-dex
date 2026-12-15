@@ -31,6 +31,7 @@ import {
   loadSynchronizerId,
   loadVenueDvv,
   operatorLedger,
+  parseTokenDecimals,
 } from '../venue/pools.js';
 
 /** The trader holds no single available holding that covers the amount of the request kind. */
@@ -59,26 +60,23 @@ async function findRequestPool(partyId: string, poolId: string) {
   const poolState = findUniqueContract(state.id);
   if (!selected || !configuration || !poolState || configuration.value.venueOperator !== poolState.value.venueOperator)
     throw new HttpError(409, 'The venue cannot identify the current pool configuration and reserves');
-  const parsePoolToken = (value: unknown) => {
-    const { instrument, decimals } = requireObject(value);
-    const { admin, id } = requireObject(instrument);
-    return { admin: requireText(admin), id: requireText(id), decimals: Number(requireText(decimals)) };
+  const parseInstrument = (token: unknown) => {
+    const { admin, id } = requireObject(requireObject(token).instrument);
+    return { admin: requireText(admin), id: requireText(id) };
   };
-  const base = parsePoolToken(selected.value.baseToken);
-  const quote = parsePoolToken(selected.value.quoteToken);
-  const lp = parsePoolToken(selected.value.lpToken);
+  const { baseToken, quoteToken, lpToken } = selected.value;
   return {
     dvv,
     grant,
     pool: selected,
     config: configuration,
-    base,
-    quote,
-    lp,
+    base: parseInstrument(baseToken),
+    quote: parseInstrument(quoteToken),
+    lp: parseInstrument(lpToken),
     state: poolState,
-    stateCid: poolState.contractId,
-    baseDecimals: base.decimals,
-    quoteDecimals: quote.decimals,
+    // With the reserves, the precisions make the pool quotable by the shared quote functions.
+    baseDecimals: parseTokenDecimals(baseToken),
+    quoteDecimals: parseTokenDecimals(quoteToken),
     baseReserve: requireText(poolState.value.baseReserve),
     quoteReserve: requireText(poolState.value.quoteReserve),
     lpTokenSupply: requireText(poolState.value.lpTokenSupply),
