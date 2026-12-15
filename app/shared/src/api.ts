@@ -23,6 +23,8 @@ export {
   PartyChallengeRequest,
   PartyConfirmation,
   createPingArguments,
+  PING_PACKAGE_ID,
+  PING_TEMPLATE_ID,
   PartySubmission,
   PARTY_REGISTRATION_BLOCKS,
   isPartyRegistrationBlock,

@@ -1,5 +1,11 @@
 import { DexClientError, type DexClient } from '../client.js';
-import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
+import {
+  isPartyId,
+  isPreparationExpired,
+  PING_TEMPLATE_ID,
+  type Onboarding,
+  type PartyChallenge,
+} from '@canton-dex/shared';
 import { createWalletConnection, walletLabels, type WalletConnection, type SnapSession } from './wallet-connection.js';
 import { pickCip103Wallet, createCip103Wallet } from './cip103-picker.js';
 import {
@@ -278,6 +284,8 @@ export function createPartySetupWizard(config: Config) {
     const challenge = pending ?? (await api.challengeParty(onboardingId, { partyId }));
     signal.throwIfAborted();
     if (challenge.partyId !== partyId) throw new Error('The venue returned a challenge for another party.');
+    if (challenge.templateId !== PING_TEMPLATE_ID)
+      throw new Error('The venue returned a challenge for another template.');
     const accountReadId = await refreshAccounts();
     signal.throwIfAborted();
     if (accountReadId !== latestAccountReadId)
