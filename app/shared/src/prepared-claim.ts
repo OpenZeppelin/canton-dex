@@ -19,6 +19,15 @@ import { base64ToBytes } from './bytes.js';
 
 const HASH_BYTES = 32;
 
+/** The operations whose prepared transaction a wallet checks before it signs. */
+export type PreparedOperation = 'claim' | 'deposit' | 'withdrawal' | 'swap' | 'swap recovery';
+
+/** A checked prepared transaction: the hash to sign and the amounts the signer authorizes. */
+export interface VerifiedAmounts {
+  hash: Uint8Array<ArrayBuffer>;
+  amounts: TokenAmount[];
+}
+
 export function verifyPreparedValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -76,7 +85,7 @@ export async function computePreparedTransactionHash(preparedTransaction: string
 export async function verifyPreparedExercise(
   preparation: { preparedTransaction: string; hash: string },
   partyId: string,
-  operation: 'claim' | 'deposit' | 'withdrawal' | 'swap' | 'swap recovery',
+  operation: PreparedOperation,
 ) {
   const decoded = decodePreparedTransaction(preparation.preparedTransaction);
   const { transaction, metadata } = decoded;
@@ -127,10 +136,7 @@ export async function verifyPreparedExercise(
  * The transaction must have one root, the party's `TestTokenGrant_Claim` on a grant issued to it with
  * the described grant ID and amounts, and it may consume only that grant and contracts it creates itself.
  */
-export async function verifyPreparedClaim(
-  preparation: FaucetPreparation,
-  partyId: string,
-): Promise<{ hash: Uint8Array<ArrayBuffer>; amounts: TokenAmount[] }> {
+export async function verifyPreparedClaim(preparation: FaucetPreparation, partyId: string): Promise<VerifiedAmounts> {
   const { root: claim, inputs, consumedInputs, hash } = await verifyPreparedExercise(preparation, partyId, 'claim');
   verifyPreparedValue(
     claim.choiceId === FAUCET_CLAIM_CHOICE &&

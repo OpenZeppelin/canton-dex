@@ -6,7 +6,13 @@ import {
   type LiquidityRequestSubmission,
   type ProblemCode,
 } from '@canton-dex/client';
-import { isUserRejection, WalletError, type Cip103Wallet, type SnapWallet } from '@canton-dex/client/wallets';
+import {
+  isUserRejection,
+  WalletError,
+  type Cip103Wallet,
+  type SnapSignature,
+  type SnapWallet,
+} from '@canton-dex/client/wallets';
 import { useEffect, useRef, useState } from 'react';
 import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
 import { useAction } from '../../app/async';
@@ -21,13 +27,7 @@ type PreparedRequest = { outcome: 'prepared'; requestId: string; wallet: 'snap' 
 export interface LiquidityRequestFlow<Q, P extends PreparedRequest> {
   kind: LiquidityRequestKind;
   prepare: (requestId: string, quote: Q) => Promise<P | LiquidityRequestStatus>;
-  signSnap: (
-    wallet: SnapWallet,
-    preparation: P,
-    quote: Q,
-    partyId: string,
-    keyIndex: number,
-  ) => Promise<{ signature: string; fingerprint: string }>;
+  signSnap: (wallet: SnapWallet, preparation: P, quote: Q, partyId: string, keyIndex: number) => Promise<SnapSignature>;
   submit: (requestId: string, submission: LiquidityRequestSubmission) => Promise<LiquidityRequestStatus>;
   approveCip103: (
     wallet: Cip103Wallet,

@@ -13,6 +13,7 @@ import {
   type WithdrawalQuote,
 } from '@canton-dex/shared';
 import { bytesToHex } from '@canton-dex/shared/bytes';
+import type { PreparedOperation, VerifiedAmounts } from '@canton-dex/shared/prepared-claim';
 import satisfies from 'semver/functions/satisfies.js';
 import {
   isKeyIndex,
@@ -22,6 +23,7 @@ import {
   parseSnapPublicKey,
   parseSnapSignature,
   SNAP_ID,
+  type SnapSignature,
   type WalletKey,
 } from './snap-protocol.js';
 import { isRecord } from './helpers.js';
@@ -174,39 +176,31 @@ export interface SnapWallet {
     keyIndex: number,
     onBeforeSignature?: () => void,
     getVenueTimeMs?: () => number,
-  ): Promise<{ signature: string; fingerprint: string }>;
+  ): Promise<SnapSignature>;
   signSwapRecovery(
     preparation: SwapRecoveryPreparation,
     reviewed: SwapRequest,
     leg: SwapRecoveryPreparation['leg'],
     partyId: string,
     keyIndex: number,
-  ): Promise<{ signature: string; fingerprint: string }>;
+  ): Promise<SnapSignature>;
   signDeposit(
     preparation: DepositPreparation,
     reviewed: DepositQuote,
     partyId: string,
     keyIndex: number,
-  ): Promise<{ signature: string; fingerprint: string }>;
+  ): Promise<SnapSignature>;
   /** Checks that the prepared transaction is this party's reviewed withdrawal, then asks the Snap to sign its hash. */
   signWithdrawal(
     preparation: WithdrawalPreparation,
     reviewed: WithdrawalQuote,
     partyId: string,
     keyIndex: number,
-  ): Promise<{ signature: string; fingerprint: string }>;
+  ): Promise<SnapSignature>;
   /** Checks that the prepared transaction is this party's claim and that the hash is its own, then asks the Snap to sign. */
-  signClaim(
-    preparation: FaucetPreparation,
-    partyId: string,
-    keyIndex: number,
-  ): Promise<{ signature: string; fingerprint: string }>;
+  signClaim(preparation: FaucetPreparation, partyId: string, keyIndex: number): Promise<SnapSignature>;
   /** Checks the registration against the approved party name and wallet key, then asks the Snap to sign. */
-  signTopology(
-    registration: TopologyRegistration,
-    key: WalletKey,
-    keyIndex: number,
-  ): Promise<{ signature: string; fingerprint: string }>;
+  signTopology(registration: TopologyRegistration, key: WalletKey, keyIndex: number): Promise<SnapSignature>;
 }
 
 /** Keeps using the MetaMask provider that authorized this instance's Canton Snap connection. */
@@ -261,11 +255,11 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
   }
 
   /** Signs the verified hash. The Snap shows the operation `describe` gives for the verified amounts. */
-  async function signVerifiedAmounts<V extends { hash: Uint8Array; amounts: TokenAmount[] }>(
+  async function signVerifiedAmounts<V extends VerifiedAmounts>(
     keyIndex: number,
     recipient: string,
     verification: Promise<V>,
-    kind: 'claim' | 'deposit' | 'withdrawal' | 'swap' | 'swap recovery',
+    kind: PreparedOperation,
     describe: (verified: V) => string,
     onBeforeSignature?: () => void,
   ) {

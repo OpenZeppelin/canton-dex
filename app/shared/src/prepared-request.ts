@@ -5,7 +5,7 @@
  */
 import type { Identifier, Value } from '@canton-network/core-ledger-proto';
 import { toTimestampMicros } from './api/helpers.js';
-import { DECIMAL, isPositiveDecimal, isSameAmount, type TokenAmount } from './api/amounts.js';
+import { DECIMAL, isPositiveDecimal, isSameAmount } from './api/amounts.js';
 import {
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   toDepositTerms,
@@ -38,6 +38,7 @@ import {
   getScalar,
   isOnlyParty,
   verifyPreparedExercise,
+  type VerifiedAmounts,
 } from './prepared-claim.js';
 
 function isEmptyAllocationArgs(value: Value | undefined): boolean {
@@ -311,7 +312,7 @@ export async function verifyPreparedSwapRecovery(
   reviewed: swaps.SwapRequest,
   leg: swaps.SwapRecovery['leg'],
   partyId: string,
-): Promise<{ hash: Uint8Array<ArrayBuffer>; amounts: TokenAmount[] }> {
+): Promise<VerifiedAmounts> {
   const getVenueTimeMs = swaps.createVenueClock(preparation.reportedAtMs);
   const contractId = swaps.verifySwapRecovery(preparation, reviewed, leg, partyId, getVenueTimeMs());
   const { snap, commandId, synchronizerId, allocationInterfaceId, disclosedContract } = preparation;
