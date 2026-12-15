@@ -5,7 +5,7 @@ import {
   type FaucetInstrument,
   type PartyTopology,
 } from '@canton-dex/shared';
-import { loadHoldingTotals, sumHoldings, type HoldingRecord } from '../canton/holdings.js';
+import { listHoldingTotals, sumHoldings, type HoldingRecord } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
   listActiveContracts,
@@ -168,7 +168,7 @@ export const faucetLedger = {
 
   /** Totals the holdings the party owns, of any CIP-0112 registry, read with the trader's own rights. */
   async listBalances(trader: Caller, party: string): Promise<Balance[]> {
-    return loadHoldingTotals(await createSdkForCaller(ledgerApiUrl, trader.accessToken), party);
+    return listHoldingTotals(await createSdkForCaller(ledgerApiUrl, trader.accessToken), party);
   },
 
   /**

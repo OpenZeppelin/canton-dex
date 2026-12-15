@@ -56,7 +56,7 @@ export function sumHoldings(holdings: readonly HoldingRecord[], owner: string): 
 }
 
 /** Totals the holdings the party owns at the ledger end, per instrument of any CIP-0112 registry, read as that party. */
-export async function loadHoldingTotals(sdk: CallerSdk, party: string): Promise<Balance[]> {
+export async function listHoldingTotals(sdk: CallerSdk, party: string): Promise<Balance[]> {
   const holdings = await sdk.token.v2.utxos.list({ partyId: party, includeLocked: true });
   return sumHoldings(
     holdings.map(({ interfaceViewValue, activeContract }) => ({
