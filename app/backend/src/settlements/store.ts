@@ -1,6 +1,6 @@
 import { DEFERRAL_SECONDS, MAX_SETTLEMENT_DEFERRALS } from '@canton-dex/shared';
 import { sql } from 'kysely';
-import type { Database, DeferralColumns, Db, SettlementAttemptResult } from '../platform/database.js';
+import type { Database, Db, DeferralColumns, SettlementKind, StoredSettlementResult } from '../platform/database.js';
 import type { DryRunSkip } from './dry-run.js';
 import type { SettlementAttempt } from './settlement-engine.js';
 
@@ -44,10 +44,28 @@ export async function deferSkippedRequests<Request>(
   return deferrable.filter((_, index) => deferred[index]).map(({ request }) => request);
 }
 
+export async function hasSettlementTurn(
+  db: Db,
+  poolId: string,
+  kind: SettlementKind,
+  hasOtherReady: () => Promise<boolean>,
+) {
+  const row = await db
+    .selectFrom('settlements')
+    .select('kind')
+    .where('pool_id', '=', poolId)
+    .orderBy('created_at', 'desc')
+    .orderBy('command_id', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  return !row || (row.kind === 'swap') !== (kind === 'swap') || !(await hasOtherReady());
+}
+
 export async function insertSettlement(
   db: Db,
-  kind: Database['settlements']['kind'],
+  kind: SettlementKind,
   attempt: SettlementAttempt<unknown>,
+  swapInputAllocation?: string,
 ) {
   await db
     .insertInto('settlements')
@@ -57,6 +75,7 @@ export async function insertSettlement(
       command_id: attempt.commandId,
       operator_party: attempt.operator,
       begin_offset: String(attempt.beginOffset),
+      swap_input_allocation: swapInputAllocation,
     })
     .execute();
 }
@@ -69,7 +88,7 @@ export async function saveSettlementOffset(db: Db, commandId: string, offset: nu
     .execute();
 }
 
-export async function saveSettlementResult(db: Db, commandId: string, result: SettlementAttemptResult) {
+export async function saveSettlementResult(db: Db, commandId: string, result: StoredSettlementResult) {
   await db
     .updateTable('settlements')
     .set({ result: JSON.stringify(result) })

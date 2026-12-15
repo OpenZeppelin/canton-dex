@@ -1,4 +1,10 @@
-import { DexClientError, type DexClient, type PoolSummary, type SwapRequest } from '@canton-dex/client';
+import {
+  DexClientError,
+  type DexClient,
+  type PoolSummary,
+  type SwapRequest,
+  type SwapSettlement,
+} from '@canton-dex/client';
 import { approveCip103SwapRecovery, isUserRejection } from '@canton-dex/client/wallets';
 import { createVenueClock, SwapListQuery } from '@canton-dex/shared';
 import { Badge, Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
@@ -10,10 +16,12 @@ import {
   focusShownElement,
   formatShortId,
   getSwapLegs,
+  getSwapSettlement,
   isRejectedSignature,
   parseSnapKeyIndex,
   poolLoadErrorMessage,
   type SwapLeg,
+  type SwapSettlementState,
   verifySnapFingerprint,
 } from './helpers';
 import { useRequestPages } from './useRequestPages';
@@ -42,6 +50,34 @@ type RecoveryProgress = { attempt: symbol } & (
   | { outcome: 'rejected'; error: Error }
 );
 type Recoveries = Partial<Record<SwapLeg, RecoveryProgress>>;
+
+/** What a settlement state means for the funds of the trader. A settled swap shows its payout instead. */
+const settlementNotes: Partial<Record<SwapSettlementState, string>> = {
+  queued: 'The venue settles the swaps of a pool one at a time, in the order Canton recorded them.',
+  settling: 'The venue submitted the settlement. This list shows the result when Canton records it.',
+  deferred:
+    'The venue could not settle the swap at the current pool state. It tries again when the pool state changes, before the settlement deadline.',
+  skipped: 'The venue could not settle the swap.',
+  returning: 'The venue cancels the swap and returns your funds.',
+  withdrawn: 'An allocation was withdrawn, so the venue cannot settle this swap.',
+};
+
+const isFinalSettlement = (settlement: SwapSettlement | undefined) =>
+  settlement?.outcome === 'settled' || settlement?.outcome === 'returned';
+
+/**
+ * Adds a later list row of the same swap to the shown row. A later read can lag the ledger evidence of an earlier one,
+ * so the evidence of a withdrawal and a final settlement stay. The other settlement states come from the later row.
+ */
+function mergeSwapEvidence(shown: SwapRequest, row: SwapRequest): SwapRequest {
+  const settlement = isFinalSettlement(shown.settlement) ? shown.settlement : row.settlement;
+  return {
+    ...row,
+    inputReturned: shown.inputReturned || row.inputReturned,
+    outputReleased: shown.outputReleased || row.outputReleased,
+    ...(settlement && { settlement }),
+  };
+}
 
 /**
  * Searches the trader's list by what follows the request ID in the swap ID, since a request ID from another client can
@@ -113,18 +149,25 @@ function SwapActivityItem({
   const deadlinePassed = useTimeReached(Date.parse(swap.terms.settlementDeadline) + 1, getVenueTimeMs);
   const [recoveries, setRecoveries] = useState<Recoveries>({});
   const [recovering, setRecovering] = useState<SwapLeg>();
-  const { amountIn, minOut, legs } = getSwapLegs(
-    {
-      ...swap,
-      inputReturned: swap.inputReturned || recoveries.input?.outcome === 'confirmed',
-      outputReleased: swap.outputReleased || recoveries.output?.outcome === 'confirmed',
-    },
-    pool,
-  );
+  const [listed, setListed] = useState(swap);
+  const [shown, setShown] = useState(swap);
+  if (listed !== swap) {
+    setListed(swap);
+    setShown(mergeSwapEvidence(shown, swap));
+  }
+  const evidenced = {
+    ...shown,
+    inputReturned: shown.inputReturned || recoveries.input?.outcome === 'confirmed',
+    outputReleased: shown.outputReleased || recoveries.output?.outcome === 'confirmed',
+  };
+  const { amountIn, minOut, payout, legs } = getSwapLegs(evidenced, pool);
+  const settlement = getSwapSettlement(evidenced);
+  const settlementNote = settlementNotes[settlement.state];
   const hasOpenLeg = legs.some(({ done }) => !done);
+  const isLegDone = (leg: SwapLeg) => legs.some((item) => item.leg === leg && item.done);
   const canRecover = Boolean(cip103Wallet || (snapSession && keyIndex !== undefined));
-  useRecoveryEvidence(client, swap, 'input', swap.inputReturned ? undefined : recoveries.input, setRecoveries);
-  useRecoveryEvidence(client, swap, 'output', swap.outputReleased ? undefined : recoveries.output, setRecoveries);
+  useRecoveryEvidence(client, swap, 'input', isLegDone('input') ? undefined : recoveries.input, setRecoveries);
+  useRecoveryEvidence(client, swap, 'output', isLegDone('output') ? undefined : recoveries.output, setRecoveries);
 
   // The venue lists only the swaps of the account's verified party. The recovery endpoints use the owner of the listed
   // swap, so the recovery needs no pool grant or onboarding.
@@ -161,7 +204,7 @@ function SwapActivityItem({
       if (keyIndex === undefined) return;
       const preparation = await client.swaps.prepareSwapRecovery(swap.inputAllocation, leg);
       verifyCurrentWallet();
-      const signed = await session.wallet.signSwapRecovery(preparation, swap, leg, swap.partyId, keyIndex);
+      const signed = await session.wallet.signSwapRecovery(preparation, shown, leg, shown.partyId, keyIndex);
       verifySnapFingerprint(signed.fingerprint, preparation.signerFingerprint, keyIndex);
       verifyCurrentWallet();
       const { signature } = signed;
@@ -182,7 +225,7 @@ function SwapActivityItem({
     try {
       const allocation = await client.swaps.loadSwapRecovery(swap.inputAllocation, leg);
       verifyCurrentWallet();
-      await approveCip103SwapRecovery(wallet, allocation, swap, leg, swap.partyId, (error) => {
+      await approveCip103SwapRecovery(wallet, allocation, shown, leg, shown.partyId, (error) => {
         if (isUserRejection(error)) updateRecovery({ attempt, outcome: 'rejected', error });
         else markPending('unknown', error);
       });
@@ -205,6 +248,33 @@ function SwapActivityItem({
       </div>
       <DefinitionList
         rows={[
+          ['Settlement', settlement.label],
+          ...(payout
+            ? ([
+                [
+                  'You received',
+                  <span key="payout" className="tabular-nums">
+                    {payout.amountOut}
+                  </span>,
+                ],
+                [
+                  'Swap receipt',
+                  <code key="receipt" title={payout.receiptCid} className="text-xs">
+                    {formatShortId(payout.receiptCid)}
+                  </code>,
+                ],
+              ] as const)
+            : []),
+          ...(settlement.reason
+            ? ([
+                [
+                  'Reason',
+                  <code key="reason" className="text-xs">
+                    {settlement.reason}
+                  </code>,
+                ],
+              ] as const)
+            : []),
           [
             'Settlement deadline',
             <time key="deadline" dateTime={swap.terms.settlementDeadline}>
@@ -219,6 +289,7 @@ function SwapActivityItem({
           ],
         ]}
       />
+      {settlementNote && <p className="pool-caption">{settlementNote}</p>}
       <ul aria-label="Allocations" className="grid gap-3">
         {legs.map(({ leg, name, allocation, done, state, recover }) => {
           const progress = recoveries[leg];
@@ -304,8 +375,9 @@ export function SwapActivity({ client }: { client: DexClient }) {
   return (
     <div className="flex flex-col gap-6">
       <p className="text-muted-foreground text-sm">
-        Each swap locks the tokens you pay and authorizes receipt of the other token. After the settlement deadline, you
-        can withdraw each allocation that is still open, also without pool access.
+        Each swap locks the tokens you pay and authorizes receipt of the other token. The venue settles the swap at the
+        current pool price, or returns your funds. After the settlement deadline, you can withdraw each allocation that
+        is still open, also without pool access.
       </p>
       {snapSession && (
         <div className="max-w-xs">

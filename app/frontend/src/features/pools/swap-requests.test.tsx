@@ -30,6 +30,18 @@ const recoveredSwap = createSwapRequestForTest('input-D', { inputReturned: true,
 /** The second pair under the request ID of `lockedSwap`. */
 const repeatedSwap = createSwapRequestForTest('input-E');
 const submittedNote = /Your wallet was asked to withdraw the allocation\./;
+const settled = {
+  outcome: 'settled',
+  amountOut: '27.198326',
+  receiptCid: 'receipt-S',
+  stateCid: 'state-S',
+  updateId: 'update-S',
+} as const;
+/** A swap in the other direction that settled with more than its signed minimum. */
+const settledSwap = createSwapRequestForTest('input-S', {
+  terms: { ...swapTerms, direction: 'QuoteToBase' },
+  settlement: settled,
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -108,7 +120,7 @@ function listShownSwaps() {
       .getAllByRole('listitem')
       .map((item) => [
         item.querySelector('code')?.title,
-        within(item).getByText(/^(Locked|Returned|Open|Released)$/).textContent,
+        within(item).getByText(/^(Locked|Returned|Paid|Open|Released|Received)$/).textContent,
         within(item).queryByRole('button')?.textContent ?? null,
       ]),
   }));
@@ -161,6 +173,53 @@ it('lists each swap pair by its input allocation with the ledger evidence of eac
   ]);
   expect(screen.getAllByTitle(swapTerms.requestId)).toHaveLength(5);
   expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledOnce();
+});
+
+it('shows the settlement of each swap and offers withdrawal only of the open allocations it leaves', async () => {
+  renderActivity([
+    lockedSwap,
+    createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } }),
+    createSwapRequestForTest('input-C', { settlement: { outcome: 'deferred', reason: 'BelowMinOut' } }),
+    createSwapRequestForTest('input-H', {
+      settlement: { outcome: 'deferred', reason: 'BelowMinOut' },
+      outputReleased: true,
+    }),
+    createSwapRequestForTest('input-D', {
+      settlement: { outcome: 'skipped', reason: 'allocation-inactive' },
+      inputReturned: true,
+    }),
+    createSwapRequestForTest('input-E', { settlement: { outcome: 'returning' } }),
+    createSwapRequestForTest('input-I', { settlement: { outcome: 'returning' }, inputReturned: true }),
+    createSwapRequestForTest('input-F', { settlement: { outcome: 'returned' } }),
+    createSwapRequestForTest('input-G', { settlement: settled }),
+  ]);
+  await screen.findAllByText(/^dCBTC\/cUSDC · Created/);
+
+  const withdraw = 'Withdraw 10 dCBTC';
+  const release = 'Release receipt permission';
+  // The settlement rows come before the deadline and the request reference.
+  expect(
+    screen.getAllByRole('group').map((card) => [
+      ...within(card)
+        .getAllByRole('definition')
+        .slice(0, -2)
+        .map((value) => value.textContent),
+      ...within(card)
+        .queryAllByRole('button')
+        .map((button) => button.textContent),
+    ]),
+  ).toEqual([
+    ['Queued', withdraw, release],
+    ['Settlement in progress', withdraw, release],
+    ['Deferred', 'BelowMinOut', withdraw, release],
+    ['Withdrawn', withdraw],
+    ['Withdrawn', release],
+    ['Return in progress', withdraw, release],
+    ['Return in progress', release],
+    ['Funds returned'],
+    ['Settled', '27.198326 cUSDC', 'receipt-S'],
+  ]);
+  expect(screen.getAllByRole('heading', { name: '10 dCBTC for at least 20 cUSDC' })).toHaveLength(9);
 });
 
 it.each([
@@ -320,6 +379,33 @@ it('checks a submitted leg again until the list shows the withdrawal of its own 
   expect(recover).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ['a return', { settlement: { outcome: 'returned' } }, 'Funds returned', []],
+  ['the payout of a settlement', { settlement: settled }, '27.198326 cUSDC', []],
+  ['the withdrawal of the input', { inputReturned: true }, 'Withdrawn', ['Release receipt permission']],
+] as const)('keeps %s when a later list read lags the ledger', async (_case, evidence, shown, actions) => {
+  const { client } = renderActivity([lockedSwap]);
+  await screen.findByText('1 swap loaded');
+  const lagging = Promise.withResolvers<OwnSwapRequestPage>();
+  client.swaps.listOwnSwapRequests
+    .mockResolvedValueOnce(createPage([{ ...lockedSwap, ...evidence }]))
+    .mockReturnValueOnce(lagging.promise);
+  await clickButton('Refresh');
+  await screen.findByText(shown);
+  await clickButton('Refresh');
+
+  await act(async () => {
+    // Each answer of the venue is a new row, here without the evidence of the earlier read.
+    lagging.resolve(createPage([{ ...lockedSwap }]));
+    await lagging.promise;
+  });
+  expect(screen.getByText(shown)).toBeDefined();
+  expect(screen.queryAllByRole('button', { name: /^(Withdraw|Release)/ }).map((button) => button.textContent)).toEqual(
+    actions,
+  );
+  expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledTimes(3);
+});
+
 it.each(['pending', 'hanging'] as const)('allows retry after the status deadline when a check is %s', async (check) => {
   const { client } = renderActivity([lockedSwap]);
   const recover = vi
@@ -449,11 +535,11 @@ it('lists the swap requests of delegated pools for the operator, one row per pai
   const client = createClientForTest();
   client.swaps.listSwapRequests
     .mockResolvedValueOnce({ items: [lockedSwap, repeatedSwap], nextCursor: 'input-E', pools: [swapPool] })
-    .mockResolvedValueOnce({ items: [inputReturnedSwap], nextCursor: null, pools: [swapPool] });
+    .mockResolvedValueOnce({ items: [inputReturnedSwap, settledSwap], nextCursor: null, pools: [swapPool] });
   render(<OperatorSwapRequests client={client} />);
   await screen.findByText('2 requests loaded');
   await clickButton('Load more');
-  await screen.findByText('3 requests loaded');
+  await screen.findByText('4 requests loaded');
 
   const deadline = new Date(swapTerms.settlementDeadline).toLocaleString();
   const created = new Date(lockedSwap.createdAt).toLocaleString();
@@ -469,15 +555,17 @@ it('lists the swap requests of delegated pools for the operator, one row per pai
       ),
   ).toEqual(
     [
-      ['Input locked', 'Receipt open'],
-      ['Input locked', 'Receipt open'],
-      ['Input returned', 'Receipt open'],
-    ].map((badges) => [
+      ['10 dCBTC for at least 20 cUSDC', 'Input lockedReceipt open', 'Queued'],
+      ['10 dCBTC for at least 20 cUSDC', 'Input lockedReceipt open', 'Queued'],
+      ['10 dCBTC for at least 20 cUSDC', 'Input returnedReceipt open', 'Withdrawn'],
+      ['10 cUSDC for at least 20 dCBTC', 'Input paidReceipt received', 'SettledPaid 27.198326 dCBTCreceipt-S'],
+    ].map(([terms, badges, settlement]) => [
       `${reference}Alice`,
       'dCBTC/cUSDC',
-      '10 dCBTC for at least 20 cUSDC',
+      terms,
       deadline,
-      badges.join(''),
+      badges,
+      settlement,
       created,
     ]),
   );

@@ -1178,12 +1178,14 @@ it('authorizes at the venue deadline even when the browser clock is ahead and se
   expect(review.getByText(new Date(reviewedDeadline).toLocaleString()).getAttribute('dateTime')).toBe(reviewedDeadline);
   expect(
     review.getByText(
-      'Authorizing locks 10 dCBTC. This demo supports locking funds and withdrawing them after the settlement deadline in Swap activity.',
+      'Authorizing locks 10 dCBTC until the venue settles the swap or returns the funds. After the settlement deadline, you can also withdraw them in Swap activity.',
     ),
   ).toBeDefined();
   fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
 
-  await screen.findByText('Canton recorded your swap. View swap activity for the current status of both allocations.');
+  await screen.findByText(
+    'Canton recorded your swap. View swap activity for its settlement and the amount you receive.',
+  );
   expect(screen.getByRole('heading', { name: 'Swap request' })).toBe(document.activeElement);
   const [requestId = ''] = listRequestIds(approve);
   expect(requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
@@ -1336,7 +1338,9 @@ it('finishes a swap authorization in its hidden tab after a keyboard change of t
     gate.resolve(undefined);
     await gate.promise;
   });
-  await screen.findByText('Canton recorded your swap. View swap activity for the current status of both allocations.');
+  await screen.findByText(
+    'Canton recorded your swap. View swap activity for its settlement and the amount you receive.',
+  );
   expect(document.activeElement).toBe(depositTab);
   expect(approve).toHaveBeenCalledOnce();
   await selectTab('Swap');
@@ -1411,7 +1415,8 @@ it('stops offering authorization once the signing window closes and gives a new 
   expect(next.getByRole<HTMLButtonElement>('button', { name: 'Authorize swap' }).disabled).toBe(false);
 });
 
-const confirmedSwapText = 'Canton recorded your swap. View swap activity for the current status of both allocations.';
+const confirmedSwapText =
+  'Canton recorded your swap. View swap activity for its settlement and the amount you receive.';
 
 /** Reviews 10 dCBTC for a party that signs with a Snap. The Snap signs with the registered key of the party. */
 async function reviewSnapSwap(clockSkewMs = 0) {

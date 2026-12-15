@@ -1,6 +1,12 @@
-import type { DexClient, PoolReserves, PoolSummary, SwapDirection, SwapSnapshot } from '@canton-dex/client';
 import {
   calculateSwapQuote,
+  type DexClient,
+  type PoolReserves,
+  type PoolSummary,
+  type SwapDirection,
+  type SwapSnapshot,
+} from '@canton-dex/client';
+import {
   createVenueClock,
   DAML_DECIMAL_PLACES,
   decimalToUnits,
@@ -341,7 +347,7 @@ export function SwapTicket({
           <div role="status" className="grid gap-3 text-sm">
             <p>
               {request.outcome === 'confirmed'
-                ? 'Canton recorded your swap. View swap activity for the current status of both allocations.'
+                ? 'Canton recorded your swap. View swap activity for its settlement and the amount you receive.'
                 : 'Canton recorded no swap for this request before its deadline. You can review a new swap.'}
             </p>
             <details>
@@ -392,10 +398,9 @@ export function SwapTicket({
           </p>
         ) : (
           <>
-            {/* TEMPORARY(swap settlement): change this text when the venue settles swaps. */}
             <p className="pool-caption">
-              Authorizing locks {reviewed.amountIn} {tokens.tokenIn.symbol}. This demo supports locking funds and
-              withdrawing them after the settlement deadline in Swap activity.
+              Authorizing locks {reviewed.amountIn} {tokens.tokenIn.symbol} until the venue settles the swap or returns
+              the funds. After the settlement deadline, you can also withdraw them in Swap activity.
             </p>
             {authorization.wallet === 'cip103' && (
               <p className="pool-caption">

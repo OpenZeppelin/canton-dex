@@ -72,6 +72,9 @@ export const SwapTerms = Type.Object({
 });
 export type SwapTerms = Static<typeof SwapTerms>;
 
+/** Which pool token the trader pays, as `Lib.Swap.SwapDirection` names it. */
+export type SwapDirection = SwapTerms['direction'];
+
 /** Both allocations carry this settlement ID, computed by Lib.Swap.swapId from the signed terms. */
 export function toSwapSettlementId(terms: SwapTerms): `swap:${string}` {
   const amounts = [terms.amountIn, terms.minOut].map(decimalToUnits);
@@ -155,6 +158,11 @@ export const SwapRequestStatus = Type.Object({
 });
 export type SwapRequestStatus = Static<typeof SwapRequestStatus>;
 
+export type SwapSettlement =
+  | { outcome: 'settling' | 'returning' | 'returned' }
+  | { outcome: 'deferred' | 'skipped'; reason: string }
+  | { outcome: 'settled'; amountOut: string; receiptCid: string; stateCid: string; updateId: string };
+
 export interface SwapRequest {
   inputAllocation: string;
   outputAllocation: string;
@@ -166,6 +174,7 @@ export interface SwapRequest {
   createdAt: string;
   inputReturned: boolean;
   outputReleased: boolean;
+  settlement?: SwapSettlement;
 }
 
 export const SwapListQuery = Type.Object(
@@ -219,6 +228,8 @@ export function verifySwapRecovery(
     !recovery.synchronizerId ||
     !isVenueTime(venueTimeMs) ||
     !(Date.parse(reviewed.terms.settlementDeadline) < venueTimeMs) ||
+    reviewed.settlement?.outcome === 'settled' ||
+    reviewed.settlement?.outcome === 'returned' ||
     (input ? reviewed.inputReturned : reviewed.outputReleased)
   )
     throw new Error('Refresh swap activity to check which allocations can be withdrawn.');

@@ -18,7 +18,7 @@ import type { Caller } from '../iam/authentication.js';
 import { verifySignedHash } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
-import type { Db, RecordedLiquidityRequest, StoredRequestPreparation } from '../platform/database.js';
+import type { Db, RecordedLiquidityRequest, SettlementKind, StoredRequestPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { loadPausedPoolIds } from '../venue/store.js';
 import type { PoolQueries } from '../venue/workflow.js';
@@ -159,7 +159,7 @@ export const createPoolCannotQuote = (kind: LiquidityRequestKind) =>
  * A paused pool gives no quote and no first preparation. A request prepared before the pause still reaches the ledger,
  * as a CIP-0103 wallet submits it without the backend, and waits there until the pool resumes.
  */
-export async function requireRunningPool(db: Db, kind: LiquidityRequestKind | 'swap', poolId: string): Promise<void> {
+export async function requireRunningPool(db: Db, kind: SettlementKind, poolId: string): Promise<void> {
   if ((await loadPausedPoolIds(db)).has(poolId))
     throw new HttpError(409, `The operator paused this pool: new ${kind} requests open once it resumes`);
 }
