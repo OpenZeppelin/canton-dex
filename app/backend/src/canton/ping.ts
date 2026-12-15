@@ -4,7 +4,6 @@ import { scanHistory } from './history.js';
 import { type Ledger, type Transaction } from './ledger.js';
 import { parseEpochNanos, requireObject } from './helpers.js';
 
-export { PING_PACKAGE_ID as pingPackageId, PING_TEMPLATE_ID as pingTemplateId };
 const pingTemplate = PING_TEMPLATE_ID.replace(PING_PACKAGE_ID, '#canton-builtin-admin-workflow-ping');
 
 interface PingQuery {

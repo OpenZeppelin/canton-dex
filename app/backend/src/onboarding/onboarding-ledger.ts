@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { createPingArguments } from '@canton-dex/shared';
-import { findPing, pingPackageId, pingTemplateId } from '../canton/ping.js';
+import { createPingArguments, PING_PACKAGE_ID, PING_TEMPLATE_ID } from '@canton-dex/shared';
+import { findPing } from '../canton/ping.js';
 import { scanHistory } from '../canton/history.js';
 import {
   createExerciseCommand,
@@ -148,17 +148,17 @@ async function findIssuance(
 }
 
 async function requirePingPackage() {
-  if (!(await isPackageRegistered(operatorLedger.api, pingPackageId))) {
+  if (!(await isPackageRegistered(operatorLedger.api, PING_PACKAGE_ID))) {
     throw new HttpError(
       503,
-      `The venue participant is missing the trusted Ping package ${pingPackageId}. Contact the venue operator.`,
+      `The venue participant is missing the trusted Ping package ${PING_PACKAGE_ID}. Contact the venue operator.`,
       'PARTY_PROOF_PACKAGE_UNAVAILABLE',
     );
   }
 }
 
 export const onboardingLedger: OnboardingLedger = {
-  pingTemplateId,
+  pingTemplateId: PING_TEMPLATE_ID,
   loadSynchronizerId,
   isReviewTransferred,
   async loadPingContext() {

@@ -1,8 +1,8 @@
+import { PING_PACKAGE_ID } from '@canton-dex/shared';
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as parties from '../../../src/canton/external-parties.js';
 import * as ledger from '../../../src/canton/ledger.js';
-import { pingPackageId } from '../../../src/canton/ping.js';
 import { admitParty } from '../../../src/onboarding/party-admission.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
 import * as manifests from '../../../src/venue/packages.js';
@@ -25,7 +25,7 @@ const check = () => admitParty(trader, 'operator', ['approved']);
 const dexId = 'dex';
 const registryId = 'registry';
 const dependencyId = 'registry-dependency';
-const needed = [pingPackageId, dexId, registryId, dependencyId];
+const needed = [PING_PACKAGE_ID, dexId, registryId, dependencyId];
 const token = { allocationFactory: 'allocate', settlementFactory: 'settle' };
 
 function setup(
