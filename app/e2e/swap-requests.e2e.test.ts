@@ -225,7 +225,11 @@ it(
 
     await revokePoolAccess(operator, pool.lpAdmin, command);
     await expectProblem(() => swaps.loadSwapAuthorization(poolId), 403);
-    expect(await swaps.reconcileSwapRequest(requestId, { grantCid })).toEqual({ requestId, outcome: 'confirmed' });
+    // A CIP-0103 swap has no venue preparation, so its status needs the signed deadline.
+    expect(await swaps.reconcileSwapRequest(requestId, { grantCid, settlementDeadline })).toEqual({
+      requestId,
+      outcome: 'confirmed',
+    });
     const returnTimeoutMs = Math.max(0, Date.parse(terms.settlementDeadline) - Date.now()) + discoveryTimeoutMs;
     await expect.poll(listTraderSwaps, { timeout: returnTimeoutMs }).toMatchObject([
       {
