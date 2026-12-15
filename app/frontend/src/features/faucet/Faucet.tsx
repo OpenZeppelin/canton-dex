@@ -8,11 +8,12 @@ import {
 import { FAUCET_CLAIM_CHOICE, formatAmounts, isGrantable, isPreparationExpired } from '@canton-dex/shared';
 import { isKeyIndex, isUserRejection, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import './faucet.css';
 import { useWalletConnection } from '../../app/walletConnection';
+import { useWalletAttempt } from '../../app/walletAttempt';
 
 /**
  * The trader's faucet page: requests test tokens for the verified party and shows its balances. A
@@ -20,7 +21,8 @@ import { useWalletConnection } from '../../app/walletConnection';
  * its CIP-0103 wallet. `onClaimActive` reports whether a claim is under review or in progress.
  */
 export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimActive: (active: boolean) => void }) {
-  const wallet = useWalletConnection();
+  const { identity } = useWalletConnection();
+  const { session, wallet, isMounted, isCurrent, withReservation } = useWalletAttempt();
   const account = useAsync((signal) => client.onboarding.loadOwnOnboarding({ signal }));
   const party = account.data?.party?.status === 'CONFIRMED' ? account.data.party : undefined;
   const partyId = account.data?.verifiedPartyId;
@@ -35,14 +37,12 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const [signed, setSigned] = useState<FaucetSubmission>();
   const [notice, setNotice] = useState('');
   const [keyIndex, setKeyIndex] = useState('0');
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  useEffect(
+    () => () => {
       onClaimActive(false);
-    };
-  }, [onClaimActive]);
+    },
+    [onClaimActive],
+  );
   const amounts = (tokens.data ?? [])
     .map((t) => ({ instrumentId: t.instrumentId, amount: (values[t.instrumentId] ?? t.defaultAmount).trim() }))
     .filter((a) => a.amount !== '');
@@ -50,13 +50,9 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     amounts.length > 0 &&
     amounts.every((a) => tokens.data?.some((t) => t.instrumentId === a.instrumentId && isGrantable(t, a.amount)));
   const action = useAction(async () => {
-    const identity = wallet.identity;
-    const snap = wallet.snapSession;
-    const cip103 = wallet.cip103Wallet;
     if (!partyId) return;
-    if (grant || (cip103 && !prep)) {
-      if (!cip103) throw new Error('Reconnect your Canton wallet to continue.');
-      const isCurrent = () => mounted.current && wallet.connection.getSnapshot().cip103Wallet === cip103;
+    if (grant || (wallet && !prep)) {
+      if (!wallet) throw new Error('Reconnect your Canton wallet to continue.');
       if (!grant) {
         const prepared = await client.faucet.prepareWalletGrant({ amounts });
         if (isCurrent()) {
@@ -70,17 +66,16 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
         const discardRejectedClaim = (cause: unknown) => {
           if (!isUserRejection(cause)) return;
           clearActivityReference(identity, { kind: 'claim', id: grant.grantId });
-          if (mounted.current) setRequestedGrantId((id) => (id === grant.grantId ? undefined : id));
+          if (isMounted()) setRequestedGrantId((id) => (id === grant.grantId ? undefined : id));
         };
-        cip103.reserve?.();
-        try {
-          const accounts = await cip103.listAccounts();
-          if (!isCurrent()) return;
-          if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!cip103.requiresPrimary || a.primary)))
+        const approved = await withReservation(async () => {
+          const accounts = await wallet.listAccounts();
+          if (!isCurrent()) return false;
+          if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
             throw new Error('Select your registered party in the wallet. Set it as primary in the Wallet Gateway.');
           setRequestedGrantId(grant.grantId);
           saveActivityReference(identity, { kind: 'claim', id: grant.grantId });
-          await cip103.approveTransaction(
+          await wallet.approveTransaction(
             {
               commandId: grant.grantId,
               actAs: [partyId],
@@ -99,12 +94,12 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
             },
             discardRejectedClaim,
           );
-        } catch (cause) {
+          return true;
+        }).catch((cause: unknown) => {
           discardRejectedClaim(cause);
           throw cause;
-        } finally {
-          cip103.release?.();
-        }
+        });
+        if (!approved) return;
       }
       if (!isCurrent()) return;
       const receipt = await client.faucet.loadClaim(grant.grantId);
@@ -117,11 +112,11 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       balances.reload();
       return;
     }
-    if (!party || !snap) return;
+    if (!party || !session) return;
     setNotice('');
     if (!prep) {
       const prepared = await client.faucet.prepareClaim({ amounts });
-      if (mounted.current && snap.isCurrent()) setPrep(prepared);
+      if (isCurrent()) setPrep(prepared);
       return;
     }
     let submission = signed;
@@ -130,8 +125,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
         setPrep(undefined);
         throw new Error('The claim expired. Prepare it again.');
       }
-      const result = await snap.wallet.signClaim(prep, party.partyId, Number(keyIndex));
-      if (!mounted.current || !snap.isCurrent()) return;
+      const result = await session.wallet.signClaim(prep, party.partyId, Number(keyIndex));
+      if (!isCurrent()) return;
       if (result.fingerprint !== party.publicKeyFingerprint)
         throw new Error('Select the key index for your registered party.');
       submission = { grantId: prep.grantId, signature: result.signature };
@@ -143,7 +138,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       if (confirmed) return confirmed;
       if (error instanceof DexClientError && error.problem?.code === 'CLAIM_EXPIRED') {
         clearActivityReference(identity, { kind: 'claim', id: submission.grantId });
-        if (mounted.current) {
+        if (isMounted()) {
           setPrep(undefined);
           setSigned(undefined);
           balances.reload();
@@ -151,7 +146,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       }
       throw error;
     });
-    if (!mounted.current) return;
+    if (!isMounted()) return;
     setNotice('Claim confirmed: ' + formatAmounts(receipt.amounts));
     setPrep(undefined);
     setSigned(undefined);
@@ -196,8 +191,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               Register your party in <a href="#account">Account</a> to claim tokens.
             </p>
           )}
-          {partyId && !wallet.snapSession && !wallet.cip103Wallet && <p>Connect your wallet in the navigation bar.</p>}
-          {partyId && !party && wallet.snapSession && (
+          {partyId && !session && !wallet && <p>Connect your wallet in the navigation bar.</p>}
+          {partyId && !party && session && (
             <p>Disconnect MetaMask and connect the Canton wallet for your registered party.</p>
           )}
           {review && (
@@ -231,11 +226,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
           <Button
             className="workspace-primary"
             disabled={
-              (prep
-                ? !wallet.snapSession
-                : grant
-                  ? !wallet.cip103Wallet
-                  : !wallet.cip103Wallet && !(wallet.snapSession && party)) ||
+              (prep ? !session : grant ? !wallet : !wallet && !(session && party)) ||
               !partyId ||
               !valid ||
               action.pending ||

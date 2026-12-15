@@ -12,6 +12,7 @@ import { clearActivityReference, saveActivityReference } from '../../app/activit
 import { useAction } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { useWalletConnection } from '../../app/walletConnection';
+import { requireSnapParty, useWalletAttempt } from '../../app/walletAttempt';
 import { verifySnapFingerprint } from './helpers';
 
 type PreparedRequest = { outcome: 'prepared'; requestId: string; wallet: 'snap' | 'cip103' };
@@ -67,7 +68,8 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
   poolId: string,
   onFinished: () => void,
 ) {
-  const { connection, identity, snapSession, cip103Wallet } = useWalletConnection();
+  const { identity } = useWalletConnection();
+  const { session, wallet, isMounted, verify, withReservation } = useWalletAttempt();
   const { kind } = flow;
   const pendingKey = JSON.stringify([`${kind}-request`, identity, poolId]);
   const [status, setStatus] = useState<LiquidityRequestStatus | { outcome: 'requote' } | undefined>(() => {
@@ -77,13 +79,6 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
   const [lateFailure, setLateFailure] = useState<Error>();
   const requiresQuote = status?.outcome === 'expired' || status?.outcome === 'requote';
   const attemptId = useRef<string>(undefined);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   function clearPendingRequest(requestId: string) {
     if (sessionStorage.getItem(pendingKey) === requestId) sessionStorage.removeItem(pendingKey);
@@ -93,12 +88,12 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
   function discardRequest(requestId: string) {
     clearPendingRequest(requestId);
     clearActivityReference(identity, { kind, id: requestId });
-    if (mounted.current)
+    if (isMounted())
       setStatus((current) => (current?.outcome === 'pending' && current.requestId === requestId ? undefined : current));
   }
 
   function saveRequestStatus(next: LiquidityRequestStatus) {
-    if (!mounted.current) return next.outcome;
+    if (!isMounted()) return next.outcome;
     if (next.outcome !== 'expired') saveActivityReference(identity, { kind, id: next.requestId });
     if (isUnfinished(next)) sessionStorage.setItem(pendingKey, next.requestId);
     else clearPendingRequest(next.requestId);
@@ -118,13 +113,10 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
         if (next.outcome !== 'pending' || sessionStorage.getItem(pendingKey) === id) return saveRequestStatus(next);
       });
     if (pendingId) return reconcileRequest(pendingId);
-    if (!quote || requiresQuote || (!snapSession && !cip103Wallet)) return;
-
-    function verifyCurrentWallet() {
-      const current = connection.getSnapshot();
-      if (!mounted.current || current.snapSession !== snapSession || current.cip103Wallet !== cip103Wallet)
-        throw new Error(`The wallet connection changed. Review the ${kind} again.`);
-    }
+    if (!quote || requiresQuote || (!session && !wallet)) return;
+    const verifyCurrentWallet = () => {
+      verify(`The wallet connection changed. Review the ${kind} again.`);
+    };
 
     const requestId = (attemptId.current ??= crypto.randomUUID());
     const markPending = () => {
@@ -135,51 +127,47 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
     const onLateFailure = (reason: Error) => {
       if (sessionStorage.getItem(pendingKey) !== requestId) return;
       if (isUserRejection(reason)) discardRequest(requestId);
-      if (mounted.current) setLateFailure(reason);
+      if (isMounted()) setLateFailure(reason);
     };
-    cip103Wallet?.reserve?.();
-    try {
-      const onboarding = await client.onboarding.loadOwnOnboarding();
-      verifyCurrentWallet();
-      const partyId = onboarding?.verifiedPartyId;
-      if (!partyId) throw new Error(`Your account needs a verified party to sign a ${kind}.`);
-      const preparation = await flow.prepare(requestId, quote);
-      verifyCurrentWallet();
-      if (preparation.outcome !== 'prepared') return saveRequestStatus(preparation);
-      if (preparation.wallet === 'snap') {
-        const party = onboarding.party;
-        if (!snapSession || party?.status !== 'CONFIRMED' || party.partyId !== partyId)
-          throw new Error('Connect the Snap wallet for your verified party.');
-        attemptId.current = undefined;
-        const { signature, fingerprint } = await flow.signSnap(
-          snapSession.wallet,
-          preparation,
-          quote,
-          partyId,
-          keyIndex,
-        );
-        verifySnapFingerprint(fingerprint, party.publicKeyFingerprint, keyIndex);
-        markPending();
-        return saveRequestStatus(await flow.submit(requestId, { signature }));
-      }
-      if (!cip103Wallet) throw new Error('Connect the CIP-0103 wallet for your verified party.');
-      await flow.approveCip103(cip103Wallet, preparation, quote, partyId, markPending, onLateFailure);
-    } catch (cause) {
-      const requote = cause instanceof DexClientError && cause.hasCode(...flow.requoteCodes);
-      const marked = sessionStorage.getItem(pendingKey) === requestId;
-      if (requote || (marked && cip103Wallet && isUserRejection(cause))) {
-        discardRequest(requestId);
-        if (requote && mounted.current) setStatus({ outcome: 'requote' });
+    const approved = await withReservation(async () => {
+      try {
+        const onboarding = await client.onboarding.loadOwnOnboarding();
+        verifyCurrentWallet();
+        const partyId = onboarding?.verifiedPartyId;
+        if (!partyId) throw new Error(`Your account needs a verified party to sign a ${kind}.`);
+        const preparation = await flow.prepare(requestId, quote);
+        verifyCurrentWallet();
+        if (preparation.outcome !== 'prepared') {
+          saveRequestStatus(preparation);
+          return false;
+        }
+        if (preparation.wallet === 'snap') {
+          const snap = requireSnapParty(onboarding, session, 'Connect the Snap wallet for your verified party.');
+          attemptId.current = undefined;
+          const signed = await flow.signSnap(snap.session.wallet, preparation, quote, partyId, keyIndex);
+          verifySnapFingerprint(signed.fingerprint, snap.party.publicKeyFingerprint, keyIndex);
+          markPending();
+          saveRequestStatus(await flow.submit(requestId, { signature: signed.signature }));
+          return false;
+        }
+        if (!wallet) throw new Error('Connect the CIP-0103 wallet for your verified party.');
+        await flow.approveCip103(wallet, preparation, quote, partyId, markPending, onLateFailure);
+        return true;
+      } catch (cause) {
+        const requote = cause instanceof DexClientError && cause.hasCode(...flow.requoteCodes);
+        const marked = sessionStorage.getItem(pendingKey) === requestId;
+        if (requote || (marked && wallet && isUserRejection(cause))) {
+          discardRequest(requestId);
+          if (requote && isMounted()) setStatus({ outcome: 'requote' });
+          throw cause;
+        }
+        if (!isMounted()) throw cause;
+        if (session && cause instanceof WalletError && cause.kind === 'rejected') attemptId.current = requestId;
+        if (marked && (await reconcileRequest(requestId)) === 'confirmed') return false;
         throw cause;
       }
-      if (!mounted.current) throw cause;
-      if (snapSession && cause instanceof WalletError && cause.kind === 'rejected') attemptId.current = requestId;
-      if (marked && (await reconcileRequest(requestId)) === 'confirmed') return;
-      throw cause;
-    } finally {
-      cip103Wallet?.release?.();
-    }
-    if (mounted.current) await reconcileRequest(requestId);
+    });
+    if (approved && isMounted()) await reconcileRequest(requestId);
   });
 
   // A request restored from session storage is checked once on mount.
@@ -230,8 +218,8 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
     pendingId,
     recorded,
     requiresQuote,
-    canSign: Boolean(!requiresQuote && (snapSession || cip103Wallet)),
-    needsKeyIndex: Boolean(snapSession),
+    canSign: Boolean(!requiresQuote && (session || wallet)),
+    needsKeyIndex: Boolean(session),
     reset() {
       attemptId.current = undefined;
       setStatus(undefined);

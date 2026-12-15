@@ -10,6 +10,7 @@ import { isPreparationExpired, getPreparationTimeRemaining, getRegistrationParty
 import { Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction } from '../../app/async';
+import { useMounted } from '../../app/walletAttempt';
 
 interface PartyRegistrationProps {
   client: DexClient;
@@ -37,13 +38,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
   useLayoutEffect(() => {
     latestParty.current = party;
   }, [party]);
-  const mounted = useRef(true);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const isMounted = useMounted();
   const expiresAt = party?.expiresAt;
   useEffect(() => {
     if (!expiresAt) return;
@@ -67,7 +62,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
       : undefined;
   const step = !party ? 'prepare' : verifiedKey ? 'sign' : 'verify';
   // A result that arrives after this screen closed or the wallet session changed must not be used.
-  const isStillWanted = () => mounted.current && session.isCurrent();
+  const isStillWanted = () => isMounted() && session.isCurrent();
 
   async function prepareOrVerify() {
     const key = await session.wallet.loadPublicKey(keyIndex);

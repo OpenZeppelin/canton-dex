@@ -1,8 +1,9 @@
 import type { DexClient, SwapRequestStatus, SwapTerms } from '@canton-dex/client';
 import { approveCip103Swap, isUserRejection } from '@canton-dex/client/wallets';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useAction } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
+import { requireSnapParty, useWalletAttempt } from '../../app/walletAttempt';
 import { isRejectedSignature, verifySnapFingerprint } from './helpers';
 
 /**
@@ -62,20 +63,14 @@ function parseSwapIntent(text: string | null): SwapIntent | undefined {
  * status instead of asking the wallet again.
  */
 export function useSwapAuthorization(client: DexClient, poolId: string) {
-  const { connection, identity, snapSession, cip103Wallet } = useWalletConnection();
+  const { identity } = useWalletConnection();
+  const { session, wallet, isMounted, verify, withReservation } = useWalletAttempt();
   const intentKey = JSON.stringify(['swap-request', identity, poolId]);
   const [status, setStatus] = useState<SwapIntentStatus | undefined>(() => {
     const intent = parseSwapIntent(sessionStorage.getItem(intentKey));
     return intent && { outcome: 'pending', intent };
   });
   const [lateFailure, setLateFailure] = useState<Error>();
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   const isIntentSaved = (requestId: string) =>
     parseSwapIntent(sessionStorage.getItem(intentKey))?.requestId === requestId;
@@ -87,7 +82,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
   /** Forgets an attempt that cannot reach the ledger. */
   function discardIntent(requestId: string) {
     clearIntent(requestId);
-    if (mounted.current)
+    if (isMounted())
       setStatus((current) =>
         current?.outcome === 'pending' && current.intent.requestId === requestId ? undefined : current,
       );
@@ -96,7 +91,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
   function applyStatus(intent: SwapIntent, { outcome }: SwapRequestStatus) {
     if (outcome === 'pending') sessionStorage.setItem(intentKey, JSON.stringify(intent));
     else clearIntent(intent.requestId);
-    if (mounted.current) setStatus({ outcome, intent });
+    if (isMounted()) setStatus({ outcome, intent });
   }
 
   async function checkIntent(intent: SwapIntent) {
@@ -113,15 +108,11 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
   const action = useAction(async (attempt?: SwapAttempt) => {
     setLateFailure(undefined);
     if (pendingIntent) return checkIntent(pendingIntent);
-    const session = snapSession;
-    const wallet = cip103Wallet;
     if (!attempt || (!session && !wallet) || status) return;
     const { reviewed, isReviewCurrent, getVenueTimeMs, keyIndex } = attempt;
 
     function verifyAttempt() {
-      const current = connection.getSnapshot();
-      if (!mounted.current || current.snapSession !== session || current.cip103Wallet !== wallet)
-        throw new Error('The wallet connection changed. Review the swap again.');
+      verify('The wallet connection changed. Review the swap again.');
       if (!isReviewCurrent()) throw new Error('The review of this swap is no longer valid. Review the swap again.');
     }
 
@@ -131,72 +122,70 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
     const onLateFailure = (reason: Error) => {
       if (!isIntentSaved(requestId)) return;
       if (isUserRejection(reason)) discardIntent(requestId);
-      if (mounted.current) setLateFailure(reason);
+      if (isMounted()) setLateFailure(reason);
     };
-    wallet?.reserve?.();
-    try {
-      const onboarding = await client.onboarding.loadOwnOnboarding();
-      verifyAttempt();
-      const partyId = onboarding?.verifiedPartyId;
-      if (!partyId) throw new Error('Your account needs a verified party to authorize a swap.');
-      const authorization = await client.swaps.loadSwapAuthorization(poolId);
-      verifyAttempt();
-      const grantCid = authorization.command.grantContractId;
-      const intent = { requestId, grantCid, settlementDeadline: reviewed.settlementDeadline };
-      // The last check before the swap can reach the ledger. A refresh can withdraw the review at any time.
-      const markPending = () => {
+    await withReservation(async () => {
+      try {
+        const onboarding = await client.onboarding.loadOwnOnboarding();
         verifyAttempt();
-        applyStatus(intent, { requestId, outcome: 'pending' });
-      };
+        const partyId = onboarding?.verifiedPartyId;
+        if (!partyId) throw new Error('Your account needs a verified party to authorize a swap.');
+        const authorization = await client.swaps.loadSwapAuthorization(poolId);
+        verifyAttempt();
+        const grantCid = authorization.command.grantContractId;
+        const intent = { requestId, grantCid, settlementDeadline: reviewed.settlementDeadline };
+        // The last check before the swap can reach the ledger. A refresh can withdraw the review at any time.
+        const markPending = () => {
+          verifyAttempt();
+          applyStatus(intent, { requestId, outcome: 'pending' });
+        };
 
-      if (authorization.wallet === 'snap') {
-        const party = onboarding.party;
-        if (!session || party?.status !== 'CONFIRMED' || party.partyId !== partyId)
-          throw new Error('Your party signs with the Snap wallet. Connect it to authorize the swap.');
-        const input = { poolId, grantCid, terms: { requestId, ...reviewed } };
-        const preparation = await client.swaps.prepareSnapSwap(requestId, input);
-        verifyAttempt();
-        if (preparation.outcome !== 'prepared') {
-          applyStatus(intent, preparation);
+        if (authorization.wallet === 'snap') {
+          const snapMessage = 'Your party signs with the Snap wallet. Connect it to authorize the swap.';
+          const { session: snap, party } = requireSnapParty(onboarding, session, snapMessage);
+          const input = { poolId, grantCid, terms: { requestId, ...reviewed } };
+          const preparation = await client.swaps.prepareSnapSwap(requestId, input);
+          verifyAttempt();
+          if (preparation.outcome !== 'prepared') {
+            applyStatus(intent, preparation);
+            return;
+          }
+          const { signature, fingerprint } = await snap.wallet.signSwap(
+            preparation,
+            input,
+            partyId,
+            keyIndex,
+            verifyAttempt,
+            getVenueTimeMs,
+          );
+          verifySnapFingerprint(fingerprint, party.publicKeyFingerprint, keyIndex);
+          markPending();
+          const submitted = await client.swaps
+            .submitSnapSwap(requestId, grantCid, { signature })
+            .catch((cause: unknown) => {
+              if (isRejectedSignature(cause)) discardIntent(requestId);
+              throw cause;
+            });
+          applyStatus(intent, submitted);
           return;
         }
-        const { signature, fingerprint } = await session.wallet.signSwap(
-          preparation,
-          input,
+
+        if (!wallet) throw new Error('Your party signs with a CIP-0103 wallet. Connect it to authorize the swap.');
+        await approveCip103Swap(
+          wallet,
+          authorization,
+          { poolId, requestId, ...reviewed },
           partyId,
-          keyIndex,
-          verifyAttempt,
+          markPending,
+          onLateFailure,
           getVenueTimeMs,
         );
-        verifySnapFingerprint(fingerprint, party.publicKeyFingerprint, keyIndex);
-        markPending();
-        const submitted = await client.swaps
-          .submitSnapSwap(requestId, grantCid, { signature })
-          .catch((cause: unknown) => {
-            if (isRejectedSignature(cause)) discardIntent(requestId);
-            throw cause;
-          });
-        applyStatus(intent, submitted);
-        return;
+        if (isMounted()) await checkIntent(intent);
+      } catch (cause) {
+        if (isUserRejection(cause)) discardIntent(requestId);
+        throw cause;
       }
-
-      if (!wallet) throw new Error('Your party signs with a CIP-0103 wallet. Connect it to authorize the swap.');
-      await approveCip103Swap(
-        wallet,
-        authorization,
-        { poolId, requestId, ...reviewed },
-        partyId,
-        markPending,
-        onLateFailure,
-        getVenueTimeMs,
-      );
-      if (mounted.current) await checkIntent(intent);
-    } catch (cause) {
-      if (isUserRejection(cause)) discardIntent(requestId);
-      throw cause;
-    } finally {
-      wallet?.release?.();
-    }
+    });
   });
 
   return {
@@ -204,8 +193,8 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
     pending: action.pending,
     error: action.error ?? lateFailure,
     /** The connected wallet. The venue tells at authorization whether it is the one of the trader's party. */
-    wallet: snapSession ? 'snap' : cip103Wallet ? 'cip103' : undefined,
-    canAuthorize: Boolean(snapSession || cip103Wallet) && !status,
+    wallet: session ? 'snap' : wallet ? 'cip103' : undefined,
+    canAuthorize: Boolean(session || wallet) && !status,
     authorize: (reviewed: ReviewedSwap, isReviewCurrent: () => boolean, keyIndex = 0, getVenueTimeMs: () => number) =>
       action.perform({ reviewed, isReviewCurrent, keyIndex, getVenueTimeMs }),
     checkStatus: () => action.perform(),

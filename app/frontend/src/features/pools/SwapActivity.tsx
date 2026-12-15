@@ -11,6 +11,7 @@ import { Badge, Button, Card, Input, Label, LoadingButton } from '@openzeppelin/
 import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
+import { useWalletAttempt } from '../../app/walletAttempt';
 import { DefinitionList } from './DefinitionList';
 import {
   focusShownElement,
@@ -144,7 +145,7 @@ function SwapActivityItem({
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const { connection, snapSession, cip103Wallet } = useWalletConnection();
+  const { session, wallet, verify, withReservation } = useWalletAttempt();
   // The allocations open strictly after the deadline.
   const deadlinePassed = useTimeReached(Date.parse(swap.terms.settlementDeadline) + 1, getVenueTimeMs);
   const [recoveries, setRecoveries] = useState<Recoveries>({});
@@ -165,15 +166,13 @@ function SwapActivityItem({
   const settlementNote = settlementNotes[settlement.state];
   const hasOpenLeg = legs.some(({ done }) => !done);
   const isLegDone = (leg: SwapLeg) => legs.some((item) => item.leg === leg && item.done);
-  const canRecover = Boolean(cip103Wallet || (snapSession && keyIndex !== undefined));
+  const canRecover = Boolean(wallet || (session && keyIndex !== undefined));
   useRecoveryEvidence(client, swap, 'input', isLegDone('input') ? undefined : recoveries.input, setRecoveries);
   useRecoveryEvidence(client, swap, 'output', isLegDone('output') ? undefined : recoveries.output, setRecoveries);
 
   // The venue lists only the swaps of the account's verified party. The recovery endpoints use the owner of the listed
   // swap, so the recovery needs no pool grant or onboarding.
   const recovery = useAction(async (leg: SwapLeg) => {
-    const session = snapSession;
-    const wallet = cip103Wallet;
     if (!session && !wallet) return;
     const attempt = Symbol();
     function updateRecovery(progress: RecoveryProgress) {
@@ -194,9 +193,7 @@ function SwapActivityItem({
       focusShownElement(heading.current);
     }
     const verifyCurrentWallet = () => {
-      const current = connection.getSnapshot();
-      if (current.snapSession !== session || current.cip103Wallet !== wallet)
-        throw new Error('The wallet connection changed. Try the withdrawal again.');
+      verify('The wallet connection changed. Try the withdrawal again.');
     };
     setRecovering(leg);
     setRecoveries((current) => ({ ...current, [leg]: { attempt, outcome: 'signing' } }));
@@ -221,17 +218,14 @@ function SwapActivityItem({
       return;
     }
     if (!wallet) return;
-    wallet.reserve?.();
-    try {
+    await withReservation(async () => {
       const allocation = await client.swaps.loadSwapRecovery(swap.inputAllocation, leg);
       verifyCurrentWallet();
       await approveCip103SwapRecovery(wallet, allocation, shown, leg, shown.partyId, (error) => {
         if (isUserRejection(error)) updateRecovery({ attempt, outcome: 'rejected', error });
         else markPending('unknown', error);
       });
-    } finally {
-      wallet.release?.();
-    }
+    });
     markPending('wallet');
   });
 
@@ -336,7 +330,7 @@ function SwapActivityItem({
       {hasOpenLeg && !deadlinePassed && (
         <p className="pool-caption">You can withdraw the open allocations after the settlement deadline.</p>
       )}
-      {hasOpenLeg && deadlinePassed && !snapSession && !cip103Wallet && (
+      {hasOpenLeg && deadlinePassed && !session && !wallet && (
         <p className="pool-caption">Connect the wallet for your verified party to withdraw.</p>
       )}
       <ErrorBanner error={recovery.error} title="Could not withdraw the allocation" size="compact" />
