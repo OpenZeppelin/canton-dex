@@ -22,6 +22,10 @@ export type SettlementSubmission<Result> =
   | { outcome: 'submitted' }
   | { outcome: 'rejected'; ledgerOffset: number; result: Result };
 
+/** A failed submission whose rejection lookup failed too. Neither error is evidence, so the engine retries. */
+export const createRejectionLookupError = (submitError: unknown, lookupError: unknown) =>
+  new AggregateError([submitError, lookupError], 'The settlement submission and its rejection lookup failed');
+
 export interface SettlementLedger<Request, Result> {
   loadOperator(): Promise<string>;
   loadLedgerEnd(): Promise<number>;

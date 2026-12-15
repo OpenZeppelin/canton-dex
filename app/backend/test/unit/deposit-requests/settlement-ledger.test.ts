@@ -253,6 +253,15 @@ it('preserves the submit error when it finds no visible archive', async () => {
   await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toBe(rejection);
 });
 
+it('keeps the submit error and the lookup error when the grant lookup fails too', async () => {
+  const lookupError = new Error('Lookup failed');
+  const submitError = new Error('Submit failed');
+  mockSettlementVenue([], lookupError).mockRejectedValue(submitError);
+  await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toMatchObject({
+    errors: [submitError, lookupError],
+  });
+});
+
 describe('an archived allocation', () => {
   const contractId = allocations.lpAllocation;
   const rejection = new Error('Submit failed');

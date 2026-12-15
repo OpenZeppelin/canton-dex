@@ -126,7 +126,7 @@ export interface RequestKind<
     party: Extract<SigningParty, { wallet: 'snap' }>,
     prepared: string,
     signature: string,
-  ): Promise<unknown>;
+  ): Promise<void>;
   findAllocations(stored: StoredRequestPreparation<P, K>): Promise<RecordedLiquidityRequest | undefined>;
   isRecordTimePast(deadline: string): Promise<boolean>;
   findPreparation(requestId: string): Promise<StoredRequestRow<P, K> | undefined>;
@@ -327,6 +327,7 @@ export async function submitRequest<Q extends RequestQuote, P extends PreparedRe
       409,
       `Canton rejected the signed ${services.kind}. Review a new quote.`,
       REQUEST_PROBLEM_CODES[services.kind].rejected,
+      rejection,
     );
   return status;
 }

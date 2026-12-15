@@ -31,7 +31,11 @@ import type {
   RequestRejection,
 } from '../platform/database.js';
 import { createSettlementDryRun, type DryRunOutcome } from '../settlements/dry-run.js';
-import type { SettlementAttempt, SettlementSubmission } from '../settlements/settlement-engine.js';
+import {
+  createRejectionLookupError,
+  type SettlementAttempt,
+  type SettlementSubmission,
+} from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
 import {
   listVenueContracts,
@@ -205,6 +209,29 @@ export function createSettlementLedger<
     }
   }
 
+  /** The rejection of each request of the attempt that has one, by request ID. */
+  async function findRequestRejections(
+    dvv: string,
+    requests: readonly SettlementRequest<Quote>[],
+    beginOffset: number,
+  ): Promise<Record<string, RequestRejection>> {
+    // Even a skipped request fetches its original grant, so one ended grant aborts the whole attempt.
+    const grants = new Map(requests.map(({ preparation: { command } }) => [command.grantContractId, command]));
+    const grantRejections = new Map(
+      await Promise.all(
+        [...grants].map(async ([id, command]) => [id, await findGrantRejection(dvv, command, beginOffset)] as const),
+      ),
+    );
+    const rejections = await Promise.all(
+      requests.map(async (request) => {
+        const { requestId, command } = request.preparation;
+        const rejection = grantRejections.get(command.grantContractId) ?? (await findAllocationRejection(dvv, request));
+        return rejection ? [[requestId, rejection] as const] : [];
+      }),
+    );
+    return Object.fromEntries(rejections.flat());
+  }
+
   /**
    * Submits with the attempt's command ID. A failed submit returns the rejections of its requests, an ended grant or an
    * archived allocation, if any, for the engine to verify; the attempt's other requests go back to the queue.
@@ -234,22 +261,9 @@ export function createSettlementLedger<
       if (transaction.commandId !== commandId) throw new Error('Unexpected command in liquidity settlement response');
       return { outcome: 'submitted' };
     } catch (error) {
-      // Even a skipped request fetches its original grant, so one ended grant aborts the whole attempt.
-      const grants = new Map(requests.map(({ preparation: { command } }) => [command.grantContractId, command]));
-      const grantRejections = new Map(
-        await Promise.all(
-          [...grants].map(async ([id, command]) => [id, await findGrantRejection(dvv, command, beginOffset)] as const),
-        ),
-      );
-      const rejections = await Promise.all(
-        requests.map(async (request) => {
-          const { requestId, command } = request.preparation;
-          const rejection =
-            grantRejections.get(command.grantContractId) ?? (await findAllocationRejection(dvv, request));
-          return rejection ? [[requestId, rejection] as const] : [];
-        }),
-      );
-      const requestResults = Object.fromEntries(rejections.flat());
+      const requestResults = await findRequestRejections(dvv, requests, beginOffset).catch((lookupError: unknown) => {
+        throw createRejectionLookupError(error, lookupError);
+      });
       const offsets = Object.values(requestResults).map(({ ledgerOffset }) => ledgerOffset);
       if (offsets.length === 0) throw error;
       const ledgerOffset = Math.max(...offsets);

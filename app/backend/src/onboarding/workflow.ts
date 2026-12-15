@@ -136,11 +136,13 @@ export async function challengeParty(
   const context = await ledger.loadPingContext();
   const reviewer = await loadAccountParty(db, review.reviewedBy);
   if (reviewer !== context.operator) {
-    if (
-      !reviewer ||
-      !(await ledger.isReviewTransferred(reviewer, context.operator, review.approvedPoolIds).catch(() => false))
-    )
-      throw createOperatorUnavailableError();
+    if (!reviewer) throw createOperatorUnavailableError();
+    const transferred = await ledger
+      .isReviewTransferred(reviewer, context.operator, review.approvedPoolIds)
+      .catch((cause: unknown) => {
+        throw createOperatorUnavailableError({ cause });
+      });
+    if (!transferred) throw createOperatorUnavailableError();
     if (!(await store.reopenUnprovenReview(db, row))) throw createReplacedChallengeError();
     throw new HttpError(
       409,

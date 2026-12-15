@@ -60,11 +60,12 @@ const cancellation = { ...attempt, requests: [{ ...request, cancelReason: 'Acces
 
 afterEach(() => vi.restoreAllMocks());
 
-function mockLedger(archived?: string) {
+function mockLedger(archived?: string, grantLookupError?: Error) {
   const { lookup } = mockDepositVenue();
   const { api } = createFakeLedger({
     'POST /v2/events/events-by-contract-id': ({ body }: { body: { contractId: string } }) => {
       const { contractId } = body;
+      if (grantLookupError && contractId === request.grantCid) throw grantLookupError;
       return contractId === archived
         ? { archived: { archivedEvent: { contractId, offset: 12 } } }
         : { created: { createdEvent: createContract('registry:Rules:Rules', contractId, {}) } };
@@ -130,6 +131,15 @@ it('reports ledger evidence when an owner withdrew one leg before cancellation',
     outcome: 'rejected',
     ledgerOffset: 12,
     result: { outcome: 'allocation-inactive', contractId: outputAllocation, ledgerOffset: 12 },
+  });
+});
+
+it('keeps the submit error and the lookup error when the grant lookup fails too', async () => {
+  const lookupError = new Error('Lookup failed');
+  const submitError = new Error('Submit failed');
+  mockLedger(undefined, lookupError).mockRejectedValue(submitError);
+  await expect(swapSettlementLedger.submitSettlement(attempt)).rejects.toMatchObject({
+    errors: [submitError, lookupError],
   });
 });
 

@@ -168,6 +168,9 @@ async function prepareSnapRequest(
   return { ...snap, expiresAt };
 }
 
+const createHistoryUnavailable = (options?: ErrorOptions) =>
+  new HttpError(503, 'The venue cannot verify the request history', undefined, options);
+
 /** What identifies one request in the ledger history: its choice on the grant, its terms and where to start. */
 export interface RequestAllocationQuery<K extends LiquidityRequestKind = LiquidityRequestKind> {
   choice: string;
@@ -226,9 +229,10 @@ async function findRequestAllocations<K extends LiquidityRequestKind>({
     // Canton filters by package name. The exercise above must match the exact package the trader approved.
     [access.query],
     matchRequest,
-  ).catch(() => undefined);
-  if (!result || result.outcome === 'incomplete')
-    throw new HttpError(503, 'The venue cannot verify the request history');
+  ).catch((cause: unknown) => {
+    throw createHistoryUnavailable({ cause });
+  });
+  if (result.outcome === 'incomplete') throw createHistoryUnavailable();
   return result.outcome === 'found' ? result.result : undefined;
 }
 

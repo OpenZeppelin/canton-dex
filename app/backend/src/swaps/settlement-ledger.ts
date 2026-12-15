@@ -29,7 +29,12 @@ import {
 } from '../canton/ledger.js';
 import { getFactoryCids } from '../liquidity-requests/request-ledger.js';
 import type { RequestRejection, SwapSettlementResult } from '../platform/database.js';
-import type { SettlementAttempt, SettlementLedger, SettlementSubmission } from '../settlements/settlement-engine.js';
+import {
+  createRejectionLookupError,
+  type SettlementAttempt,
+  type SettlementLedger,
+  type SettlementSubmission,
+} from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger, parseTokenDecimals } from '../venue/pools.js';
 
@@ -172,7 +177,7 @@ function createSwapBatch(
 async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<SwapSettlementResult>> {
   const { operator, poolId, commandId, beginOffset } = attempt;
   const request = requireSettlementSwap(attempt);
-  const { inputAllocation, outputAllocation, grantCid, cancelReason } = request;
+  const { inputAllocation, outputAllocation, cancelReason } = request;
   const pool = await loadSwapPool(operator, poolId);
   const { dvv, delegation, delegationCid, poolContract } = pool;
   const choice = cancelReason ? CANCEL_REQUEST_CHOICE : SETTLE_SWAPS_CHOICE;
@@ -199,20 +204,27 @@ async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<
     return { outcome: 'submitted' };
   } catch (error) {
     // The engine checks for a committed command through the evidence offset before closing the attempt.
-    if (!cancelReason) {
-      const result = await findSwapGrantRejection(dvv, beginOffset, grantCid);
-      if (result) return { outcome: 'rejected', ledgerOffset: result.ledgerOffset, result };
-    }
-    for (const contractId of [inputAllocation, outputAllocation]) {
-      const proof = await findInactiveSwapContract(dvv, beginOffset, contractId);
-      if (proof)
-        return {
-          outcome: 'rejected',
-          ledgerOffset: proof.ledgerOffset,
-          result: { outcome: 'allocation-inactive', contractId, ledgerOffset: proof.ledgerOffset },
-        };
-    }
-    throw error;
+    const result = await findSwapRejection(dvv, beginOffset, request).catch((lookupError: unknown) => {
+      throw createRejectionLookupError(error, lookupError);
+    });
+    if (!result) throw error;
+    return { outcome: 'rejected', ledgerOffset: result.ledgerOffset, result };
+  }
+}
+
+/** The ended grant of a swap to settle, or an inactive allocation of the swap. */
+async function findSwapRejection(
+  dvv: string,
+  beginOffset: number,
+  { inputAllocation, outputAllocation, grantCid, cancelReason }: SwapSettlementRequest,
+): Promise<Extract<SwapSettlementResult, { ledgerOffset: number }> | undefined> {
+  if (!cancelReason) {
+    const result = await findSwapGrantRejection(dvv, beginOffset, grantCid);
+    if (result) return result;
+  }
+  for (const contractId of [inputAllocation, outputAllocation]) {
+    const proof = await findInactiveSwapContract(dvv, beginOffset, contractId);
+    if (proof) return { outcome: 'allocation-inactive', contractId, ledgerOffset: proof.ledgerOffset };
   }
 }
 
