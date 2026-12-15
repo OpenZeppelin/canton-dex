@@ -33,6 +33,9 @@ import type { SettlementRequest } from './settlement-ledger.js';
 
 const PAGE_SIZE = 25;
 
+/** The database time `delayMs` from now. */
+const toTimeAfter = (delayMs: number) => sql<string>`now() + ${delayMs} * interval '1 millisecond'`;
+
 /** The table of each request kind. Both have the columns a page orders and searches by, and those of settlement. */
 export const requestTables = { deposit: 'deposit_requests', withdrawal: 'withdrawal_requests' } as const;
 
@@ -264,7 +267,7 @@ export async function takeUnrecordedRequests<K extends LiquidityRequestKind>(
         .skipLocked(),
     )
     .updateTable(table)
-    .set({ confirm_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'` })
+    .set({ confirm_after: toTimeAfter(retryDelayMs) })
     .where('id', 'in', (eb) => eb.selectFrom('due').select('due.id'))
     .returning([sql<StoredRequestPreparations[K]>`preparation`.as('stored'), 'record_check_failures as failures'])
     .execute();
@@ -281,7 +284,7 @@ export async function saveRecordCheckFailure(
     .updateTable(requestTables[kind])
     .set((eb) => ({
       record_check_failures: eb('record_check_failures', '+', 1),
-      confirm_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'`,
+      confirm_after: toTimeAfter(retryDelayMs),
     }))
     .where('id', '=', requestId)
     .where('confirmation', 'is', null)
@@ -499,7 +502,7 @@ export async function takeUnreturnedRequests<K extends LiquidityRequestKind>(
         .skipLocked(),
     )
     .updateTable(table)
-    .set({ return_funds_after: sql<string>`now() + ${leaseMs} * interval '1 millisecond'` })
+    .set({ return_funds_after: toTimeAfter(leaseMs) })
     .where('id', 'in', (eb) => eb.selectFrom('due').select('due.id'))
     .returning([
       'pool_id as poolId',
@@ -534,8 +537,7 @@ export async function saveFundReturnFailure(
     .updateTable(requestTables[kind])
     .set((eb) => ({
       fund_return_failures: eb('fund_return_failures', '+', 1),
-      return_funds_after:
-        retryDelayMs === undefined ? null : sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'`,
+      return_funds_after: retryDelayMs === undefined ? null : toTimeAfter(retryDelayMs),
     }))
     .where('id', '=', requestId)
     .execute();
