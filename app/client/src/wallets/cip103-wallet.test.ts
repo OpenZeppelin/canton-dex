@@ -68,7 +68,8 @@ it('checks its own grant and holdings on the participant and approves only the r
     commandId: 'other',
     choiceArgument: { terms: { minLpOut: '1' }, lpAllocationArgs: { meta: 'extra' } },
   };
-  await approveCip103Deposit(wallet, { ...cip103Deposit, command: unreviewed }, quote, partyId, onBeforeApproval);
+  const late = vi.fn();
+  await approveCip103Deposit(wallet, { ...cip103Deposit, command: unreviewed }, quote, partyId, onBeforeApproval, late);
   const filtersFor = (identifierFilter: object) => ({ [partyId]: { cumulative: [{ identifierFilter }] } });
   expect(ledgerApi).toHaveBeenCalledWith({
     requestMethod: 'post',
@@ -86,15 +87,18 @@ it('checks its own grant and holdings on the participant and approves only the r
   });
   expect(onBeforeApproval).toHaveBeenCalledBefore(wallet.approveTransaction);
   const holdings = { baseHoldingCid: 'base', quoteHoldingCid: 'quote' };
-  expect(wallet.approveTransaction).toHaveBeenCalledExactlyOnceWith({
-    commandId: requestId,
-    actAs: [partyId],
-    synchronizerId: 'sync',
-    disclosedContracts: command.disclosedContracts,
-    commands: [
-      createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, toDepositTerms(requestId, quote), holdings),
-    ],
-  });
+  expect(wallet.approveTransaction).toHaveBeenCalledExactlyOnceWith(
+    {
+      commandId: requestId,
+      actAs: [partyId],
+      synchronizerId: 'sync',
+      disclosedContracts: command.disclosedContracts,
+      commands: [
+        createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, toDepositTerms(requestId, quote), holdings),
+      ],
+    },
+    late,
+  );
 });
 
 const otherPool = { ...grant, createArgument: { poolCid: 'other', trader: partyId } };
@@ -138,11 +142,15 @@ it('approves the reviewed withdrawal with one LP holding that covers the amount'
     createLpHolding('small', '1'),
     createLpHolding('lp', '2'),
   ]);
-  await approveCip103Withdrawal(wallet, cip103Withdrawal, cip103Withdrawal.quote, partyId, onBeforeApproval);
+  const late = vi.fn();
+  await approveCip103Withdrawal(wallet, cip103Withdrawal, cip103Withdrawal.quote, partyId, onBeforeApproval, late);
   const terms = toWithdrawalTerms(requestId, cip103Withdrawal.quote);
   const exercise = createLiquidityExercise(command, REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE, terms, { lpHoldingCid: 'lp' });
   expect(onBeforeApproval).toHaveBeenCalledBefore(wallet.approveTransaction);
-  expect(wallet.approveTransaction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ commands: [exercise] }));
+  expect(wallet.approveTransaction).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ commands: [exercise] }),
+    late,
+  );
 });
 
 it.each([

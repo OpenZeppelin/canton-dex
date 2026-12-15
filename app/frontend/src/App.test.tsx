@@ -635,6 +635,46 @@ it('keeps a failed CIP-0103 approval pending until the backend reports the reque
   expect(client.depositRequests.reconcileDeposit.mock.calls).toEqual([[requestId], [requestId]]);
 });
 
+it.each([
+  ['rejects it', createUserRejection(), false],
+  ['fails it', new Error('The transaction failed after the wallet approved it.'), true],
+])(
+  'keeps a deposit pending only while it may reach Canton when the CIP-0103 wallet %s after its window closed',
+  async (_case, failure, mayHaveReachedCanton) => {
+    const { client, reviewDeposit, connection } = depositSetup('cip103');
+    connection.setSnapshot({ snapSession: null, cip103Wallet: createCip103WalletForTest() });
+    let reportLateFailure: ((reason: Error) => void) | undefined;
+    vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Deposit').mockImplementation(
+      (_wallet, _preparation, _quote, _partyId, onBeforeApproval, onLateFailure) => {
+        onBeforeApproval();
+        reportLateFailure = onLateFailure;
+        return Promise.resolve();
+      },
+    );
+    const check = Promise.withResolvers<undefined>();
+    client.depositRequests.reconcileDeposit.mockImplementation(async (requestId) => {
+      await check.promise;
+      return createStatusReply('pending')(requestId);
+    });
+    await reviewDeposit();
+    await clickButton('Sign deposit request');
+    await waitFor(() => {
+      expect(client.depositRequests.reconcileDeposit).toHaveBeenCalledOnce();
+    });
+    await act(async () => {
+      reportLateFailure?.(failure);
+      check.resolve(undefined);
+      await check.promise;
+    });
+
+    await screen.findByText(failure.message);
+    expect({
+      checkStatus: screen.queryByRole('button', { name: 'Check status' }) !== null,
+      signAgain: screen.queryByRole('button', { name: 'Sign deposit request' }) !== null,
+    }).toEqual({ checkStatus: mayHaveReachedCanton, signAgain: !mayHaveReachedCanton });
+  },
+);
+
 it('uses a new request ID when another trader submits the same deposit after a lost response', async () => {
   const { client, reviewDeposit, emit, wallet } = depositSetup();
   const secondTrader = { ...trader, accountId: 'account-b', displayName: 'Trader B' };

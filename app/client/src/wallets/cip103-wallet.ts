@@ -206,8 +206,7 @@ async function approveCip103Request(
     disclosedContracts: command.disclosedContracts,
     commands: [exercise],
   };
-  if (onLateFailure) await wallet.approveTransaction(transaction, onLateFailure);
-  else await wallet.approveTransaction(transaction);
+  await wallet.approveTransaction(transaction, onLateFailure);
 }
 
 /** Approves the reviewed deposit with one unlocked holding of each pool token that the wallet selects. */
@@ -217,6 +216,7 @@ export async function approveCip103Deposit(
   reviewed: DepositQuote,
   partyId: string,
   onBeforeApproval: () => void,
+  onLateFailure?: (reason: Error) => void,
 ) {
   if (preparation.wallet !== 'cip103') throw new Error('Use the Snap wallet for this deposit.');
   const { command, requestId, instruments } = preparation;
@@ -231,6 +231,7 @@ export async function approveCip103Deposit(
       return createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, terms, selection.holdings);
     },
     onBeforeApproval,
+    onLateFailure,
   );
 }
 
@@ -241,6 +242,7 @@ export async function approveCip103Withdrawal(
   reviewed: WithdrawalQuote,
   partyId: string,
   onBeforeApproval: () => void,
+  onLateFailure?: (reason: Error) => void,
 ) {
   if (preparation.wallet !== 'cip103') throw new Error('Use the Snap wallet for this withdrawal.');
   const { command, requestId, lpInstrument } = preparation;
@@ -255,6 +257,7 @@ export async function approveCip103Withdrawal(
       return createLiquidityExercise(command, REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE, terms, { lpHoldingCid });
     },
     onBeforeApproval,
+    onLateFailure,
   );
 }
 
