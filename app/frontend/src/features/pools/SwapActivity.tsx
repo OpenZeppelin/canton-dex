@@ -26,6 +26,7 @@ import {
   verifySnapFingerprint,
 } from './helpers';
 import { useRequestPages } from './useRequestPages';
+import { LocalTime } from '../../app/LocalTime';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { formatCount, parseSnapKeyIndex, toError } from '../../app/helpers';
 import { LoadMoreButton, RequestListToolbar } from './RequestListToolbar';
@@ -245,8 +246,7 @@ function SwapActivityItem({
           {amountIn} for at least {minOut}
         </h3>
         <span className="pool-caption">
-          {pool?.name ?? formatShortId(swap.poolId)} · Created{' '}
-          <time dateTime={swap.createdAt}>{new Date(swap.createdAt).toLocaleString()}</time>
+          {pool?.name ?? formatShortId(swap.poolId)} · Created <LocalTime time={swap.createdAt} />
         </span>
       </div>
       <DefinitionList
@@ -278,12 +278,7 @@ function SwapActivityItem({
                 ],
               ] as const)
             : []),
-          [
-            'Settlement deadline',
-            <time key="deadline" dateTime={swap.terms.settlementDeadline}>
-              {new Date(swap.terms.settlementDeadline).toLocaleString()}
-            </time>,
-          ],
+          ['Settlement deadline', <LocalTime key="deadline" time={swap.terms.settlementDeadline} />],
           [
             'Request reference',
             <code key="request" title={swap.terms.requestId} className="text-xs">

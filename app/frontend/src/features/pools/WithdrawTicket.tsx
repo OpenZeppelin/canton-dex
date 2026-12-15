@@ -8,7 +8,7 @@ import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
 import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatTolerance, type PositionRead } from './helpers';
-import { LocalTime } from './LocalTime';
+import { LocalTime } from '../../app/LocalTime';
 import { RequestResult } from './RequestResult';
 import { TolerancePicker } from './TolerancePicker';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';

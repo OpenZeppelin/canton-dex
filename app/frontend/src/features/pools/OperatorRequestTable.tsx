@@ -11,6 +11,7 @@ import {
 import { useId, type ReactNode } from 'react';
 import { ErrorBanner } from '../../app/async';
 import { formatCount } from '../../app/helpers';
+import { LocalTime } from '../../app/LocalTime';
 import { formatShortId, truncateMiddle, type RequestIdentity } from './helpers';
 import { LoadMoreButton, RequestListToolbar } from './RequestListToolbar';
 import { useRequestPages } from './useRequestPages';
@@ -102,7 +103,7 @@ export function OperatorRequestTable<T extends Pick<LiquidityRequestSummary, 'po
               id: 'created',
               header: 'Created',
               cellClassName: 'tabular-nums whitespace-nowrap text-xs',
-              cell: ({ createdAt }) => <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>,
+              cell: ({ createdAt }) => <LocalTime time={createdAt} />,
             },
             ...(renderActions
               ? [

@@ -7,7 +7,7 @@ import { ErrorBanner } from '../../app/async';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatTolerance } from './helpers';
-import { LocalTime } from './LocalTime';
+import { LocalTime } from '../../app/LocalTime';
 import { RequestResult } from './RequestResult';
 import { TolerancePicker } from './TolerancePicker';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';

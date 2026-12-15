@@ -1,7 +1,7 @@
 import type { LiquidityRequestKind, LiquidityRequestResult, PoolSummary } from '@canton-dex/client';
 import { DefinitionList } from './DefinitionList';
 import { cancelReasonMessages, formatDeferredRequestMessage, formatTokenAmounts, poolPausedMessage } from './helpers';
-import { LocalTime } from './LocalTime';
+import { LocalTime } from '../../app/LocalTime';
 
 const requestLabels = {
   deposit: { request: 'Deposit request', assets: 'funds', settled: 'Deposit settled.' },

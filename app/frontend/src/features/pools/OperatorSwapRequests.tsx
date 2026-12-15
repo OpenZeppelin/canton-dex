@@ -2,6 +2,7 @@ import type { DexClient } from '@canton-dex/client';
 import { Badge } from '@openzeppelin/ui-components';
 import { formatShortId, getSwapLegs, getSwapSettlement } from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
+import { LocalTime } from '../../app/LocalTime';
 
 /** The swap requests of the operator's delegated pools, newest first, with search and paging. */
 export function OperatorSwapRequests({ client }: { client: DexClient }) {
@@ -28,9 +29,7 @@ export function OperatorSwapRequests({ client }: { client: DexClient }) {
           id: 'deadline',
           header: 'Settlement deadline',
           cellClassName: 'tabular-nums whitespace-nowrap text-xs',
-          cell: ({ terms }) => (
-            <time dateTime={terms.settlementDeadline}>{new Date(terms.settlementDeadline).toLocaleString()}</time>
-          ),
+          cell: ({ terms }) => <LocalTime time={terms.settlementDeadline} />,
         },
         {
           id: 'allocations',

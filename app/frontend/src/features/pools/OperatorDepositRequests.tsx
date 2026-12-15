@@ -18,6 +18,7 @@ import {
   getLiquidityRequestIdentity,
 } from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
+import { LocalTime } from '../../app/LocalTime';
 
 function DepositRequestBadge({ request }: { request: DepositRequest }) {
   const labels = { pending: 'Unconfirmed', confirmed: 'Lock confirmed' };
@@ -51,7 +52,7 @@ function RequestDetails({ request, pool }: { request: DepositRequest; pool: Pool
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <DepositRequestBadge request={request} />
               <span>
-                Created <time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString()}</time>
+                Created <LocalTime time={request.createdAt} />
               </span>
             </div>
           </DialogDescription>

@@ -31,7 +31,7 @@ import {
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
 } from './helpers';
-import { LocalTime } from './LocalTime';
+import { LocalTime } from '../../app/LocalTime';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { TolerancePicker } from './TolerancePicker';
 import { useSwapRequest } from './useSwapRequest';

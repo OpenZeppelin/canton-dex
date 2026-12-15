@@ -2,6 +2,7 @@ import type { Onboarding, Review } from '@canton-dex/client';
 import { Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { describeDocument } from './documents';
 import { formatCount } from '../../app/helpers';
+import { LocalTime } from '../../app/LocalTime';
 
 /** `showParty` adds the party the trader verified. The operator approves before the trader creates or links it. */
 export function ApplicationDetails({
@@ -24,7 +25,7 @@ export function ApplicationDetails({
           <dd>{application.countryCode}</dd>
           <dt>Submitted</dt>
           <dd>
-            <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
+            <LocalTime time={createdAt} />
           </dd>
           <dt>Documents</dt>
           <dd>
