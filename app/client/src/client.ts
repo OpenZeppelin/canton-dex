@@ -120,12 +120,14 @@ function parseProblem(body: unknown): ReceivedProblem | undefined {
 
 /**
  * What a 2xx reply must be: it matches `schema`, which gives its type, and `isExpected` accepts it. Otherwise the request
- * fails as a `response` error with `message`, and with the cause when `isExpected` throws its own check's error.
+ * fails as a `response` error with `message`, and with the cause when `isExpected` throws its own check's error. An
+ * expected reply must then pass `limits.verify`, or the request fails as a `response` error with `limits.message`.
  */
 interface ResponseCheck<S extends TSchema> {
   schema: S;
   isExpected?: (reply: Static<S>) => boolean;
   message: string;
+  limits?: { verify: (reply: Static<S>) => void; message: string };
 }
 
 const swapMessage = 'The venue returned another swap response.';
@@ -246,7 +248,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
 
   async function sendVerified<S extends TSchema>(
     path: string,
-    { schema, isExpected = () => true, message }: ResponseCheck<S>,
+    { schema, isExpected = () => true, message, limits }: ResponseCheck<S>,
     options?: RequestOptions,
     request?: Parameters<typeof send>[2],
   ): Promise<Static<S>> {
@@ -258,6 +260,12 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       throw new DexClientError('response', message, { cause });
     }
     if (!expected) throw new DexClientError('response', message);
+    if (limits)
+      try {
+        limits.verify(reply);
+      } catch (cause) {
+        throw new DexClientError('response', limits.message, { cause });
+      }
     return reply;
   }
   /** Reads one page of the route's requests for the operator's delegated pools. */
@@ -430,11 +438,9 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
           `${depositRoute}/quote`,
           {
             schema: Type.Unsafe<DepositQuote>(Type.Object({})),
-            isExpected: (quote) => {
-              verifyDepositLimits(quote);
-              return isSameDepositQuoteInput(input, quote.input);
-            },
+            isExpected: (quote) => isSameDepositQuoteInput(input, quote.input),
             message: 'The venue returned a different deposit quote.',
+            limits: { verify: verifyDepositLimits, message: 'The venue returned a deposit quote outside its limits.' },
           },
           options,
           { body: input },
@@ -454,11 +460,12 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
           `${withdrawalRoute}/quote`,
           {
             schema: Type.Unsafe<WithdrawalQuote>(Type.Object({})),
-            isExpected: (quote) => {
-              verifyWithdrawalLimits(quote);
-              return isSameWithdrawalQuoteInput(input, quote.input);
-            },
+            isExpected: (quote) => isSameWithdrawalQuoteInput(input, quote.input),
             message: 'The venue returned a different withdrawal quote.',
+            limits: {
+              verify: verifyWithdrawalLimits,
+              message: 'The venue returned a withdrawal quote outside its limits.',
+            },
           },
           options,
           { body: input },
