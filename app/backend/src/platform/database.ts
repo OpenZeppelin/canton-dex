@@ -274,10 +274,7 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
 }
 
-/**
- * Runs `schema.sql`. Its statements skip what already exists, so a database that an older backend created gains the
- * tables, columns and indexes it lacks.
- */
+/** Runs `schema.sql`, which skips the tables and indexes that already exist, so that each start can run it. */
 export async function ensureSchema(db: Kysely<Database>): Promise<void> {
   await sql.raw(await readFile(new URL('../../db/schema.sql', import.meta.url), 'utf8')).execute(db);
 }

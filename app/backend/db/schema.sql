@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS onboardings (
     issuance_begin_offset BIGINT CHECK (issuance_begin_offset >= 0),
     issuance_unresolved BOOLEAN NOT NULL DEFAULT false,
     ledger_steps JSONB CHECK (jsonb_typeof(ledger_steps) = 'array' AND jsonb_array_length(ledger_steps) > 0),
+    -- The codes are PARTY_REGISTRATION_BLOCKS in app/shared/src/api.ts.
+    registration_block TEXT CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
+        AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED'))),
 
     CHECK (num_nulls(review_decision, reviewed_by, reviewed_at) IN (0, 3)),
     CHECK ((review_decision IS NOT DISTINCT FROM 'APPROVED') = (approved_pools <> '[]')),
@@ -57,11 +60,6 @@ CREATE TABLE IF NOT EXISTS onboardings (
     )
 );
 
--- The codes are PARTY_REGISTRATION_BLOCKS in app/shared/src/api.ts.
-ALTER TABLE onboardings ADD COLUMN IF NOT EXISTS registration_block TEXT
-    CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
-        AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED')));
-
 CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
     ON onboardings ((coalesce(topology->>'partyId', party_challenge->>'partyId')))
     WHERE party_signature IS NOT NULL OR party_status = 'CONFIRMED';
@@ -76,21 +74,6 @@ CREATE TABLE IF NOT EXISTS settlements (
     swap_input_allocation TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
-
--- A settlements table that an older backend created lacks the swap columns and kind.
-ALTER TABLE settlements ADD COLUMN IF NOT EXISTS swap_input_allocation TEXT;
-ALTER TABLE settlements ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp();
--- Replaced only while it lacks 'swap', so a restart takes no exclusive lock on settlements.
-DO $$ BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'settlements'::regclass AND conname = 'settlements_kind_check'
-          AND pg_get_constraintdef(oid) LIKE '%swap%'
-    ) THEN
-        ALTER TABLE settlements DROP CONSTRAINT IF EXISTS settlements_kind_check;
-        ALTER TABLE settlements ADD CONSTRAINT settlements_kind_check CHECK (kind IN ('deposit', 'withdrawal', 'swap'));
-    END IF;
-END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS settlements_open_pool
     ON settlements (pool_id) WHERE result IS NULL;
@@ -117,6 +100,8 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     deferred_until TIMESTAMPTZ,
     deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
     settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
+    -- The failed checks for where Canton recorded the request since the last one that ran, which back off its next check.
+    record_check_failures INTEGER NOT NULL DEFAULT 0 CHECK (record_check_failures >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -131,10 +116,6 @@ CREATE INDEX IF NOT EXISTS deposit_requests_settlement_queue
 
 CREATE INDEX IF NOT EXISTS deposit_requests_fund_return
     ON deposit_requests (return_funds_after, id) WHERE return_funds_after IS NOT NULL;
-
--- The failed checks for where Canton recorded the request since the last one that ran, which back off its next check.
-ALTER TABLE deposit_requests ADD COLUMN IF NOT EXISTS record_check_failures INTEGER NOT NULL DEFAULT 0
-    CHECK (record_check_failures >= 0);
 
 -- The tolerance bound is MAX_LIQUIDITY_BPS in app/shared/src/api/liquidity.ts.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
@@ -153,6 +134,7 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     deferred_until TIMESTAMPTZ,
     deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
     settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
+    record_check_failures INTEGER NOT NULL DEFAULT 0 CHECK (record_check_failures >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -167,9 +149,6 @@ CREATE INDEX IF NOT EXISTS withdrawal_requests_settlement_queue
 
 CREATE INDEX IF NOT EXISTS withdrawal_requests_fund_return
     ON withdrawal_requests (return_funds_after, id) WHERE return_funds_after IS NOT NULL;
-
-ALTER TABLE withdrawal_requests ADD COLUMN IF NOT EXISTS record_check_failures INTEGER NOT NULL DEFAULT 0
-    CHECK (record_check_failures >= 0);
 
 -- A pool the operator paused: the backend records its requests but neither settles them nor returns their funds.
 CREATE TABLE IF NOT EXISTS paused_pools (
@@ -205,11 +184,6 @@ CREATE TABLE IF NOT EXISTS swap_requests (
     cancel_reason TEXT CHECK (cancel_reason IN ('Access', 'Terms', 'Deadline', 'Limit')),
     UNIQUE (update_id, node_id)
 );
-
--- A swap_requests table that an older backend created lacks the settlement columns.
-ALTER TABLE swap_requests ADD COLUMN IF NOT EXISTS settlement_id UUID REFERENCES settlements(command_id);
-ALTER TABLE swap_requests ADD COLUMN IF NOT EXISTS cancel_reason TEXT
-    CHECK (cancel_reason IN ('Access', 'Terms', 'Deadline', 'Limit'));
 
 CREATE INDEX IF NOT EXISTS swap_requests_trader_order ON swap_requests (trader_party, ledger_offset DESC, node_id);
 CREATE INDEX IF NOT EXISTS swap_requests_pool_order ON swap_requests (pool_id, ledger_offset DESC, node_id);

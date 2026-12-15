@@ -10,7 +10,7 @@ import {
   saveRecordedRequest,
 } from '../../../src/liquidity-requests/store.js';
 import { returnUnsettledRequestFunds } from '../../../src/liquidity-requests/workflow.js';
-import { ensureSchema, type PoolRequestResult, type RequestRejection } from '../../../src/platform/database.js';
+import type { PoolRequestResult, RequestRejection } from '../../../src/platform/database.js';
 import { savePoolPause } from '../../../src/venue/store.js';
 import { saveWithdrawalPreparation } from '../../../src/withdrawals/store.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
@@ -176,15 +176,6 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     await returnFunds('withdrawal');
     expect(ledger.returnRequestFunds).not.toHaveBeenCalled();
     await savePoolPause(app.db, { poolId: 'pool', paused: false });
-    await returnFunds('withdrawal');
-    expect(ledger.returnRequestFunds).toHaveBeenCalledOnce();
-  });
-
-  it('returns funds on a database that an older backend created without the pause table', async () => {
-    await seedCommittedRequest('withdrawal', { outcome: 'skipped', reason: 'BelowMinPayout' });
-    await sql`DROP TABLE paused_pools`.execute(app.db);
-
-    await ensureSchema(app.db);
     await returnFunds('withdrawal');
     expect(ledger.returnRequestFunds).toHaveBeenCalledOnce();
   });
