@@ -18,6 +18,7 @@ import {
   formatShortId,
   getSwapLegs,
   getSwapSettlement,
+  isAccessRefused,
   isRejectedSignature,
   poolLoadErrorMessage,
   type SwapLeg,
@@ -26,7 +27,7 @@ import {
 } from './helpers';
 import { useRequestPages } from './useRequestPages';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
-import { formatCount, parseSnapKeyIndex } from '../../app/helpers';
+import { formatCount, parseSnapKeyIndex, toError } from '../../app/helpers';
 import { LoadMoreButton, RequestListToolbar } from './RequestListToolbar';
 import { useTimeReached } from './useTimeReached';
 import './pools.css';
@@ -47,7 +48,8 @@ const destinationNotes: Record<RecoveryDestination, string> = {
 };
 
 type RecoveryProgress = { token: symbol } & (
-  | { outcome: 'signing' | 'confirmed' | 'unconfirmed'; error?: never }
+  | { outcome: 'signing' | 'confirmed'; error?: never }
+  | { outcome: 'unconfirmed'; error?: Error }
   | { outcome: 'pending'; destination: RecoveryDestination; error?: Error }
   | { outcome: 'rejected'; error: Error }
 );
@@ -106,14 +108,20 @@ function useRecoveryEvidence(
       finish('unconfirmed');
     }, RECOVERY_CHECK_TIMEOUT_MS);
 
-    function finish(outcome: 'confirmed' | 'unconfirmed') {
+    function finish(outcome: 'confirmed' | 'unconfirmed', error?: Error) {
       if (controller.signal.aborted) return;
       controller.abort();
-      setRecoveries((current) => (current[leg] === progress ? { ...current, [leg]: { token, outcome } } : current));
+      const next = { token, outcome, ...(error && { error }) };
+      setRecoveries((current) => (current[leg] === progress ? { ...current, [leg]: next } : current));
     }
 
     async function checkRecovery() {
-      const page = await client.swaps.listOwnSwapRequests({ search, signal: controller.signal }).catch(() => undefined);
+      // A failed read is tried again, unless the venue refused the session or access.
+      const page = await client.swaps
+        .listOwnSwapRequests({ search, signal: controller.signal })
+        .catch((cause: unknown) => {
+          if (isAccessRefused(cause)) finish('unconfirmed', toError(cause));
+        });
       if (controller.signal.aborted) return;
       const listed = page?.items.find((item) => item.inputAllocation === inputAllocation);
       if (listed && (leg === 'input' ? listed.inputReturned : listed.outputReleased)) finish('confirmed');

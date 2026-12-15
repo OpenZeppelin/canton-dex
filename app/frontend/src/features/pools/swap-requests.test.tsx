@@ -439,6 +439,27 @@ it.each(['pending', 'hanging'] as const)('allows retry after the status deadline
   ]);
 });
 
+it.each([
+  ['refuses the session', new DexClientError('authentication', 'No access token is available')],
+  ['refuses access', new DexClientError('http', 'Forbidden', { status: 403 })],
+])('stops checking a submitted leg and shows why when the venue %s', async (_case, refusal) => {
+  const { client } = renderActivity([lockedSwap]);
+  vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery').mockResolvedValue(undefined);
+  client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
+  const withdraw = await screen.findByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
+  client.swaps.listOwnSwapRequests.mockRejectedValueOnce(refusal);
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+
+  await act(async () => {
+    fireEvent.click(withdraw);
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(screen.getByText(refusal.message)).toBeDefined();
+  expect(screen.getByText(/Canton has not confirmed this withdrawal/)).toBeDefined();
+  expect(withdraw.disabled).toBe(false);
+  expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledTimes(2);
+});
+
 it('withdraws as the party of the listed swap without onboarding or a pool in the catalogue', async () => {
   const { client, cip103Wallet } = renderActivity([lockedSwap], { pools: [] });
   const recover = vi

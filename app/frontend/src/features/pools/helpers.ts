@@ -181,6 +181,10 @@ export function getSwapSettlement({ settlement, inputReturned, outputReleased }:
 export const isRejectedSignature = (cause: unknown) =>
   cause instanceof DexClientError && cause.hasCode('INVALID_PREPARATION_SIGNATURE');
 
+/** Whether the venue refused the trader's session or access, so asking again cannot succeed. */
+export const isAccessRefused = (cause: unknown) =>
+  cause instanceof DexClientError && (cause.kind === 'authentication' || cause.status === 401 || cause.status === 403);
+
 /** Throws unless the Snap key at `keyIndex` is the key that the trader's party registered. */
 export function verifySnapFingerprint(fingerprint: string, registeredFingerprint: string, keyIndex: number) {
   if (fingerprint !== registeredFingerprint)

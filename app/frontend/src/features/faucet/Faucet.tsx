@@ -138,9 +138,10 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     }
     saveActivityReference(identity, { kind: 'claim', id: submission.grantId });
     const receipt = await client.faucet.submitClaim(submission).catch(async (error: unknown) => {
-      const confirmed = await client.faucet.loadClaim(prep.grantId);
+      // A failed check of the receipt keeps the submission's error.
+      const confirmed = await client.faucet.loadClaim(prep.grantId).catch(() => undefined);
       if (confirmed) return confirmed;
-      if (error instanceof DexClientError && error.problem?.code === 'CLAIM_EXPIRED') {
+      if (error instanceof DexClientError && error.hasCode('CLAIM_EXPIRED')) {
         clearActivityReference(identity, { kind: 'claim', id: submission.grantId });
         if (isMounted()) {
           setPrep(undefined);

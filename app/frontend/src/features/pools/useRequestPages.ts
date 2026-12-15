@@ -6,6 +6,7 @@ import {
 } from '@canton-dex/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toError } from '../../app/helpers';
+import { isAccessRefused } from './helpers';
 
 /** A page of requests, newest first. An operator's page also lists the delegated pools. */
 interface RequestPage {
@@ -72,11 +73,7 @@ export function useRequestPages<P extends RequestPage>(
         if (controller.signal.aborted) return;
         const error = toError(cause);
         const discardResults =
-          error instanceof DexClientError &&
-          (error.kind === 'authentication' ||
-            error.status === 401 ||
-            error.status === 403 ||
-            (cursor !== null && error.status === 400));
+          isAccessRefused(error) || (error instanceof DexClientError && cursor !== null && error.status === 400);
         setPages(({ results }) => ({
           search,
           results: discardResults ? undefined : results,
