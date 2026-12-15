@@ -19,7 +19,7 @@ import { verifySignedHash } from '../onboarding/party-topology.js';
 import { requireVerifiedParty, type VerifiedParty } from '../onboarding/workflow.js';
 import type { Db, RecordedLiquidityRequest, SettlementKind, StoredRequestPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { loadPausedPoolIds } from '../venue/store.js';
+import { isPoolPaused } from '../venue/store.js';
 import { getDelegatedPools, type PoolQueries, type VenueServices } from '../venue/workflow.js';
 import type { RequestPool } from './request-ledger.js';
 import {
@@ -185,7 +185,7 @@ export const createPoolCannotQuote = (kind: LiquidityRequestKind) =>
  * as a CIP-0103 wallet submits it without the backend, and waits there until the pool resumes.
  */
 export async function requireRunningPool(db: Db, kind: SettlementKind, poolId: string): Promise<void> {
-  if ((await loadPausedPoolIds(db)).has(poolId))
+  if (await isPoolPaused(db, poolId))
     throw new HttpError(409, `The operator paused this pool: new ${kind} requests open once it resumes`, 'POOL_PAUSED');
 }
 
