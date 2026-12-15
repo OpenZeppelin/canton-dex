@@ -7,7 +7,7 @@ import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { faucetTemplates } from '../../faucet-fixture.js';
-import { createContract } from '../../ledger-fixture.js';
+import { createActAs, createContract } from '../../ledger-fixture.js';
 import { createRegistration, createWalletKey } from '../../topology-fixture.js';
 
 const OPERATOR = 'operator::1220';
@@ -60,7 +60,16 @@ function mockTraderLedger(replies: { get?: unknown; post?: unknown }) {
 
 const asTrader = { trader, party: TRADER };
 
-async function loadFaucet(recipient?: typeof asTrader): Promise<Faucet> {
+/** Stubs the trader's Ledger API as that of a user who can act as the party, at ledger end 7. */
+function mockPartyReader() {
+  const get = vi.fn((path: string) =>
+    Promise.resolve(path === '/v2/state/ledger-end' ? { offset: 7 } : { rights: [createActAs(TRADER)] }),
+  );
+  vi.spyOn(ledgerModule, 'createLedgerForCaller').mockReturnValue({ get } as unknown as LedgerApi);
+  return get;
+}
+
+async function loadFaucet(recipient?: Parameters<typeof faucetLedger.loadFaucet>[0]): Promise<Faucet> {
   const faucet = await faucetLedger.loadFaucet(recipient);
   if (!faucet) throw new Error('Expected the venue faucet');
   return faucet;
@@ -151,6 +160,34 @@ describe('reading the faucet', () => {
   ])('fails on a faucet with %s, rather than guess', async (_case, faucet) => {
     mockVenue([faucet, rules]);
     await expect(faucetLedger.loadFaucet()).rejects.toThrow(/contract payload/);
+  });
+
+  it('reads a linked recipient’s grants and claims as that party when the DEX login is its wallet’s user', async () => {
+    const read = mockVenue([createVenueFaucet(), rules, createIssued('grant', 'grant-1')]);
+    const get = mockPartyReader();
+    const faucet = await loadFaucet({ ...asTrader, isWalletLinked: true });
+    expect(faucet.grants.map(({ contractId }) => contractId)).toEqual(['grant-1']);
+    expect(get).toHaveBeenCalledWith('/v2/users/{user-id}/rights', { path: { 'user-id': 'trader-subject' } });
+    expect(ledgerModule.listActiveContracts).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      TRADER,
+      [faucetTemplates.grant, faucetTemplates.receipt],
+      7,
+    );
+    expect(read).toHaveBeenCalledExactlyOnceWith(DVV, [faucetTemplates.faucet, faucetTemplates.rules]);
+  });
+
+  it('falls back to the operator’s grants and receipts for a linked recipient it cannot read as', async () => {
+    const read = mockVenue([createVenueFaucet(), rules, createIssued('grant', 'grant-1')]);
+    read.mockResolvedValueOnce([createVenueFaucet(), rules]);
+    read.mockResolvedValueOnce([
+      createIssued('grant', 'grant-1'),
+      createIssued('grant', 'other', { recipient: 'x::1' }),
+    ]);
+    const faucet = await loadFaucet({ ...asTrader, isWalletLinked: true });
+    expect(faucet.grants.map(({ contractId }) => contractId)).toEqual(['grant-1']);
+    expect(read).toHaveBeenLastCalledWith(OPERATOR, [faucetTemplates.grant, faucetTemplates.receipt]);
+    expect(ledgerModule.listActiveContracts).not.toHaveBeenCalled();
   });
 
   it('fails on a grant whose amounts it cannot read', async () => {
@@ -374,12 +411,23 @@ describe('reading balances', () => {
       }),
       createRegistryHolding('QUOTE', '900.0000000000', { account: { owner: 'someone::1220', provider: null, id: '' } }),
     ]);
-    expect(await faucetLedger.listLinkedBalances(TRADER)).toEqual([
+    expect(await faucetLedger.listLinkedBalances(trader, TRADER)).toEqual([
       { admin: DVV, instrumentId: 'BASE', available: '1000', locked: '20' },
       { admin: DVV, instrumentId: 'QUOTE', available: '3', locked: '0' },
     ]);
     expect(read).toHaveBeenCalledExactlyOnceWith(DVV, [faucetTemplates.holding]);
     expect(sdk.forCaller).not.toHaveBeenCalled();
+  });
+
+  it('reads a linked party’s holdings as that party when the DEX login is its wallet’s user', async () => {
+    const sdk = mockTraderSdk([createHolding('BASE', '4.0000000000')]);
+    const read = mockVenue();
+    mockPartyReader();
+    expect(await faucetLedger.listLinkedBalances(trader, TRADER)).toEqual([
+      { admin: DVV, instrumentId: 'BASE', available: '4', locked: '0' },
+    ]);
+    expect(sdk.list).toHaveBeenCalledExactlyOnceWith({ partyId: TRADER, includeLocked: true });
+    expect(read).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -388,7 +436,7 @@ describe('reading balances', () => {
   ])('cannot read a wallet-linked party’s holdings without %s', async (_case, remove) => {
     const read = mockVenue();
     remove();
-    expect(await faucetLedger.listLinkedBalances(TRADER)).toBeNull();
+    expect(await faucetLedger.listLinkedBalances(trader, TRADER)).toBeNull();
     expect(read).not.toHaveBeenCalled();
   });
 });

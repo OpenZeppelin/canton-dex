@@ -7,6 +7,7 @@ import {
   type TokenPrecisions,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
+import { findPartyReader } from '../iam/ledger-user.js';
 import { loadAccountParty } from '../iam/store.js';
 import { configuredSynchronizerId, ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
@@ -14,6 +15,7 @@ import { AccessDenied, HttpError } from '../platform/errors.js';
 import {
   findActiveContractEvent,
   Ledger,
+  listActiveContracts,
   listServiceUserRights,
   type Contract,
   type Template,
@@ -237,7 +239,9 @@ export async function loadOperatorPools(db: Db, caller: Caller): Promise<Operato
     loadPausedPoolIds(db),
   ]);
   if (!catalogue) return { outcome: 'not-delegated' };
-  const pools = catalogue.delegated.map(({ poolId, pool }) =>
+  // The catalogue lists a pool once per delegation of the operator.
+  const delegatedPools = new Map(catalogue.delegated.map(({ poolId, pool }) => [poolId, pool]));
+  const pools = [...delegatedPools].map(([poolId, pool]) =>
     toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId), pausedPoolIds),
   );
   return { outcome: 'delegated', pools };
@@ -245,7 +249,11 @@ export async function loadOperatorPools(db: Db, caller: Caller): Promise<Operato
 
 export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
 
-/** Reads the venue's pools and the trader's current grants from one DVV snapshot. */
+/**
+ * Reads the venue's pools as the DVV and the trader's current grants as the trader's party, with the trader's own
+ * rights. Without those rights, as for a linked party whose CIP-0103 wallet has another Ledger API user, the grants
+ * come from the DVV's snapshot of every trader's grants.
+ */
 export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSummary[]> {
   const [traderParty, dvv, templates, pausedPoolIds] = await Promise.all([
     loadAccountParty(db, caller.account.id),
@@ -255,17 +263,22 @@ export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSumma
   ]);
   if (dvv === null) throw new HttpError(503, 'The venue service cannot act as its operator');
 
-  const poolTemplates = [templates.pool, templates.state];
-  if (traderParty !== null) poolTemplates.push(templates.access);
-  const contracts = await listVenueContracts(dvv, poolTemplates);
-  const states = groupPoolStates(contracts, templates.state.id);
+  const { pool, state, access } = templates;
+  const reader = traderParty === null ? undefined : await findPartyReader(caller, traderParty);
+  const [contracts, ownGrants] = await Promise.all([
+    listVenueContracts(dvv, traderParty === null || reader ? [pool, state] : [pool, state, access]),
+    reader && traderParty !== null
+      ? reader.loadLedgerEnd().then((offset) => listActiveContracts(reader, traderParty, [access], offset))
+      : [],
+  ]);
+  const states = groupPoolStates(contracts, state.id);
   const grantedPoolIds = new Set(
-    contracts
-      .filter(({ templateId, value }) => templateId === templates.access.id && value.trader === traderParty)
+    [...contracts, ...ownGrants]
+      .filter(({ templateId, value }) => templateId === access.id && value.dvv === dvv && value.trader === traderParty)
       .map(({ value }) => requireText(value.poolCid)),
   );
   return contracts
-    .filter(({ templateId }) => templateId === templates.pool.id)
+    .filter(({ templateId }) => templateId === pool.id)
     .map(({ contractId, value }) =>
       toPoolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId), pausedPoolIds),
     );

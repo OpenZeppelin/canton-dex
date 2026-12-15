@@ -141,7 +141,7 @@ export async function submitClaim(
 export async function listBalances({ db, ledger }: FaucetServices, trader: Caller): Promise<Balance[]> {
   const { wallet, partyId } = await requireVerifiedParty(db, trader);
   if (wallet === 'snap') return ledger.listBalances(trader, partyId);
-  const balances = await ledger.listLinkedBalances(partyId);
+  const balances = await ledger.listLinkedBalances(trader, partyId);
   if (!balances) throw createFaucetMissingError();
   return balances;
 }

@@ -477,7 +477,10 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     const balances = [{ admin: 'dvv', instrumentId: 'BASE', available: '250.5', locked: '0' }];
     faucet.listLinkedBalances.mockResolvedValue(balances);
     expect((await request(trader, 'GET', '/v1/balances')).json()).toEqual(balances);
-    expect(faucet.listLinkedBalances).toHaveBeenCalledExactlyOnceWith(partyId);
+    expect(faucet.listLinkedBalances).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ accessToken: expect.any(String) as string }),
+      partyId,
+    );
     expect(faucet.listBalances).not.toHaveBeenCalled();
 
     faucet.listLinkedBalances.mockResolvedValue(null);
