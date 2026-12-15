@@ -583,7 +583,10 @@ it('reviews the terms on one fresh venue snapshot and keeps them for an edit', a
   });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
 
-  expect(await screen.findByRole('heading', { name: 'Review swap' })).toBe(document.activeElement);
+  // Opening the review moves the focus to its heading after the render, so wait for that.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Review swap' }));
+  });
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
   const reviewedTerms = [
     '10 dCBTC',

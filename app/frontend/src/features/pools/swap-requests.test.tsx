@@ -29,6 +29,14 @@ const receiptReleasedSwap = createSwapRequestForTest('input-C', { outputReleased
 const recoveredSwap = createSwapRequestForTest('input-D', { inputReturned: true, outputReleased: true });
 /** The second pair under the request ID of `lockedSwap`. */
 const repeatedSwap = createSwapRequestForTest('input-E');
+/**
+ * A swap whose settlement is final with its allocations still open, so that no check of the list runs on its own while
+ * a test reads the list with real timers and then sets the replies of the next reads.
+ */
+const skip = (swap: SwapRequest): SwapRequest => ({
+  ...swap,
+  settlement: { outcome: 'skipped', reason: 'allocation-inactive' },
+});
 const submittedNote = /Your wallet was asked to withdraw the allocation\./;
 const settled = {
   outcome: 'settled',
@@ -257,7 +265,7 @@ it('offers withdrawal only after the deadline passes, also when the deadline is 
   const now = deadline - longestTimerMs - 1_000;
   const caption = 'You can withdraw the open allocations after the settlement deadline.';
   // A final settlement, so that no check of the list comes before the deadline timer.
-  renderActivity([{ ...lockedSwap, settlement: { outcome: 'skipped', reason: 'allocation-inactive' } }], { now });
+  renderActivity([skip(lockedSwap)], { now });
   vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('1 swap loaded')).toBeDefined();
@@ -285,7 +293,7 @@ it.each([
 );
 
 it.each([
-  ['the input of a locked swap', lockedSwap, 'Withdraw 10 dCBTC', 'input', ['output-A']],
+  ['the input of a locked swap', skip(lockedSwap), 'Withdraw 10 dCBTC', 'input', ['output-A']],
   [
     'the receipt left after an external withdrawal of the input',
     inputReturnedSwap,
@@ -349,18 +357,19 @@ it('withdraws only the pair the trader chose when two pairs share a request ID',
 });
 
 it('checks a submitted leg again until the list shows the withdrawal of its own pair', async () => {
-  const { client } = renderActivity([lockedSwap, repeatedSwap]);
+  const [first, second] = [skip(lockedSwap), skip(repeatedSwap)];
+  const { client } = renderActivity([first, second]);
   const recover = vi
     .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
     .mockResolvedValue(undefined);
-  client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(repeatedSwap, 'input'));
+  client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(second, 'input'));
   await screen.findByText('2 swaps loaded');
   const [firstRow, secondRow] = screen.getAllByRole('group');
   const target = within(secondRow ?? document.body);
   client.swaps.listOwnSwapRequests
-    .mockResolvedValueOnce(createPage([lockedSwap, repeatedSwap]))
-    .mockResolvedValueOnce(createPage([markWithdrawn(lockedSwap, 'input'), repeatedSwap]))
-    .mockResolvedValueOnce(createPage([lockedSwap, markWithdrawn(repeatedSwap, 'input')]));
+    .mockResolvedValueOnce(createPage([first, second]))
+    .mockResolvedValueOnce(createPage([markWithdrawn(first, 'input'), second]))
+    .mockResolvedValueOnce(createPage([first, markWithdrawn(second, 'input')]));
 
   const withdraw = target.getByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
   vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
@@ -376,7 +385,7 @@ it('checks a submitted leg again until the list shows the withdrawal of its own 
   expect(target.getByText('Returned')).toBeDefined();
 
   expect(within(firstRow ?? document.body).getByText('Locked')).toBeDefined();
-  expect(listSearches(client)).toEqual([undefined, ...Array<string>(3).fill(searchOf(repeatedSwap))]);
+  expect(listSearches(client)).toEqual([undefined, ...Array<string>(3).fill(searchOf(second))]);
   expect(recover).toHaveBeenCalledOnce();
 });
 
@@ -385,11 +394,11 @@ it.each([
   ['the payout of a settlement', { settlement: settled }, '27.198326 cUSDC', []],
   ['the withdrawal of the input', { inputReturned: true }, 'Withdrawn', ['Release receipt permission']],
 ] as const)('keeps %s when a later list read lags the ledger', async (_case, evidence, shown, actions) => {
-  const { client } = renderActivity([lockedSwap]);
+  const { client } = renderActivity([skip(lockedSwap)]);
   await screen.findByText('1 swap loaded');
   const lagging = Promise.withResolvers<OwnSwapRequestPage>();
   client.swaps.listOwnSwapRequests
-    .mockResolvedValueOnce(createPage([{ ...lockedSwap, ...evidence }]))
+    .mockResolvedValueOnce(createPage([{ ...skip(lockedSwap), ...evidence }]))
     .mockReturnValueOnce(lagging.promise);
   await clickButton('Refresh');
   await screen.findByText(shown);
@@ -397,7 +406,7 @@ it.each([
 
   await act(async () => {
     // Each answer of the venue is a new row, here without the evidence of the earlier read.
-    lagging.resolve(createPage([{ ...lockedSwap }]));
+    lagging.resolve(createPage([skip(lockedSwap)]));
     await lagging.promise;
   });
   expect(screen.getByText(shown)).toBeDefined();
@@ -408,7 +417,7 @@ it.each([
 });
 
 it.each(['pending', 'hanging'] as const)('allows retry after the status deadline when a check is %s', async (check) => {
-  const { client } = renderActivity([lockedSwap]);
+  const { client } = renderActivity([skip(lockedSwap)]);
   const recover = vi
     .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
     .mockResolvedValue(undefined);
@@ -444,7 +453,7 @@ it.each([
   ['refuses the session', new DexClientError('authentication', 'No access token is available')],
   ['refuses access', new DexClientError('http', 'Forbidden', { status: 403 })],
 ])('stops checking a submitted leg and shows why when the venue %s', async (_case, refusal) => {
-  const { client } = renderActivity([lockedSwap]);
+  const { client } = renderActivity([skip(lockedSwap)]);
   vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery').mockResolvedValue(undefined);
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
   const withdraw = await screen.findByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
