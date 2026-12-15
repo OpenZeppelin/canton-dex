@@ -1,6 +1,6 @@
 /** The test-token faucet: a trader with a verified party claims the demo pools' tokens, with either wallet. */
 import type { FaucetPreparation } from '@canton-dex/client';
-import { ClaimMismatch, verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
+import { verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { claimCip103Grant, linkCip103Trader } from './cip103-wallet.js';
 import { expectProblem, loadSeededVenue, registerVerifiedTrader, type Session } from './stack.js';
@@ -33,21 +33,29 @@ describe.concurrent('the test-token faucet', () => {
     const claim = await verifyPreparedClaim(preparation, partyId);
     expect(claim.amounts).toEqual(amounts);
     expect(Buffer.from(claim.hash).toString('base64')).toBe(preparation.hash);
-    const forgeries: [FaucetPreparation, string][] = [
-      [{ ...preparation, grantId: 'another-grant' }, partyId],
-      [{ ...preparation, amounts: [{ instrumentId: instrument.instrumentId, amount: '0.5' }] }, partyId],
-      [{ ...preparation, hash: Buffer.alloc(32, 1).toString('base64') }, partyId],
-      [preparation, operator.subject],
+    const forgeries: [FaucetPreparation, string, string][] = [
+      [{ ...preparation, grantId: 'another-grant' }, partyId, 'The grant is not the one requested'],
+      [
+        { ...preparation, amounts: [{ instrumentId: instrument.instrumentId, amount: '0.5' }] },
+        partyId,
+        'The grant holds other amounts than the venue described',
+      ],
+      [
+        { ...preparation, hash: Buffer.alloc(32, 1).toString('base64') },
+        partyId,
+        'The hash is not the hash of the prepared claim',
+      ],
+      [preparation, operator.subject, 'The claim does not act as this party alone'],
     ];
     const outcomes = await Promise.all(
       forgeries.map(([forged, party]) =>
         verifyPreparedClaim(forged, party).then(
           () => 'verified',
-          (error: unknown) => (error instanceof ClaimMismatch ? 'mismatch' : error),
+          (error: unknown) => (error instanceof Error ? error.message : error),
         ),
       ),
     );
-    expect(outcomes).toEqual(forgeries.map(() => 'mismatch'));
+    expect(outcomes).toEqual(forgeries.map(([, , message]) => message));
 
     const receipt = await trader.client.faucet.submitSnapClaim({
       grantId: preparation.grantId,
