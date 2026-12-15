@@ -268,7 +268,10 @@ export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSumma
   const [contracts, ownGrants] = await Promise.all([
     listVenueContracts(dvv, traderParty === null || reader ? [pool, state] : [pool, state, access]),
     reader && traderParty !== null
-      ? reader.loadLedgerEnd().then((offset) => listActiveContracts(reader, traderParty, [access], offset))
+      ? // The trader's own client is built per request, so read the ledger end without creating its SDK.
+        reader
+          .get('/v2/state/ledger-end', { query: {} })
+          .then(({ offset = 0 }) => listActiveContracts(reader, traderParty, [access], offset))
       : [],
   ]);
   const states = groupPoolStates(contracts, state.id);

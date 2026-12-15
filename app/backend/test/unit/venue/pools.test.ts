@@ -335,7 +335,7 @@ describe('trader pools', () => {
 
   it('reads the grants as the trader’s party when the trader’s user can read as it', async () => {
     const { listContracts, findPartyReader } = mockTraderCatalogue('trader-party');
-    const reader = { loadLedgerEnd: () => Promise.resolve(9) } as unknown as canton.LedgerApi;
+    const reader = { get: () => Promise.resolve({ offset: 9 }) } as unknown as canton.LedgerApi;
     findPartyReader.mockResolvedValue(reader);
     listContracts.mockResolvedValueOnce([...pools, goldState, bitcoinState]);
     // The party filter also returns the party's grants of other venues.
