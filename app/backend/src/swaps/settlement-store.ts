@@ -1,7 +1,7 @@
 import type { CancelReason } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
 import type { Db, SwapSettlementResult } from '../platform/database.js';
-import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
+import { toPendingSettlement, type SettlementAttempt, type SettlementStore } from '../settlements/settlement-engine.js';
 import {
   insertSettlementRow,
   saveSettlementOffset,
@@ -119,23 +119,19 @@ function chooseSwapSettlement({ deadlineReached, result, deferredPrices }: Queue
   return SKIP_CANCEL_REASONS[result.reason];
 }
 
-function toSwapSettlementAttempt(poolId: string, operator: string, row: QueuedSwap, cancelReason: CancelReason | null) {
-  const { commandId, beginOffset, partyId, grantCid, inputAllocation, outputAllocation, swapId, terms } = row;
-  return {
-    commandId,
-    operator,
-    beginOffset: beginOffset === null ? null : Number(beginOffset),
-    requests: [
-      toDecodedSwap({ poolId, partyId, grantCid, inputAllocation, outputAllocation, swapId, terms, cancelReason }),
-    ],
-  };
+function toSwapSettlementAttempt(poolId: string, row: QueuedSwap, cancelReason: CancelReason | null) {
+  const { partyId, grantCid, inputAllocation, outputAllocation, swapId, terms } = row;
+  return toPendingSettlement(
+    [toDecodedSwap({ poolId, partyId, grantCid, inputAllocation, outputAllocation, swapId, terms, cancelReason })],
+    row,
+  );
 }
 
 /**
  * Checks the grant of one waiting swap per idle pass, in queue order, so a revoked grant returns the funds before the
  * pool changes, without a ledger read per waiting swap.
  */
-async function findRevokedWaitingSwap(db: Db, poolId: string, operator: string, dvv: string, current: PoolState) {
+async function findRevokedWaitingSwap(db: Db, poolId: string, dvv: string, current: PoolState) {
   const now = new Date().toISOString();
   const waiting = selectSwapSettlement(db, poolId).where(isWaiting(current, now));
   const previous = grantChecks.get(poolId);
@@ -151,7 +147,7 @@ async function findRevokedWaitingSwap(db: Db, poolId: string, operator: string, 
   }
   grantChecks.set(poolId, { ledgerOffset: row.ledgerOffset, nodeId: row.nodeId });
   if (await findGrantRejection(dvv, Number(row.ledgerOffset), row.grantCid))
-    return toSwapSettlementAttempt(poolId, operator, row, 'Access');
+    return toSwapSettlementAttempt(poolId, row, 'Access');
 }
 
 /**
@@ -162,7 +158,7 @@ async function findNextSettlement(db: Db, poolId: string) {
   const head = await selectSwapSettlement(db, poolId).executeTakeFirst();
   if (!head) return;
   const operator = head.operator ?? (await swapSettlementLedger.loadOperator());
-  if (head.commandId !== null) return toSwapSettlementAttempt(poolId, operator, head, head.cancelReason);
+  if (head.commandId !== null) return toSwapSettlementAttempt(poolId, head, head.cancelReason);
   const dvv = await loadVenueDvv(operator);
   if (!dvv) return;
   const offset = await loadSwapHistoryCursor(db, dvv);
@@ -170,9 +166,9 @@ async function findNextSettlement(db: Db, poolId: string) {
   const row = current ? await selectSwapSettlement(db, poolId, current).executeTakeFirst() : head;
   if (row && Number(row.ledgerOffset) <= offset) {
     const decision = chooseSwapSettlement(row);
-    return toSwapSettlementAttempt(poolId, operator, row, decision === 'settle' ? null : decision);
+    return toSwapSettlementAttempt(poolId, row, decision === 'settle' ? null : decision);
   }
-  if (current) return findRevokedWaitingSwap(db, poolId, operator, dvv, current);
+  if (current) return findRevokedWaitingSwap(db, poolId, dvv, current);
 }
 
 async function insertSwapSettlement(db: Db, attempt: SettlementAttempt<SwapSettlementRequest>) {

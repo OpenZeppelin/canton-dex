@@ -18,7 +18,7 @@ import type {
   UnsettledRequestResult,
 } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
-import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
+import { toPendingSettlement, type SettlementAttempt, type SettlementStore } from '../settlements/settlement-engine.js';
 import {
   deferSkippedRequests,
   insertSettlementRow,
@@ -392,16 +392,13 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
       .execute();
     const [first] = rows;
     if (!first) return undefined;
-    return {
-      requests: rows.map(({ preparation: { preparation, settlementId }, confirmation }) => ({
-        preparation,
-        settlementId,
-        allocations: confirmation,
-      })),
-      commandId: first.command_id,
-      operator: first.operator_party,
-      beginOffset: first.begin_offset === null ? null : Number(first.begin_offset),
-    };
+    const requests = rows.map(({ preparation: { preparation, settlementId }, confirmation }) => ({
+      preparation,
+      settlementId,
+      allocations: confirmation,
+    }));
+    const { command_id: commandId, operator_party: operator, begin_offset: beginOffset } = first;
+    return toPendingSettlement(requests, { commandId, operator, beginOffset });
   }
 
   /** Opens the attempt and links its requests, or neither when another attempt took one of them. */

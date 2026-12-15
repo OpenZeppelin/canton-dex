@@ -40,11 +40,22 @@ export interface SettlementLedger<Request, Result> {
   submitSettlement(attempt: SettlementAttempt<Request>): Promise<SettlementSubmission<Result>>;
 }
 
-interface PendingSettlement<Request> {
-  requests: readonly Request[];
-  commandId: string | null;
-  operator: string | null;
-  beginOffset: number | null;
+/** The pool's open attempt, or the queued requests a new attempt would settle. */
+export type PendingSettlement<Request> =
+  | ({ outcome: 'open' } & Omit<SettlementAttempt<Request>, 'poolId'>)
+  | { outcome: 'queued'; requests: readonly Request[] };
+
+/** The requests with the pool's open attempt as a left join reads it: its columns are all null without one. */
+export function toPendingSettlement<Request>(
+  requests: readonly Request[],
+  {
+    commandId,
+    operator,
+    beginOffset,
+  }: { commandId: string | null; operator: string | null; beginOffset: string | null },
+): PendingSettlement<Request> {
+  if (commandId === null || operator === null || beginOffset === null) return { outcome: 'queued', requests };
+  return { outcome: 'open', requests, commandId, operator, beginOffset: Number(beginOffset) };
 }
 
 export interface SettlementStore<Request, Result> {
@@ -107,16 +118,16 @@ export function createSettlementEngine<Request, Result>(
   async function settleNextRequests(connection: Db, poolId: string) {
     const pending = await store.findNextSettlement(connection, poolId);
     if (!pending) return;
-    const attempt: SettlementAttempt<Request> = {
-      poolId,
-      requests: pending.requests,
-      commandId: pending.commandId ?? randomUUID(),
-      operator: pending.operator ?? (await ledger.loadOperator()),
-      beginOffset: pending.beginOffset ?? (await ledger.loadLedgerEnd()),
-    };
-    if (pending.commandId === null) {
+    let attempt: SettlementAttempt<Request>;
+    if (pending.outcome === 'open') {
+      const { requests, commandId, operator, beginOffset } = pending;
+      attempt = { poolId, requests, commandId, operator, beginOffset };
+    } else {
+      const operator = await ledger.loadOperator();
+      const beginOffset = await ledger.loadLedgerEnd();
+      const queued = { poolId, requests: pending.requests, commandId: randomUUID(), operator, beginOffset };
       // An open attempt may already be on the ledger, so only a new one can change its requests.
-      attempt.requests = await selectRequests(connection, attempt);
+      attempt = { ...queued, requests: await selectRequests(connection, queued) };
       if (attempt.requests.length === 0) return;
       await store.insertSettlement(connection, attempt);
     }

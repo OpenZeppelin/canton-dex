@@ -8,7 +8,7 @@ describe.skipIf(!hasDatabase)('settlement engine', () => {
   it('passes the stored requests to the ledger and persists the attempt’s rejection result', async () => {
     const requests = [{ reference: 'first' }, { reference: 'second' }];
     const result = { reason: 'expired' };
-    const pending = { requests, commandId: 'command', operator: 'operator', beginOffset: 5 };
+    const pending = { outcome: 'open', requests, commandId: 'command', operator: 'operator', beginOffset: 5 } as const;
     const store = {
       listUnsettledPools: () => Promise.resolve([{ poolId: 'pool' }]),
       findNextSettlement: () => Promise.resolve(pending),
@@ -37,7 +37,13 @@ describe.skipIf(!hasDatabase)('settlement engine', () => {
   });
 
   it('waits twice as long after each failed pass of a pool and resumes its open attempt', async () => {
-    const pending = { requests: [{}], commandId: 'command', operator: 'operator', beginOffset: 5 };
+    const pending = {
+      outcome: 'open',
+      requests: [{}],
+      commandId: 'command',
+      operator: 'operator',
+      beginOffset: 5,
+    } as const;
     const store = {
       listUnsettledPools: () => Promise.resolve([{ poolId: 'pool' }]),
       findNextSettlement: () => Promise.resolve(pending),

@@ -27,7 +27,7 @@ export function withSettlementTurn<Request, Result>(
       if (selected !== undefined) return store.findNextSettlement(connection, poolId, selected);
       const next = await store.findNextSettlement(connection, poolId);
       if (
-        next?.commandId === null &&
+        next?.outcome === 'queued' &&
         !(await hasSettlementTurn(connection, poolId, kind, () => hasOtherReady(connection, poolId)))
       )
         return;

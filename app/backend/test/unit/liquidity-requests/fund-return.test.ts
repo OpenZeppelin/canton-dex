@@ -54,7 +54,13 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     const store = createSettlementStore(kind);
     const pending = await store.findNextSettlement(app.db, 'pool');
     if (!pending) throw new Error('No recorded request to settle');
-    const attempt = { ...pending, poolId: 'pool', commandId: randomUUID(), operator: 'operator', beginOffset: 100 };
+    const attempt = {
+      requests: pending.requests,
+      poolId: 'pool',
+      commandId: randomUUID(),
+      operator: 'operator',
+      beginOffset: 100,
+    };
     await store.insertSettlement(app.db, attempt);
     return { store, attempt };
   }
