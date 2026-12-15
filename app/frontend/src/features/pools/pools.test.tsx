@@ -640,7 +640,7 @@ it('leaves time to review a fractional deadline and closes signing on the venueâ
   expect(deadline.getAttribute('aria-invalid')).toBe('false');
 
   // The browser's clock runs five minutes ahead of the venue's.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: reviewTime + 300_000 });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime + 300_000 });
   fireEvent.click(submit);
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
@@ -1101,7 +1101,7 @@ async function openAuthorizableSwap({
   registered?: SwapAuthorization['wallet'];
   clockSkewMs?: number;
 } = {}) {
-  vi.useFakeTimers({ toFake: ['Date', 'performance'], now: reviewTime + clockSkewMs });
+  vi.useFakeTimers({ toFake: ['Date'], now: reviewTime + clockSkewMs });
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
@@ -1393,7 +1393,7 @@ it.each([
 
 it('stops offering authorization once the signing window closes and gives a new review its own deadline', async () => {
   const { swap } = await openAuthorizableSwap();
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: reviewTime });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
@@ -1697,7 +1697,7 @@ it('starts checking a pending swap only once the wallet answered the approval', 
   const { client, approve, review } = await reviewAuthorizableSwap();
   const approval = Promise.withResolvers<undefined>();
   approve.mockImplementation(markThenApprove(() => approval.promise));
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: Date.now() });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
   fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
