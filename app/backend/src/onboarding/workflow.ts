@@ -18,7 +18,12 @@ import { loadAccountParty } from '../iam/store.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound, REQUEST_FAILED_MESSAGE } from '../platform/errors.js';
 import type { OperatorPools } from '../venue/pools.js';
-import { APPROVAL_REQUIRED_MESSAGE, createOperatorUnavailableError, createStalePreparationError } from './errors.js';
+import {
+  createApprovalRequiredError,
+  createOperatorUnavailableError,
+  createReviewAuthorityChangedError,
+  createStalePreparationError,
+} from './errors.js';
 import type { Issuance, OnboardingLedger } from './onboarding-ledger.js';
 import type { ExternalParties } from './external-parties.js';
 import { verifySignedHash } from './party-topology.js';
@@ -36,17 +41,18 @@ export interface OnboardingServices {
 type IssuanceServices = Pick<OnboardingServices, 'db' | 'ledger' | 'log'>;
 
 export function requireApproval(row: store.OnboardingRow) {
-  if (row.review_decision !== 'APPROVED' || !row.reviewed_by) throw new HttpError(409, APPROVAL_REQUIRED_MESSAGE);
+  if (row.review_decision !== 'APPROVED' || !row.reviewed_by) throw createApprovalRequiredError();
   return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
 }
 
-export async function ensureWalletUser(
-  { db, parties, log }: Pick<OnboardingServices, 'db' | 'parties' | 'log'>,
+/** Enables the trader's Ledger API user. A participant failure answers 503, which the trader can retry. */
+async function enableWalletUser(
+  { parties, log }: Pick<OnboardingServices, 'parties' | 'log'>,
   trader: Caller,
-): Promise<WalletUser> {
-  await store.requirePartyCreationApproval(db, trader.account.id);
+  options?: { preservePrimaryParty: true },
+) {
   try {
-    await parties.enableUser(trader, { preservePrimaryParty: true });
+    await parties.enableUser(trader, options);
   } catch (error) {
     if (error instanceof HttpError) throw error;
     log.warn(
@@ -57,6 +63,14 @@ export async function ensureWalletUser(
       cause: error,
     });
   }
+}
+
+export async function ensureWalletUser(
+  services: Pick<OnboardingServices, 'db' | 'parties' | 'log'>,
+  trader: Caller,
+): Promise<WalletUser> {
+  await store.requirePartyCreationApproval(services.db, trader.account.id);
+  await enableWalletUser(services, trader, { preservePrimaryParty: true });
   return { userId: trader.account.subject };
 }
 
@@ -144,11 +158,7 @@ export async function challengeParty(
       });
     if (!transferred) throw createOperatorUnavailableError();
     if (!(await store.reopenUnprovenReview(db, row))) throw createReplacedChallengeError();
-    throw new HttpError(
-      409,
-      'The current venue operator must review the approved pools again',
-      'REVIEW_AUTHORITY_CHANGED',
-    );
+    throw createReviewAuthorityChangedError();
   }
   const proof = { ...context, partyId };
   await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
@@ -322,9 +332,9 @@ export async function prepareParty(
     return onboarding;
   }
   await requireReplaceableProof(db, row);
+  await enableWalletUser(services, trader);
   let topology: PartyTopology;
   try {
-    await parties.enableUser(trader);
     topology = await parties.prepare(trader, getRegistrationPartyHint(onboarding), publicKey);
   } catch (error) {
     if (error instanceof HttpError) throw error;

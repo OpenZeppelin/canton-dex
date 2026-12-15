@@ -148,8 +148,8 @@ const REQUEST_PROBLEM_CODES = {
   withdrawal: { quoteChanged: 'WITHDRAWAL_QUOTE_CHANGED', rejected: 'WITHDRAWAL_REJECTED' },
 } as const satisfies Record<LiquidityRequestKind, Record<string, ProblemCode>>;
 
-const createRequestConflict = (kind: LiquidityRequestKind) =>
-  new HttpError(409, `This ${kind} request ID is already in use`);
+export const createRequestConflict = (kind: SettlementKind) =>
+  new HttpError(409, `This ${kind} request ID is already in use`, 'REQUEST_ID_IN_USE');
 const createQuoteChanged = (kind: LiquidityRequestKind) =>
   new HttpError(
     409,
@@ -166,7 +166,7 @@ export const createPoolCannotQuote = (kind: LiquidityRequestKind) =>
  */
 export async function requireRunningPool(db: Db, kind: SettlementKind, poolId: string): Promise<void> {
   if ((await loadPausedPoolIds(db)).has(poolId))
-    throw new HttpError(409, `The operator paused this pool: new ${kind} requests open once it resumes`);
+    throw new HttpError(409, `The operator paused this pool: new ${kind} requests open once it resumes`, 'POOL_PAUSED');
 }
 
 /** Quotes a new request of the kind, settleable for the settlement window from now. */

@@ -3,7 +3,12 @@ import { ledgerTimeToleranceMs, requireText, toDisclosedContract } from '../cant
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import { requestLedger, type RequestPool, type SigningParty } from '../liquidity-requests/request-ledger.js';
-import { isPastDeadline, requireRunningPool, requireSigningParty } from '../liquidity-requests/workflow.js';
+import {
+  createRequestConflict,
+  isPastDeadline,
+  requireRunningPool,
+  requireSigningParty,
+} from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
@@ -44,7 +49,8 @@ async function requirePoolForNewSwap(db: Db, trader: Caller, poolId: string) {
 }
 
 function getSwapIntent(party: SigningParty, pool: RequestPool, grantCid: string, terms: api.LiquidityRequestTerms) {
-  if (pool.grant.contractId !== grantCid) throw new HttpError(409, 'Pool access changed. Review the swap again.');
+  if (pool.grant.contractId !== grantCid)
+    throw new HttpError(409, 'Pool access changed. Review the swap again.', 'SWAP_REVIEW_CHANGED');
   return { partyId: party.partyId, grantCid, requestId: terms.requestId };
 }
 
@@ -58,7 +64,8 @@ export async function loadSwapAuthorization(db: Db, trader: Caller, poolId: stri
 }
 
 function requireSwapDeadline(deadline: string, range: DeadlineRange) {
-  if (!api.isSwapDeadlineInRange(deadline, range)) throw new HttpError(409, api.swapDeadlineMessage);
+  if (!api.isSwapDeadlineInRange(deadline, range))
+    throw new HttpError(409, api.swapDeadlineMessage, 'SWAP_REVIEW_CHANGED');
 }
 
 function requireSwapHistory(db: Db, fresh = false) {
@@ -66,8 +73,6 @@ function requireSwapHistory(db: Db, fresh = false) {
     throw new HttpError(503, 'The venue cannot verify the swap history', undefined, { cause });
   });
 }
-
-const createSwapIdConflict = () => new HttpError(409, 'This swap request ID is already in use');
 
 /** Prepares the reviewed swap for the Snap wallet once per request ID, or reports the pair Canton recorded for it. */
 export async function prepareSnapSwap(
@@ -93,7 +98,7 @@ export async function prepareSnapSwap(
     const { inputHoldingCid, snap } = await ledger.prepareSwap(trader, signing.command, pool, terms);
     requireSwapDeadline(settlementDeadline, signing);
     if (api.isPreparationExpired(snap.expiresAt))
-      throw new HttpError(409, 'The swap preparation expired. Review the swap again.');
+      throw new HttpError(409, 'The swap preparation expired. Review the swap again.', 'SWAP_REVIEW_CHANGED');
     const prepared = { outcome: 'prepared' as const, ...signing, requestId, terms, inputHoldingCid, snap };
     if (await store.insertSwapPreparation(db, intent, prepared)) return prepared;
     // A concurrent preparation or an external swap won the race while Canton prepared the transaction.
@@ -106,7 +111,7 @@ export async function prepareSnapSwap(
     saved.preparation.poolId !== poolId ||
     api.toSwapSettlementId(saved.preparation.terms) !== api.toSwapSettlementId(terms)
   )
-    throw createSwapIdConflict();
+    throw createRequestConflict('swap');
   const { preparation } = saved;
   const status = await inspectSwap(db, intent, { prepared: saved, review: terms });
   if (status.outcome !== 'pending' || api.isPreparationExpired(preparation.snap.expiresAt)) return status;
@@ -137,7 +142,7 @@ export async function submitSnapSwap(
   const rejection = await ledger.executeSignedSwap(trader, party, snap, signature);
   const result = await confirmSubmission();
   if (result.outcome === 'pending' && rejection)
-    throw new HttpError(409, 'Canton rejected the signed swap. Review a new quote.', undefined, rejection);
+    throw new HttpError(409, 'Canton rejected the signed swap. Review a new quote.', 'SWAP_REJECTED', rejection);
   return result;
 }
 
@@ -193,7 +198,7 @@ async function inspectSwap(
   await requireSwapHistory(db, !prepared || expired);
   const { pair } = await store.loadSwapEvidence(db, intent, terms);
   if (pair === 'matching') return confirmed;
-  if (pair === 'different' && review) throw createSwapIdConflict();
+  if (pair === 'different' && review) throw createRequestConflict('swap');
   return { requestId, outcome: expired ? 'expired' : 'pending' };
 }
 

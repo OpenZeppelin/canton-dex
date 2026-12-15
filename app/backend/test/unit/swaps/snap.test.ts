@@ -32,6 +32,7 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
     const path = `/v1/swap-requests/${terms.requestId}/prepare`;
     const first = await app.request(subject, 'PUT', path, { poolId, grantCid, terms });
     expect(first.statusCode).toBe(409);
+    expect(first.json()).toMatchObject({ code: 'POOL_PAUSED' });
     expect((await t.prepare()).json()).toEqual(prepared);
     expect((await t.submit(signature)).json()).toMatchObject({ outcome: 'pending' });
     expect(t.prepareSnap).toHaveBeenCalledOnce();
@@ -47,7 +48,9 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
     const [first, second] = await Promise.all([t.prepare(), t.prepare()]);
     expect(first.json()).toMatchObject({ outcome: 'prepared', terms: t.terms, inputHoldingCid: 'A' });
     expect(second.json()).toEqual(first.json());
-    expect((await t.prepare({ ...t.terms, minOut: '1.5' })).statusCode).toBe(409);
+    const conflict = await t.prepare({ ...t.terms, minOut: '1.5' });
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toMatchObject({ code: 'REQUEST_ID_IN_USE' });
   });
 
   it.each([
@@ -81,7 +84,9 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
     expect((await t.submit(signature)).json()).toMatchObject({ outcome: 'pending' });
     expect((await t.status()).json()).toMatchObject({ outcome: 'pending' });
     expect(t.execute).toHaveBeenCalledOnce();
-    expect((await t.submit(signature)).statusCode).toBe(409);
+    const rejected = await t.submit(signature);
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.json()).toMatchObject({ code: 'SWAP_REJECTED' });
     mockDepositVenue('another-party');
     expect((await t.submit(signature)).statusCode).toBe(403);
     await t.record();
