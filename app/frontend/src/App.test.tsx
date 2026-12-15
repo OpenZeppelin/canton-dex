@@ -1020,7 +1020,7 @@ it.each([
     fireEvent.click(screen.getByRole('link', { name: 'Account' }));
     await selectTab(activityTab);
     const row = within(await screen.findByRole('group', { name: `${label} ${requestId}` }));
-    expect(await row.findByText('Allocations recorded')).toBeDefined();
+    expect(await row.findByText('Settled')).toBeDefined();
     expect(deposits.listDepositRequests).not.toHaveBeenCalled();
     expect(withdrawals.listWithdrawalRequests).not.toHaveBeenCalled();
 

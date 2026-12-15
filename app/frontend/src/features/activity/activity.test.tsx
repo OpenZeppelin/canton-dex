@@ -50,6 +50,43 @@ it('adds a faucet claim to the open activity list when the trader sends it, with
   expect(await row.findByText('Claimed 10 BASE')).toBeDefined();
 });
 
+it.each([
+  ['queued', { outcome: 'queued' }, 'Queued', true],
+  [
+    'deferred',
+    { outcome: 'deferred', cause: 'Limit', deferrals: 1, retryAt: '2026-12-09T12:00:00Z' },
+    'Deferred (Limit), 1 of 3',
+    true,
+  ],
+  [
+    'settled',
+    { outcome: 'settled', baseAmount: '1', quoteAmount: '2', lpAmount: '3', settledAt: '2026-12-09T12:00:00Z' },
+    'Settled',
+    false,
+  ],
+  [
+    'returning its funds',
+    { outcome: 'not-settled', reason: 'Limit', cause: 'BelowMinLpOut', funds: 'returning' },
+    'Not settled (BelowMinLpOut), funds returning',
+    true,
+  ],
+  [
+    'not settled',
+    { outcome: 'not-settled', reason: 'Limit', cause: 'BelowMinLpOut', funds: 'returned' },
+    'Not settled (BelowMinLpOut), funds returned',
+    false,
+  ],
+] as const)('shows the result of a recorded deposit %s', async (_case, result, text, recheck) => {
+  saveActivityReference('trader', { kind: 'deposit', id: 'request-1' });
+  const client = clientForTest();
+  client.depositRequests.reconcileDeposit.mockResolvedValue({ outcome: 'confirmed', requestId: 'request-1', result });
+  renderActivity(client);
+  await selectTab('Deposits');
+  const row = within(await screen.findByRole('group', { name: 'Deposit request request-1' }));
+  expect(await row.findByText(text)).toBeDefined();
+  expect(row.queryByRole('button', { name: 'Check again' }) !== null).toBe(recheck);
+});
+
 it('reads one page of claim receipts per request and retries a failed page', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   for (let index = 0; index <= 10; index++) {
