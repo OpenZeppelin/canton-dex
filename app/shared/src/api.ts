@@ -5,6 +5,7 @@
  */
 export type { Role, Profile } from './api/account.js';
 export type { DisclosedContract } from './api/helpers.js';
+export { PREPARED_TRANSACTION_HASHING_SCHEME } from './api/helpers.js';
 export {
   DocumentCategory,
   OnboardingDocument,
@@ -53,7 +54,6 @@ export {
 export {
   isGrantable,
   FaucetRequest,
-  PREPARED_TRANSACTION_HASHING_SCHEME,
   FAUCET_GRANT_MODULE,
   FAUCET_GRANT_TEMPLATE,
   FAUCET_CLAIM_CHOICE,

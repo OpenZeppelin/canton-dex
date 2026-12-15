@@ -25,9 +25,6 @@ export const FaucetRequest = Type.Object(
 
 export type FaucetRequest = Static<typeof FaucetRequest>;
 
-/** The scheme the participant hashes a prepared transaction with. A wallet recomputes the hash with it before signing. */
-export const PREPARED_TRANSACTION_HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V3';
-
 /** The Daml module that defines the faucet grant. */
 export const FAUCET_GRANT_MODULE = 'TestTokenFaucet';
 /** The Daml template of a faucet grant. */
