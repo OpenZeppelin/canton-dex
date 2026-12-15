@@ -36,6 +36,10 @@ import './pools.css';
 const RECOVERY_CHECK_INTERVAL_MS = 2_000;
 const RECOVERY_CHECK_TIMEOUT_MS = 30_000;
 const PARTY_CHECK_INTERVAL_MS = 5_000;
+const SETTLEMENT_CHECK_FIRST_MS = 2_000;
+const SETTLEMENT_CHECK_MAX_MS = 30_000;
+/** The settlement states that the venue can still change without the trader. */
+const unsettledStates = new Set<SwapSettlementState>(['queued', 'settling', 'deferred', 'returning']);
 
 /**
  * The CIP-0103 wallet received the request, the venue received the Snap signature, or the answer never came back.
@@ -350,7 +354,7 @@ export function SwapActivity({ client }: { client: DexClient }) {
   const [keyIndexText, setKeyIndexText] = useState('0');
   const { snapSession } = useWalletConnection();
   const pages = useRequestPages(client.swaps.listOwnSwapRequests);
-  const { results, search, pending, failure, refresh } = pages;
+  const { results, search, pending, failure, refresh, rereadLoaded } = pages;
   const pools = useAsync((signal) => client.pools.listPools({ signal }));
   const poolsById = new Map(pools.data?.map((pool) => [pool.poolId, pool]));
   const reportedAtMs = results?.reportedAtMs;
@@ -366,6 +370,43 @@ export function SwapActivity({ client }: { client: DexClient }) {
       clearInterval(timer);
     };
   }, [requiresParty, refresh]);
+
+  // The rows whose settlement can still change, by state, so that a change restarts the checks from the first wait.
+  const unsettled = (results?.items ?? [])
+    .flatMap((row) => {
+      const { state } = getSwapSettlement(row);
+      return unsettledStates.has(state) ? [`${row.inputAllocation}:${state}`] : [];
+    })
+    .join();
+  useEffect(() => {
+    if (!unsettled) return;
+    let waitMs = SETTLEMENT_CHECK_FIRST_MS;
+    let paused = false;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      if (document.hidden) {
+        paused = true;
+        return;
+      }
+      await rereadLoaded();
+      if (stopped) return;
+      waitMs = Math.min(waitMs * 2, SETTLEMENT_CHECK_MAX_MS);
+      timer = setTimeout(() => void check(), waitMs);
+    }
+    function resume() {
+      if (!paused || document.hidden) return;
+      paused = false;
+      void check();
+    }
+    timer = setTimeout(() => void check(), waitMs);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [unsettled, rereadLoaded]);
 
   if (requiresParty) return <p role="status">Verify your party to see your swaps.</p>;
 

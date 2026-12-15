@@ -256,7 +256,8 @@ it('offers withdrawal only after the deadline passes, also when the deadline is 
   const deadline = Date.parse(swapTerms.settlementDeadline);
   const now = deadline - longestTimerMs - 1_000;
   const caption = 'You can withdraw the open allocations after the settlement deadline.';
-  renderActivity([lockedSwap], { now });
+  // A final settlement, so that no check of the list comes before the deadline timer.
+  renderActivity([{ ...lockedSwap, settlement: { outcome: 'skipped', reason: 'allocation-inactive' } }], { now });
   vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('1 swap loaded')).toBeDefined();
@@ -533,6 +534,73 @@ it('pages through and searches swap activity', async () => {
     ['input-A', undefined],
     [undefined, 'input-Z'],
   ]);
+});
+
+it('reads the loaded swaps again while they settle, keeping their pages and search, until each is final', async () => {
+  const settling = createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } });
+  const pageOf = (first: SwapRequest, second: SwapRequest) => (list: ClientForTest['swaps']['listOwnSwapRequests']) =>
+    list.mockResolvedValueOnce(createPage([first], first.inputAllocation)).mockResolvedValueOnce(createPage([second]));
+  const { client } = renderActivity([], {
+    listPages: (list) => {
+      list.mockResolvedValueOnce(createPage([recoveredSwap]));
+      pageOf(settling, lockedSwap)(list);
+      pageOf(settling, lockedSwap)(list);
+      pageOf({ ...settling, settlement: settled }, lockedSwap)(list);
+      pageOf({ ...settling, settlement: settled }, { ...lockedSwap, settlement: { outcome: 'returned' } })(list);
+    },
+  });
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  // A withdrawn swap is final, so the list is read again only after the search and the next page.
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search swaps' }), { target: { value: 'input' } });
+  fireEvent.submit(screen.getByRole('search', { name: 'Swap activity' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const readCount = () => client.swaps.listOwnSwapRequests.mock.calls.length;
+  expect(readCount()).toBe(3);
+
+  // The first check comes after 2 s. An unchanged list doubles the wait, a change starts it again from 2 s.
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(readCount()).toBe(5);
+  await act(() => vi.advanceTimersByTimeAsync(3_999));
+  expect(readCount()).toBe(5);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(readCount()).toBe(7);
+  expect(screen.getByText('Settled')).toBeDefined();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(screen.getByText('Funds returned')).toBeDefined();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.getByText('2 swaps loaded')).toBeDefined();
+  expect(client.swaps.listOwnSwapRequests.mock.calls.map(([query]) => [query?.cursor, query?.search])).toEqual([
+    [undefined, undefined],
+    ...Array<unknown>(4)
+      .fill([
+        [undefined, 'input'],
+        ['input-B', 'input'],
+      ])
+      .flat(),
+  ]);
+});
+
+it('pauses the reads of settling swaps while the tab is hidden', async () => {
+  const settling = createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } });
+  const { client } = renderActivity([settling]);
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledOnce();
+
+  client.swaps.listOwnSwapRequests.mockResolvedValueOnce(createPage([{ ...settling, settlement: settled }]));
+  hidden.mockReturnValue(false);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText('Settled')).toBeDefined();
+  expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledTimes(2);
 });
 
 it('asks for a verified party and refreshes the list after verification', async () => {
