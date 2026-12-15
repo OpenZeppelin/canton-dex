@@ -10,7 +10,7 @@ import type {
 } from '@canton-dex/shared';
 import { toSwapSettlementId } from '@canton-dex/shared';
 import { sql, type ExpressionBuilder, type InferResult } from 'kysely';
-import type { Database, Db, StoredSettlementResult } from '../platform/database.js';
+import type { Database, Db, SkipReason, StoredSettlementResult } from '../platform/database.js';
 import type { RequestPageResult } from '../liquidity-requests/store.js';
 import { toIsoInstant } from '../platform/helpers.js';
 
@@ -130,9 +130,13 @@ export function saveRecoveryPreparation(
 }
 
 /** The pool's skip reasons that a later pool state can clear, so the venue retries the swap. */
-export const DEFERRED_SWAP_SKIPS = ['BelowMinOut', 'OutputNotPositive', 'OutputOffCurve'];
+export const DEFERRED_SWAP_SKIPS: ReadonlySet<SkipReason> = new Set([
+  'BelowMinOut',
+  'OutputNotPositive',
+  'OutputOffCurve',
+]);
 
-export const isSwapSettlementDeferred = (reason: string) => DEFERRED_SWAP_SKIPS.includes(reason);
+export const isSwapSettlementDeferred = (reason: SkipReason) => DEFERRED_SWAP_SKIPS.has(reason);
 
 function toSwapSettlement(
   commandId: string | null,

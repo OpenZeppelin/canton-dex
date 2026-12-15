@@ -85,10 +85,28 @@ export interface RecordedLiquidityRequest {
 
 export type SettlementKind = LiquidityRequestKind | 'swap';
 
+/** Why the pool skipped a request: `SkipReason` in `app/contracts/daml/Lib/Tokens.daml`. */
+export const SKIP_REASONS = [
+  'BelowMinOut',
+  'BelowMinLpOut',
+  'RatioOutOfBand',
+  'BelowMinPayout',
+  'OutputOffCurve',
+  'OutputNotPositive',
+  'ExceedsSupply',
+  'Expired',
+  'AccessMismatch',
+  'TermsInvalid',
+  'AllocationMismatch',
+  'TraderNotDistinct',
+] as const;
+
+export type SkipReason = (typeof SKIP_REASONS)[number];
+
 /** How the pool settled one request of an attempt: its receipt and what it moved, or why it skipped the request. */
 export type PoolRequestResult =
   | (Extract<LiquidityRequestResult, { outcome: 'settled' }> & { receiptCid: string })
-  | { outcome: 'skipped'; reason: string };
+  | { outcome: 'skipped'; reason: SkipReason };
 
 /**
  * Ledger evidence that a request's grant ended or, while its deadline was far enough away that the pool had to read it,
@@ -122,7 +140,7 @@ export type ClosedSettlementAttempt =
 export type SwapSettlementResult =
   | (RequestRejection & { outcome: 'grant-archived' | 'grant-inactive' })
   | { outcome: 'settled'; updateId: string; receiptCid: string; stateCid: string; amountOut: string }
-  | { outcome: 'skipped'; updateId: string; stateCid: string; configCid: string; reason: string }
+  | { outcome: 'skipped'; updateId: string; stateCid: string; configCid: string; reason: SkipReason }
   | { outcome: 'returned'; updateId: string }
   | { outcome: 'allocation-inactive'; contractId: string; ledgerOffset: number };
 
@@ -137,7 +155,7 @@ export interface StoredRequestPreparations {
 /** The columns with which the settlement dry run defers a request of any kind. */
 export interface DeferralColumns {
   deferred_until: Nullable<string>;
-  deferral_reason: Nullable<string>;
+  deferral_reason: Nullable<SkipReason>;
   settlement_deferrals: Generated<number>;
 }
 

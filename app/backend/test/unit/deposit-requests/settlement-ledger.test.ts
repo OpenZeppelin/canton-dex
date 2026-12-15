@@ -226,6 +226,11 @@ it.each([
   ['no requests', { ...choiceArgument, batch: { ...batch, requests: [] } }, settled],
   ['two requests', { ...choiceArgument, batch: { ...batch, requests: [item, item] } }, settled],
   ['two outcomes', choiceArgument, { ...settled, outcomes: [...settled.outcomes, ...skipped.outcomes] }],
+  [
+    'an unknown skip reason',
+    choiceArgument,
+    { ...skipped, outcomes: [{ tag: 'Skipped', value: { reason: 'Later' } }] },
+  ],
 ])('rejects a settlement history entry with %s', async (_label, argument, result) => {
   mockSettlementHistory(result, argument);
   await expect(depositSettlementLedger.findSettlement(attempt)).rejects.toThrow();

@@ -1,8 +1,35 @@
-import { DEFERRAL_SECONDS, MAX_SETTLEMENT_DEFERRALS } from '@canton-dex/shared';
+import { DEFERRAL_SECONDS, MAX_SETTLEMENT_DEFERRALS, type CancelReason } from '@canton-dex/shared';
 import { sql } from 'kysely';
-import type { Database, Db, DeferralColumns, SettlementKind, StoredSettlementResult } from '../platform/database.js';
+import type {
+  Database,
+  Db,
+  DeferralColumns,
+  SettlementKind,
+  SkipReason,
+  StoredSettlementResult,
+} from '../platform/database.js';
 import type { DryRunSkip } from './dry-run.js';
 import type { SettlementAttempt } from './settlement-engine.js';
+
+/**
+ * The reason under which the backend returns the funds of a request the pool skipped: a deadline, access or terms the
+ * request failed, or else `Limit`, a signed limit the pool state missed. Swaps skip only for a limit, a deadline, access
+ * or terms.
+ */
+export const SKIP_CANCEL_REASONS = {
+  BelowMinOut: 'Limit',
+  BelowMinLpOut: 'Limit',
+  RatioOutOfBand: 'Limit',
+  BelowMinPayout: 'Limit',
+  OutputOffCurve: 'Limit',
+  OutputNotPositive: 'Limit',
+  ExceedsSupply: 'Limit',
+  Expired: 'Deadline',
+  AccessMismatch: 'Access',
+  TermsInvalid: 'Terms',
+  AllocationMismatch: 'Terms',
+  TraderNotDistinct: 'Terms',
+} as const satisfies Record<SkipReason, CancelReason>;
 
 /** The request tables, keyed by `id` and linked to their attempt by `settlement_id`, with the deferral columns. */
 type DeferrableTable = {

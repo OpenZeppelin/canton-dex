@@ -25,6 +25,7 @@ import {
   isRetryDue,
   saveSettlementOffset,
   saveSettlementRowResult,
+  SKIP_CANCEL_REASONS,
 } from '../settlements/store.js';
 import { isPoolRunning } from '../venue/store.js';
 import { getRequestDeadline } from './helpers.js';
@@ -121,17 +122,8 @@ export const FUND_RETURN_MAX_FAILURES = 5;
 
 export const isFundReturnGivenUp = (failures: number) => failures >= FUND_RETURN_MAX_FAILURES;
 
-/** The pool's skip reasons that return funds under another reason than `Limit`, a signed limit the state missed. */
-const skipCancelReasons: Partial<Record<string, CancelReason>> = {
-  Expired: 'Deadline',
-  AccessMismatch: 'Access',
-  TermsInvalid: 'Terms',
-  AllocationMismatch: 'Terms',
-  TraderNotDistinct: 'Terms',
-};
-
 export function toCancelReason(result: UnsettledRequestResult): CancelReason {
-  if (result.outcome === 'skipped') return skipCancelReasons[result.reason] ?? 'Limit';
+  if (result.outcome === 'skipped') return SKIP_CANCEL_REASONS[result.reason];
   return result.outcome === 'allocation-archived' ? 'Terms' : 'Access';
 }
 

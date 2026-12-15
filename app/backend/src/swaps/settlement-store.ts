@@ -2,7 +2,12 @@ import type { CancelReason } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
 import type { Db, SwapSettlementResult } from '../platform/database.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
-import { insertSettlementRow, saveSettlementOffset, saveSettlementRowResult } from '../settlements/store.js';
+import {
+  insertSettlementRow,
+  saveSettlementOffset,
+  saveSettlementRowResult,
+  SKIP_CANCEL_REASONS,
+} from '../settlements/store.js';
 import { loadVenueDvv } from '../venue/pools.js';
 import { isPoolRunning } from '../venue/store.js';
 import { findGrantRejection } from '../settlements/settlement-ledger.js';
@@ -34,7 +39,7 @@ const countDeferredPrices = sql<number>`(
 function isWaiting({ stateCid, configCid }: PoolState, now: string) {
   return sql<boolean>`coalesce(
     attempt.result->>'outcome' = 'skipped'
-    and attempt.result->>'reason' in (${sql.join(DEFERRED_SWAP_SKIPS)})
+    and attempt.result->>'reason' in (${sql.join([...DEFERRED_SWAP_SKIPS])})
     and (attempt.result->>'stateCid', attempt.result->>'configCid') = (${stateCid}, ${configCid})
     and not ${isDeadlineReached(now)}
     and ${countDeferredPrices} < ${MAX_DEFERRED_PRICES},
@@ -110,10 +115,8 @@ function chooseSwapSettlement({ deadlineReached, result, deferredPrices }: Queue
   if (!result) return 'settle';
   if (result.outcome === 'grant-archived' || result.outcome === 'grant-inactive') return 'Access';
   if (result.outcome !== 'skipped') throw new Error('Invalid result in the swap settlement queue');
-  if (result.reason === 'AccessMismatch') return 'Access';
-  if (result.reason === 'Expired') return 'Deadline';
-  if (!isSwapSettlementDeferred(result.reason)) return 'Terms';
-  return deferredPrices >= MAX_DEFERRED_PRICES ? 'Limit' : 'settle';
+  if (isSwapSettlementDeferred(result.reason) && deferredPrices < MAX_DEFERRED_PRICES) return 'settle';
+  return SKIP_CANCEL_REASONS[result.reason];
 }
 
 function toSwapSettlementAttempt(poolId: string, operator: string, row: QueuedSwap, cancelReason: CancelReason | null) {

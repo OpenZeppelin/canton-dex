@@ -32,6 +32,7 @@ import {
   findGrantRejection,
   listSettlementDisclosures,
   loadSettlementPool,
+  parseSkipReason,
 } from '../settlements/settlement-ledger.js';
 import { operatorLedger, parsePoolLiquidity, type PoolLiquidity } from '../venue/pools.js';
 import { getRequestDeadline } from './helpers.js';
@@ -59,7 +60,7 @@ export interface SettlementRequest<Quote> {
 function parseRequestResult(value: unknown, settledAt: string): PoolRequestResult {
   const { tag, value: fields } = requireObject(value);
   const outcome = requireObject(fields);
-  if (tag === 'Skipped') return { outcome: 'skipped', reason: requireText(outcome.reason) };
+  if (tag === 'Skipped') return { outcome: 'skipped', reason: parseSkipReason(outcome.reason) };
   if (tag !== 'Settled') throw new Error('Invalid request outcome in liquidity settlement');
   const { baseAmount, quoteAmount, lpAmount } = requireObject(outcome.outcome);
   return {

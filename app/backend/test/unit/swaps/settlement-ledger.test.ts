@@ -211,6 +211,12 @@ it.each([
   });
 });
 
+it('refuses a skip reason that the pool does not define', async () => {
+  const result = { stateCid, outcomes: [{ tag: 'Skipped', value: { reason: 'Later' } }] };
+  mockHistory(SETTLE_SWAPS_CHOICE, { poolCid: depositPoolId, batch }, result);
+  await expect(swapSettlementLedger.findSettlement(attempt)).rejects.toThrow('Unknown skip reason');
+});
+
 it('requires the recorded pair before reporting a cancellation', async () => {
   mockHistory(CANCEL_REQUEST_CHOICE, { poolCid: depositPoolId, cancel }, {});
   await expect(swapSettlementLedger.findSettlement(cancellation)).resolves.toEqual({

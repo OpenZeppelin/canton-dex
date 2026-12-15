@@ -25,6 +25,7 @@ import {
   findInactiveContract,
   listSettlementDisclosures,
   loadSettlementPool,
+  parseSkipReason,
   type SettlementPool,
 } from '../settlements/settlement-ledger.js';
 import { loadPackages } from '../venue/packages.js';
@@ -192,7 +193,7 @@ function parseSettlement(tx: Transaction, templateId: string, attempt: Attempt):
       updateId,
       stateCid,
       configCid: requireText(batch.configCid),
-      reason: requireText(outcome.reason),
+      reason: parseSkipReason(outcome.reason),
     };
   if (tag !== 'Settled' || stateCid === previousState) throw new Error('Invalid outcome or state in swap settlement');
   const amountOut = parseDecimal(outcome.outcome);
