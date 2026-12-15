@@ -103,6 +103,9 @@ export function parseTokenDecimals(token: unknown): number {
   return decimals;
 }
 
+/** The pool fee in basis points of the configuration. The ledger writes a Daml `Int` as text. */
+export const parseFeeBps = (config: Contract) => Number(requireText(config.value.feeBps));
+
 /** A pool's reserves, LP supplies and token precisions: what its settlement reads and changes. */
 export type PoolLiquidity = PoolReserves & TokenPrecisions;
 

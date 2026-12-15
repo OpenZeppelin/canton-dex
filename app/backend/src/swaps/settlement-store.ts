@@ -12,7 +12,7 @@ import {
   swapSettlementLedger,
   type SwapSettlementRequest,
 } from './settlement-ledger.js';
-import { decodeText, DEFERRED_SWAP_SKIPS, isSwapSettlementDeferred, loadSwapHistoryCursor } from './store.js';
+import { DEFERRED_SWAP_SKIPS, isSwapSettlementDeferred, loadSwapHistoryCursor, toDecodedSwap } from './store.js';
 
 const MAX_DEFERRED_PRICES = 3;
 
@@ -123,16 +123,7 @@ function toSwapSettlement(poolId: string, operator: string, row: QueuedSwap, can
     operator,
     beginOffset: beginOffset === null ? null : Number(beginOffset),
     requests: [
-      {
-        poolId,
-        partyId,
-        grantCid,
-        inputAllocation,
-        outputAllocation,
-        swapId: decodeText(swapId),
-        terms: { ...terms, requestId: decodeText(terms.requestId) },
-        cancelReason,
-      },
+      toDecodedSwap({ poolId, partyId, grantCid, inputAllocation, outputAllocation, swapId, terms, cancelReason }),
     ],
   };
 }

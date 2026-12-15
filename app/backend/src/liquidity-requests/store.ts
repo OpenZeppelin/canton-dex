@@ -2,7 +2,6 @@ import type {
   CancelReason,
   LiquidityRequestKind,
   LiquidityRequestListQuery,
-  LiquidityRequestPage,
   LiquidityRequestResult,
   LiquidityRequestState,
   LiquidityRequestSummary,
@@ -188,9 +187,9 @@ export async function saveRecordedRequest(
     .execute();
 }
 
-/** One page of requests, or `invalid-cursor` when the cursor names no request the search and pools show. */
-export type RequestPageResult<T extends LiquidityRequestSummary> =
-  | ({ outcome: 'page' } & Pick<LiquidityRequestPage<T>, 'items' | 'nextCursor'>)
+/** One page of requests, or `invalid-cursor` when the cursor names no request the search and scope show. */
+export type RequestPageResult<T> =
+  | { outcome: 'page'; items: T[]; nextCursor: string | null }
   | { outcome: 'invalid-cursor' };
 
 /**

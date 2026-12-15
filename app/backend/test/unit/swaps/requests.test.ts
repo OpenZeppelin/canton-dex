@@ -132,6 +132,10 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
       { inputAllocation: waiting.input_allocation, inputReturned: false, outputReleased: false },
     ]);
     expect(items[2]).not.toHaveProperty('settlement');
+    app.loadOperatorPools.mockResolvedValueOnce(createDelegated([poolId]));
+    const unknown = await app.request('operator', 'GET', path + '?cursor=unknown-input');
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json()).toMatchObject({ detail: 'Invalid request cursor', code: 'INVALID_REQUEST' });
   });
 
   it('returns both committed pairs with a repeated client ID and discloses only the remaining leg after losing access', async () => {

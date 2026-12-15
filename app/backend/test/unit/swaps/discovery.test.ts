@@ -2,6 +2,7 @@ import { ALLOCATION_WITHDRAW_CHOICE, REQUEST_SWAP_CHOICE, toSwapSettlementId } f
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { reconcileSwapRequests, startSwapDiscovery } from '../../../src/swaps/discovery.js';
+import { requireRequestPage } from '../../../src/liquidity-requests/workflow.js';
 import * as store from '../../../src/swaps/store.js';
 import * as swapLedgerModule from '../../../src/swaps/swap-ledger.js';
 import { operatorLedger } from '../../../src/venue/pools.js';
@@ -50,7 +51,7 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
   const app = useOnboardingApp();
   const scan = (fresh = false) => reconcileSwapRequests(app.db, fresh);
   const list = async (search = '') =>
-    (await store.loadSwapRequestPage(app.db, { partyId: 'trader' }, { search })).items;
+    requireRequestPage(await store.loadSwapRequestPage(app.db, { partyId: 'trader' }, { search })).items;
 
   beforeEach(async () => {
     await sql`TRUNCATE swap_history_cursors, swap_requests`.execute(app.db);

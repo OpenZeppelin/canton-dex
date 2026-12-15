@@ -11,6 +11,7 @@ import {
   type PartyTopology,
   type WalletFaucetGrant,
 } from '@canton-dex/shared';
+import { signingWindowMs } from '../canton/helpers.js';
 import type { Caller } from '../iam/authentication.js';
 import { verifySignedHash } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
@@ -23,12 +24,6 @@ export interface FaucetServices {
   readonly db: Db;
   readonly ledger: FaucetLedger;
 }
-
-/**
- * How long a prepared claim stays signable. The claim reads the ledger time, which the participant
- * fixes at preparation, so Canton must sequence it within the synchronizer's one-minute tolerance.
- */
-const SIGNING_WINDOW_MS = 45_000;
 
 /**
  * The claim each account is signing. Only the prepared transaction lives here. Its grant and receipt
@@ -76,7 +71,8 @@ export async function prepareClaim(
 ): Promise<FaucetPreparation> {
   const party = await requireRegisteredParty(db, trader);
   const { faucet, grantId, grantCid } = await issueGrant(ledger, trader, party.partyId, amounts);
-  const expiresAt = new Date(Date.now() + SIGNING_WINDOW_MS).toISOString();
+  // The claim reads the ledger time, which the participant fixes at preparation.
+  const expiresAt = new Date(Date.now() + signingWindowMs).toISOString();
   const { preparedTransaction, hash } = await ledger.prepareClaim(trader, party, faucet, grantCid, expiresAt);
   const preparation = { grantId, amounts, preparedTransaction, hash, expiresAt };
   preparations.set(trader.account.id, preparation);

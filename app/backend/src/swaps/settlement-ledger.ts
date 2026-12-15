@@ -28,7 +28,7 @@ import {
   type SettlementPool,
 } from '../settlements/settlement-ledger.js';
 import { loadPackages } from '../venue/packages.js';
-import { operatorLedger, parseTokenDecimals } from '../venue/pools.js';
+import { operatorLedger, parseFeeBps, parseTokenDecimals } from '../venue/pools.js';
 
 export const SETTLE_SWAPS_CHOICE = 'VenueDelegation_SettleSwaps';
 
@@ -62,7 +62,7 @@ function createSwapBatch(
       quoteReserve: parseDecimal(poolState.value.quoteReserve),
       baseDecimals: parseTokenDecimals(poolContract.value.baseToken),
       quoteDecimals: parseTokenDecimals(poolContract.value.quoteToken),
-      feeBps: Number(requireText(configuration.value.feeBps)),
+      feeBps: parseFeeBps(configuration),
     },
   );
   if (price.outcome === 'invalid-pool') throw new Error('Cannot price the current pool state');

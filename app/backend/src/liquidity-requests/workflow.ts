@@ -6,7 +6,6 @@ import {
   type SettlementId,
   type ProblemCode,
   type LiquidityRequestListQuery,
-  type LiquidityRequestPage,
   type LiquidityRequestSummary,
   type LiquidityRequestStatus,
   type LiquidityRequestSubmission,
@@ -22,7 +21,7 @@ import { requireApproval } from '../onboarding/workflow.js';
 import type { Db, RecordedLiquidityRequest, SettlementKind, StoredRequestPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { loadPausedPoolIds } from '../venue/store.js';
-import type { PoolQueries, VenueServices } from '../venue/workflow.js';
+import { getDelegatedPools, type PoolQueries, type VenueServices } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
 import {
   clearRecordCheckFailures,
@@ -66,20 +65,27 @@ export function getSubmissionDeadline(
   ),
 ): string {
   if (preparation.wallet === 'snap') return preparation.snap.expiresAt;
-  return new Date(Date.parse(preparation.quote.settlementDeadline) + ledgerTimeToleranceMs).toISOString();
+  return getCip103SubmissionDeadline(preparation.quote.settlementDeadline);
+}
+
+/** The last record time of a transaction a CIP-0103 wallet submits before the settlement deadline in ledger time. */
+export const getCip103SubmissionDeadline = (settlementDeadline: string) =>
+  new Date(Date.parse(settlementDeadline) + ledgerTimeToleranceMs).toISOString();
+
+/** The page, or a 400 for a cursor that names no request the list shows. */
+export function requireRequestPage<T>(page: RequestPageResult<T>) {
+  if (page.outcome === 'invalid-cursor') throw new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
+  return { items: page.items, nextCursor: page.nextCursor };
 }
 
 /** One page of requests in the operator's delegated pools, newest first, with those pools. */
-export async function listOperatorRequests<T extends LiquidityRequestSummary>(
+export async function listOperatorRequests<T>(
   { loadOperatorPools }: Pick<PoolQueries, 'loadOperatorPools'>,
   operator: Caller,
   loadPage: (pools: readonly PoolSummary[]) => Promise<RequestPageResult<T>>,
-): Promise<LiquidityRequestPage<T>> {
-  const result = await loadOperatorPools(operator);
-  const pools = result.outcome === 'delegated' ? result.pools : [];
-  const page = await loadPage(pools);
-  if (page.outcome === 'invalid-cursor') throw new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
-  return { items: page.items, nextCursor: page.nextCursor, pools };
+): Promise<{ items: T[]; nextCursor: string | null; pools: PoolSummary[] }> {
+  const pools = getDelegatedPools(await loadOperatorPools(operator));
+  return { ...requireRequestPage(await loadPage(pools)), pools };
 }
 
 /** A local timeout is insufficient until a synchronizer checkpoint is also past the deadline. */

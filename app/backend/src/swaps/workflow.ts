@@ -1,16 +1,20 @@
 import * as api from '@canton-dex/shared';
-import { ledgerTimeToleranceMs, requireText, toDisclosedContract } from '../canton/helpers.js';
+import { toDisclosedContract } from '../canton/helpers.js';
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import { requestLedger, type RequestPool, type SigningParty } from '../liquidity-requests/request-ledger.js';
 import {
   createRequestConflict,
+  getCip103SubmissionDeadline,
   isPastDeadline,
+  listOperatorRequests,
+  requireRequestPage,
   requireRunningPool,
   requireSigningParty,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
+import { parseFeeBps } from '../venue/pools.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import { reconcileSwapRequests } from './discovery.js';
 import * as store from './store.js';
@@ -29,7 +33,7 @@ export async function loadSwapSnapshot(db: Db, trader: Caller, poolId: string): 
     quoteReserve: pool.quoteReserve,
     baseDecimals: pool.baseDecimals,
     quoteDecimals: pool.quoteDecimals,
-    feeBps: Number(requireText(pool.config.value.feeBps)),
+    feeBps: parseFeeBps(pool.config),
     ...(await ledger.loadSwapDeadlineRange(pool)),
     reportedAtMs: Date.now(),
   };
@@ -193,7 +197,7 @@ async function inspectSwap(
   if ((await store.loadSwapEvidence(db, intent, terms)).pair === 'matching') return confirmed;
   const deadline =
     prepared?.expiresAt ??
-    (settlementDeadline && new Date(Date.parse(settlementDeadline) + ledgerTimeToleranceMs).toISOString());
+    (settlementDeadline === undefined ? undefined : getCip103SubmissionDeadline(settlementDeadline));
   const expired = deadline !== undefined && (await isPastSwapDeadline(deadline));
   await requireSwapHistory(db, !prepared || expired);
   const { pair } = await store.loadSwapEvidence(db, intent, terms);
@@ -208,15 +212,13 @@ export async function listOwnSwapRequests(
   query: api.SwapListQuery,
 ): Promise<api.OwnSwapRequestPage> {
   const partyId = await requireOwnerParty(db, trader);
-  return { ...(await store.loadSwapRequestPage(db, { partyId }, query)), reportedAtMs: Date.now() };
+  return { ...requireRequestPage(await store.loadSwapRequestPage(db, { partyId }, query)), reportedAtMs: Date.now() };
 }
 
-export async function listSwapRequests(
-  { db, loadOperatorPools }: { db: Db } & Pick<PoolQueries, 'loadOperatorPools'>,
+export function listSwapRequests(
+  services: { db: Db } & Pick<PoolQueries, 'loadOperatorPools'>,
   operator: Caller,
   query: api.SwapListQuery,
 ): Promise<api.OperatorSwapRequestPage> {
-  const result = await loadOperatorPools(operator);
-  const pools = result.outcome === 'delegated' ? result.pools : [];
-  return { ...(await store.loadSwapRequestPage(db, { pools }, query)), pools };
+  return listOperatorRequests(services, operator, (pools) => store.loadSwapRequestPage(services.db, { pools }, query));
 }
