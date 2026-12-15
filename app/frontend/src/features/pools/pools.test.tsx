@@ -1637,8 +1637,12 @@ it.each([
   expect(sessionStorage.length).toBe(0);
 });
 
-it('resumes a pending swap after the deadline and checks its status until Canton records it, without a signature', async () => {
-  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-09T12:00:00.000Z') });
+it('resumes a pending swap after the deadline and checks it, waiting longer each time, until Canton records it', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'setTimeout', 'clearTimeout'],
+    now: Date.parse('2026-12-09T12:00:00.000Z'),
+    shouldAdvanceTime: true,
+  });
   const markerKey = pendingSwapKey('gold-pool');
   sessionStorage.setItem(markerKey, JSON.stringify(pendingSwapIntent));
   const client = createClientForTest();
@@ -1653,24 +1657,23 @@ it('resumes a pending swap after the deadline and checks its status until Canton
     .mockRejectedValueOnce(new DexClientError('network', 'The venue is unreachable.'))
     .mockImplementationOnce(reportSwapStatus('pending'))
     .mockImplementationOnce(reportSwapStatus('confirmed'));
-  const checkStatus = async () => {
-    await clickButton('Check status');
-    await waitFor(() => {
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Check status' }).disabled).toBe(false);
-    });
-  };
   fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
   expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
+  await waitFor(() => {
+    expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  });
 
-  await checkStatus();
-  expect(screen.getByText('The venue is unreachable.')).toBeDefined();
+  // The fake clock also follows real time, so each step leaves a margin before and after the next check.
+  await act(() => vi.advanceTimersByTimeAsync(1_500));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
   expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
   expect(sessionStorage.getItem(markerKey)).toBe(JSON.stringify(pendingSwapIntent));
-  await checkStatus();
-  expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
-  expect(sessionStorage.getItem(markerKey)).toBe(JSON.stringify(pendingSwapIntent));
+  await act(() => vi.advanceTimersByTimeAsync(600));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole('button', { name: /^(Review|Authorize) swap$/ })).toBeNull();
-  await clickButton('Check status');
+  await act(() => vi.advanceTimersByTimeAsync(3_500));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(600));
 
   await screen.findByText(confirmedSwapText);
   expect(client.swaps.reconcileSwapRequest.mock.calls).toEqual(
@@ -1679,6 +1682,7 @@ it('resumes a pending swap after the deadline and checks its status until Canton
       { grantCid: 'grant', settlementDeadline: swapTerms.settlementDeadline },
     ]),
   );
+  expect(screen.queryByText('The venue is unreachable.')).toBeNull();
   expect(cip103Wallet.reserve).not.toHaveBeenCalled();
   expect(approve).not.toHaveBeenCalled();
   expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
@@ -1686,14 +1690,13 @@ it('resumes a pending swap after the deadline and checks its status until Canton
   expect(sessionStorage.length).toBe(0);
 });
 
-it('offers a new review once the venue reports that the swap expired without a record', async () => {
+it('checks a restored swap at once and offers a new review once the venue reports it expired without a record', async () => {
   sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('expired'));
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  await clickButton('Check status');
 
   await screen.findByText('Canton recorded no swap for this request before its deadline. You can review a new swap.');
   expect(screen.queryByText(/Swap request recorded/)).toBeNull();

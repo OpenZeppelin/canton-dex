@@ -1,10 +1,14 @@
 import type { DexClient, SwapRequestStatus, SwapTerms } from '@canton-dex/client';
 import { approveCip103Swap, isUserRejection } from '@canton-dex/client/wallets';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAction } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { requireSnapParty, useWalletAttempt } from '../../app/walletAttempt';
 import { isRejectedSignature, verifySnapFingerprint } from './helpers';
+
+/** How long a pending swap waits before its first check again, doubling after each check up to the longest wait. */
+const PENDING_CHECK_FIRST_MS = 2_000;
+const PENDING_CHECK_LONGEST_MS = 30_000;
 
 /**
  * The terms the trader reviewed. A CIP-0103 wallet shows them only to the participant that prepares its transaction. For
@@ -187,6 +191,34 @@ export function useSwapRequest(client: DexClient, poolId: string) {
       }
     });
   });
+
+  // A pending swap is checked again while the tab shows, waiting longer after each check, and one restored from session
+  // storage is checked at once. A failed check keeps the swap pending and tries again.
+  const pendingId = pendingReference?.requestId;
+  const restoredId = useRef(pendingId);
+  useEffect(() => {
+    if (!pendingReference) return;
+    let stopped = false;
+    let delayMs = PENDING_CHECK_FIRST_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleCheck = () => {
+      timer = setTimeout(() => void check(), delayMs);
+      delayMs = Math.min(delayMs * 2, PENDING_CHECK_LONGEST_MS);
+    };
+    const check = async () => {
+      if (document.visibilityState !== 'hidden') await reconcileRequest(pendingReference).catch(() => undefined);
+      if (!stopped) scheduleCheck();
+    };
+    if (pendingId !== restoredId.current) scheduleCheck();
+    else {
+      restoredId.current = undefined;
+      void check();
+    }
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [pendingId]);
 
   return {
     status,
