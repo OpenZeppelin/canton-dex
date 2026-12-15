@@ -48,7 +48,7 @@ export async function listInstruments({ ledger }: FaucetServices): Promise<Fauce
 }
 
 /** Has the operator replace the trader's unclaimed grant with one of these amounts, and prepares its claim. */
-export async function prepareClaim(
+export async function prepareSnapClaim(
   { db, ledger }: FaucetServices,
   trader: Caller,
   { amounts }: FaucetRequest,
@@ -89,7 +89,7 @@ async function issueGrant(
  * Has the operator replace the trader's unclaimed grant and returns what a CIP-0103 wallet needs to
  * claim it. The wallet prepares, signs and submits the claim, and `loadClaim` reports its receipt.
  */
-export async function prepareWalletGrant(
+export async function prepareCip103Grant(
   { db, ledger }: FaucetServices,
   trader: Caller,
   { amounts }: FaucetRequest,
@@ -109,7 +109,7 @@ export async function prepareWalletGrant(
 }
 
 /** Executes the claim the trader's wallet signed and answers with its on-ledger receipt. */
-export async function submitClaim(
+export async function submitSnapClaim(
   { db, ledger }: FaucetServices,
   trader: Caller,
   { grantId, signature }: FaucetSubmission,
@@ -135,8 +135,8 @@ export async function submitClaim(
 }
 
 /**
- * Totals what the trader's verified party holds of each instrument. A party the DEX registered is
- * read with the trader's own rights. A wallet-linked party is read by the venue, for its own instruments.
+ * Totals what the trader's verified party holds of each instrument. A party the DEX registered is read with the
+ * trader's own rights; a linked party is read as `FaucetLedger.listLinkedBalances` describes.
  */
 export async function listBalances({ db, ledger }: FaucetServices, trader: Caller): Promise<Balance[]> {
   const { wallet, partyId } = await requireVerifiedParty(db, trader);

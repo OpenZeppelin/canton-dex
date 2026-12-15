@@ -4,12 +4,12 @@ import { requireCaller } from '../iam/authentication.js';
 import { sendNullableJson } from '../platform/helpers.js';
 import {
   listInstruments,
-  prepareWalletGrant,
-  prepareClaim,
+  prepareCip103Grant,
+  prepareSnapClaim,
   listBalances,
   listClaims,
   loadClaim,
-  submitClaim,
+  submitSnapClaim,
   type FaucetServices,
 } from './workflow.js';
 
@@ -23,20 +23,20 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
   app.post<{ Body: FaucetRequest }>(
     '/v1/faucet/claims',
     { config: trader, schema: { body: FaucetRequest } },
-    (request) => prepareClaim(services, requireCaller(request), request.body),
+    (request) => prepareSnapClaim(services, requireCaller(request), request.body),
   );
 
   app.post<{ Body: FaucetRequest }>(
     '/v1/faucet/wallet-grants',
     { config: trader, schema: { body: FaucetRequest } },
-    (request) => prepareWalletGrant(services, requireCaller(request), request.body),
+    (request) => prepareCip103Grant(services, requireCaller(request), request.body),
   );
 
   /** Verifies the wallet's signature and mints the granted tokens into the trader's holdings. */
   app.post<{ Body: FaucetSubmission }>(
     '/v1/faucet/claims/submit',
     { config: trader, schema: { body: FaucetSubmission } },
-    (request) => submitClaim(services, requireCaller(request), request.body),
+    (request) => submitSnapClaim(services, requireCaller(request), request.body),
   );
 
   app.get<{ Params: FaucetClaimPath }>(
