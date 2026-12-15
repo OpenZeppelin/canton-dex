@@ -56,8 +56,11 @@ export async function requireVerifiedParty(db: Db, trader: Caller): Promise<Veri
   if (!row) throw createPartyRequiredError();
   requireApproval(row);
   const partyId = store.getVerifiedPartyId(row);
-  if (!partyId) throw createPartyRequiredError();
-  return row.topology ? { wallet: 'snap', partyId, publicKey: row.topology.publicKey } : { wallet: 'cip103', partyId };
+  const path = store.getPartyPath(row);
+  if (partyId && path === 'registered' && row.topology)
+    return { wallet: 'snap', partyId, publicKey: row.topology.publicKey };
+  if (partyId && path === 'linked') return { wallet: 'cip103', partyId };
+  throw createPartyRequiredError();
 }
 
 /** The account's party without the approval check, so a trader still sees and recovers their swaps after a review ends. */
