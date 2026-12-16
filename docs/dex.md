@@ -565,7 +565,7 @@ sequenceDiagram
    registries' own implementations then move the holdings, credit each
    trader's output, and emit `EventLog` events; the choice finally replaces
    the `PoolState` with the batch's net reserve update and records a receipt
-   per settled swap naming the state it was priced on. This will all commit in one
+   per settled swap naming the state the batch started from. This will all commit in one
    Daml transaction: the reserve update and every settlement leg will land
    together or not at all, so the published price and the assets delivered
    will never diverge.
@@ -783,14 +783,23 @@ Consequences:
   traders with every quote, together with the current `PoolState` as a
   disclosed contract, whose authenticated payload the trader's participant
   checks against the served figures; the receipt of a settled request names
-  the state it was priced on, so the trader can also check afterwards.
+  the state the batch started from. Only the first request of a batch is
+  priced on exactly that state; later ones are priced on the reserves earlier
+  requests left, which no receipt reveals, so that no trader learns another's
+  fill.
   Configuration parameters - the instrument pair, `feeBps` - and the venue's
   halt status are published through the operator's API. Whether an
   instrument's own registry reveals reserves, pending orders or
   counterparties to parties outside the venue is a property of that
   registry, recorded per instrument by the listing policy. The venue
-  operator is the state's only observer, so the backend quotes and runs its
-  pre-flight from its own projection without hosting `dvv`.
+  operator observes the configuration and the state, so the backend quotes
+  from its own projection. Its pre-flight and settlement also need contracts
+  only `dvv` sees, the traders' grants and, after a handover, the `Pool`: the
+  operator is hosted on one of `dvv`'s participants and reads as `dvv`, or a
+  separate service reads as `dvv` and passes those contracts to the operator
+  as explicit disclosures. The handover choice does not change who hosts
+  `dvv`: giving the new operator this view, and taking it from the former one,
+  is a separate topology step.
 - **The venue adds no cross-trader visibility.** No venue contract or choice
   shows one trader another trader's requests, legs, receipts or holdings:
   receipts have a single trader observer, allocations are per trader, and
@@ -1173,7 +1182,7 @@ states the design-level properties it enforces.
   - Every committed swap is independently verifiable by an auditor, if the adopter appoints one, from its own node's projection: the attached output against the curve, the trader's signed `minOut` bound, and arrival-order batch composition against the ledger order of the allocations ([trust topology](#decentralization-and-trust-topology)). Every quote the operator serves is signed and its hash rides in the allocation for attribution; the pool does not check it, and an auditor comparing a quote with the pool state of that time allows for batches settled in between. The venue provides these means and no auditor: an adopter's auditor builds its own observability on them.
   - Every exclusion from a batch is recorded on-ledger and verifiable by the auditor from its own projection: a request the choice skipped, in the choice result; a screening exclusion or a request that exhausted its retries, as an `Allocation_Cancel` carrying its reason code; a trader whose participant node did not confirm, as an entry in the resubmitted batch's exclusion report, with the allocation left unsettled until its owner withdraws it ([execution model](#execution-model)).
 - **Pool identity (INV-19, INV-29)**:
-  - Every choice addresses the pool, its configuration and its state by contract id, so the target of a batch is explicit and auditable; one pool per instrument pair, in either order, is enforced by the backend and `dvv` tooling before a proposal is made or accepted.
+  - Every choice addresses the pool, its configuration and its state by contract id, so the target of a batch is explicit and auditable; one pool per instrument pair, in either order, and one pool per `poolId` are enforced by the backend and `dvv` tooling before a proposal is made or accepted; two pools with one `poolId` would share an LP instrument.
 - **LP-token policy (OFF-36)**:
   - LP tokens are ordinary registry holdings; whether they may be transferred outside the venue, or listed as instruments, is an adopter decision stated with the pool's compliance policy ([seizure](#d2-seizure)).
 

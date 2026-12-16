@@ -18,6 +18,11 @@ Every participant that hosts a stakeholder vets the three registries' DARs, the 
 interface DARs and `canton-dex-ri`: the DVV's hosts and the operator's node before the venue
 starts, each trader's node before its first request.
 
+The operator needs the DVV's view: the traders' grants, and after a handover the `Pool`, are
+visible only to `dvv`. Hosting `dvv` on the operator's node, as in the table, gives it.
+Alternatively a separate service reads as `dvv` and passes those contracts to the operator as
+explicit disclosures.
+
 ## Patterns
 
 ### Disclosures per command
@@ -125,7 +130,11 @@ it, because they bind the pool and not a factory. Serve the new configuration ci
    result lists the successor delegation, factory, and configuration and state per pool.
 3. Re-key the backend to the new operator, serve the successor cids, pass on the existing grant
    cids and resume the queues in their original order; grants keep their cids and pending
-   requests settle under the new operator.
+   requests settle under the new operator. The new operator needs the same view of the DVV's
+   contracts as the old one (see Topology), and the old one stops receiving it: unless its
+   organization stays in the consortium, `dvv`'s owners remove its node from `dvv`'s hosting, or
+   its disclosures stop. The handover choice changes neither. Check that `dvv`'s confirmation
+   threshold still matches the consortium.
 4. A pool missing from the list fails settlement with `eConfigurationAuthorityMismatch`; `dvv`
    repairs it with `VenueDelegation_AdoptPools`.
 
