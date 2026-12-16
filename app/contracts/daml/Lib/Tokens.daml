@@ -109,7 +109,7 @@ excludedNoConfirmationKey : Text
 excludedNoConfirmationKey = metadataPrefix <> "excluded-no-confirmation"
 
 -- | The documented reasons for returning a request early; there is no catch-all.
-data CancelReason = Screening | Limit | Access | Terms | Deadline | Retired | Rejected
+data CancelReason = Screening | Limit | Access | Terms | Deadline | Retired
   deriving (Eq, Show)
 
 -- | The code written under `cancelReasonKey` for a reason.
@@ -121,7 +121,6 @@ cancelReasonCode reason = case reason of
   Terms -> "terms"
   Deadline -> "deadline"
   Retired -> "retired"
-  Rejected -> "rejected"
 
 -- | Why a request is left out of a batch. The backend requeues the transient reasons (the
 -- first line) and cancels the rest; `ExceedsSupply` is transient only in that a later state
