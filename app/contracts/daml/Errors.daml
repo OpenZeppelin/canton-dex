@@ -102,9 +102,6 @@ eCancelNeedsAllocations = "A cancel must name at least one allocation"
 eInvalidSwapAllocations : Text
 eInvalidSwapAllocations = "A swap cancellation requires one input and one output allocation"
 
-eCancelReasonReserved : Text
-eCancelReasonReserved = "The reason rejected is reserved for proposal rejection"
-
 eAllocationNotCancelled : Text
 eAllocationNotCancelled = "The registry did not cancel the allocation"
 

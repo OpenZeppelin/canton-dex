@@ -675,8 +675,8 @@ a liquidity party of its own, both seed amounts and an LP receipt in
 allocations naming `dvv` as executor, at the price it chooses and at or
 above a venue minimum; `dvv`'s acceptance settles the seed in the same
 transaction that creates the pool, so no empty pool ever exists and no
-configured initial ratio exists. Rejection returns the seed at once; a
-withdrawn or lapsed proposal's seed returns after its deadline.
+configured initial ratio exists. A rejected, withdrawn or lapsed proposal's
+seed returns after its deadline.
 
 Liquidity provision will reuse the swap's allocation lifecycle, with the
 LP-token mint riding the same settlement as a normal transfer leg:
@@ -809,7 +809,7 @@ Consequences:
 
 Institutional DeFi requires that sanctioned or unverified parties cannot trade. The design enforces this **off-ledger, at the venue backend**: the backend will run custom checks on each party and settlement - through the compliance systems the operator already runs - before submitting; no attester party, attestation contract, or on-ledger registry will be operated. The gate covers every trade path because the `dvv` party is the **sole settlement executor**, exercised only through the operator's delegated submissions.
 
-The trade-off is explicit: compliance is an operational guarantee of the venue, not a ledger-enforced one - a compromised or negligent operator can submit an unscreened settlement, and the ledger holds no evidence that a settled swap was screened ([section 5.3](#53-threat-model)) - so every screening decision must be checkable by the **auditor**. A funded allocation that fails screening is cancelled on-ledger (`Allocation_Cancel`) rather than silently skipped, with the cause as a coarse reason code in the choice metadata (`extraArgs.meta`, key `dex.reference.openzeppelin.com/cancel-reason`, one of `screening`, `limit`, `access`, `terms`, `deadline`, `retired`, `rejected`). The exclusion and its timing are then visible to the trader and to the auditor, and to nobody else.
+The trade-off is explicit: compliance is an operational guarantee of the venue, not a ledger-enforced one - a compromised or negligent operator can submit an unscreened settlement, and the ledger holds no evidence that a settled swap was screened ([section 5.3](#53-threat-model)) - so every screening decision must be checkable by the **auditor**. A funded allocation that fails screening is cancelled on-ledger (`Allocation_Cancel`) rather than silently skipped, with the cause as a coarse reason code in the choice metadata (`extraArgs.meta`, key `dex.reference.openzeppelin.com/cancel-reason`, one of `screening`, `limit`, `access`, `terms`, `deadline`, `retired`). The exclusion and its timing are then visible to the trader and to the auditor, and to nobody else.
 
 ### D2: Seizure
 

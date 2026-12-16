@@ -15,7 +15,7 @@ on **PoolFactory** with settings and the seed;
 :Validate settings and seed terms;
 :Fetch the two seed allocations as dvv
 and check them against the seed;
-#palegreen:Create pending **PoolProposal**;
+:Create pending **PoolProposal**; <<#palegreen>>
 if (Next confirmed action?) then (withdraw)
   |venueOperator\nParty|
   :Exercise **PoolProposal_Withdraw**
@@ -26,7 +26,16 @@ if (Next confirmed action?) then (withdraw)
   stop
 else (dvv decision)
   |dvv\nParty|
-  if (Accept proposal?) then (yes)
+  if (Accept proposal?) then (no)
+    :Exercise **PoolProposal_Reject**
+    on **PoolProposal**;
+    |DEX\nContracts · on-ledger|
+    :Archive **PoolProposal**
+    without touching the seed:
+    it returns at its deadline;
+    stop
+  else (yes)
+    |dvv\nParty|
     :Exercise **PoolProposal_Accept**
     on **PoolProposal**
     with the reserve registries' issuer arguments;
@@ -37,16 +46,16 @@ else (dvv decision)
       the three registries' factories
       and the seed's deadline;
       if (Checks pass?) then (yes)
-        #palegreen:Create **Pool**
-        with tokens, reserve account and lockedSupply = sqrt(base · quote);
-        #palegreen:Create **PoolConfig**
-        with operator, fee and factories;
+        :Create **Pool**
+        with tokens, reserve account and lockedSupply = sqrt(base · quote); <<#palegreen>>
+        :Create **PoolConfig**
+        with operator, fee and factories; <<#palegreen>>
         :Settle the two seed allocations
         into the pool account (no LP minted);
-        #palegreen:Create **PoolState**
+        :Create **PoolState**
         with the seed reserves, lpTokenSupply = lockedSupply
-        and one holding per reserve;
-        #palegreen:Create **LiquidityReceipt** (LiquiditySeeded);
+        and one holding per reserve; <<#palegreen>>
+        :Create **LiquidityReceipt** (LiquiditySeeded); <<#palegreen>>
         :Commit transaction;
         stop
       else (no)
@@ -56,14 +65,6 @@ else (dvv decision)
         stop
       endif
     }
-  else (no)
-    :Exercise **PoolProposal_Reject**
-    on **PoolProposal**;
-    |DEX\nContracts · on-ledger|
-    :Archive **PoolProposal**;
-    :Cancel the two seed allocations as executor
-    with reason "rejected": the seed returns;
-    stop
   endif
 endif
 @enduml
