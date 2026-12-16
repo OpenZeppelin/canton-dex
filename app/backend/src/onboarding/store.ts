@@ -123,7 +123,7 @@ export function selectOwnOnboarding(db: Db, accountId: string, id?: string) {
   return id === undefined ? own : own.where('id', '=', id);
 }
 
-export async function requirePartyCreationApproval(db: Db, accountId: string): Promise<void> {
+export async function verifyPartyCreationApproval(db: Db, accountId: string): Promise<void> {
   await db
     .selectFrom('onboardings')
     .select('id')

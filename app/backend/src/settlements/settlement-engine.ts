@@ -97,7 +97,9 @@ export function createSettlementEngine<Request, Result>(
     // Swaps defer on the ledger result and retry when the price changes.
     if (!ledger.loadSettlementDryRun && !store.deferRequests) return attempt.requests;
     if (!ledger.loadSettlementDryRun || !store.deferRequests)
-      throw new Error('Settlement dry runs require both a ledger simulation and a deferral store');
+      throw new Error(
+        'Settlement dry runs require both loadSettlementDryRun on the ledger and deferRequests on the store',
+      );
 
     // Refill from later requests only, so a restart reloads the attempt in the order it was sent. The dry run
     // checks the new requests from the state the selected ones leave.

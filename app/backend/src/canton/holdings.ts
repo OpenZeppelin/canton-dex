@@ -59,6 +59,6 @@ export function sumHoldings(holdings: readonly HoldingRecord[], owner: string): 
  * Totals the holdings the party owns at the ledger end, per instrument of any CIP-0112 registry, read as that party.
  * The read is paged: the participant caps a list it answers in one response, so a party with many holdings would fail.
  */
-export async function loadHoldingTotals(api: LedgerApi, party: string): Promise<Balance[]> {
+export async function listHoldingTotals(api: LedgerApi, party: string): Promise<Balance[]> {
   return sumHoldings(await listHoldingContracts(api, party), party);
 }

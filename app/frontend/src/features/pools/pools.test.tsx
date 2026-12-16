@@ -100,7 +100,7 @@ it('shows the swap, deposit and withdrawal tickets as tabs of one card that open
   ]);
   expect(screen.getAllByRole('tabpanel')).toEqual([screen.getByRole('tabpanel', { name: 'Swap' })]);
   expect(within(screen.getByRole('tabpanel', { name: 'Swap' })).getByRole('form', { name: 'Swap' })).toBeDefined();
-  expect(screen.queryByRole('form', { name: 'Amounts' })).toBeNull();
+  expect(screen.queryByRole('form', { name: 'Deposit' })).toBeNull();
 
   const swapTab = tabs.getByRole('tab', { name: 'Swap' });
   swapTab.focus();
@@ -112,7 +112,7 @@ it('shows the swap, deposit and withdrawal tickets as tabs of one card that open
   const depositPanel = screen.getByRole('tabpanel', { name: 'Deposit' });
   expect(depositTab.getAttribute('aria-selected')).toBe('true');
   expect(depositTab.getAttribute('aria-controls')).toBe(depositPanel.id);
-  expect(within(depositPanel).getByRole('form', { name: 'Amounts' })).toBeDefined();
+  expect(within(depositPanel).getByRole('form', { name: 'Deposit' })).toBeDefined();
   expect(screen.queryByRole('form', { name: 'Swap' })).toBeNull();
 });
 
@@ -133,7 +133,7 @@ it.each([
     document.activeElement,
   );
   await selectTab('Deposit');
-  const deposit = screen.getByRole('form', { name: 'Amounts' });
+  const deposit = screen.getByRole('form', { name: 'Deposit' });
   const baseAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: `Deposit ${baseSymbol}` });
   const quoteAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: 'Deposit cUSDC' });
   const submit = within(deposit).getByRole<HTMLButtonElement>('button', { name: 'Review deposit' });
@@ -159,7 +159,7 @@ it('keeps the deposit quote when the trader picks the tolerance already chosen',
   renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   await selectTab('Deposit');
-  const deposit = within(screen.getByRole('form', { name: 'Amounts' }));
+  const deposit = within(screen.getByRole('form', { name: 'Deposit' }));
   fireEvent.change(deposit.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
   await deposit.findByDisplayValue('100.5');
 
@@ -181,7 +181,7 @@ it('holds the swap and deposit forms of a paused pool and tells the trader why',
   expect(reviewSwap.getAttribute('aria-describedby')).toBe(screen.getByText(poolPausedLabel).id);
   expect(client.swaps.loadSwapSnapshot).not.toHaveBeenCalled();
   await selectTab('Deposit');
-  const deposit = screen.getByRole('form', { name: 'Amounts' });
+  const deposit = screen.getByRole('form', { name: 'Deposit' });
   fireEvent.change(within(deposit).getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
 
   const submit = within(deposit).getByRole<HTMLButtonElement>('button', { name: 'Review deposit' });
@@ -237,7 +237,7 @@ it('does not prepare a deposit submitted for a pool without a grant', async () =
   await selectTab('Deposit');
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit deXAU' }), { target: { value: '1.5' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '100.5' } });
-  fireEvent.submit(screen.getByRole('form', { name: 'Amounts' }));
+  fireEvent.submit(screen.getByRole('form', { name: 'Deposit' }));
   expect(client.depositRequests.quoteDeposit).not.toHaveBeenCalled();
   expect(client.depositRequests.prepareDeposit).not.toHaveBeenCalled();
 });
@@ -676,7 +676,7 @@ it('leaves time to review a fractional deadline and closes signing on the venueâ
   expect(deadline.getAttribute('aria-invalid')).toBe('false');
 
   // The browser's clock runs five minutes ahead of the venue's.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: reviewTime + 300_000 });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime + 300_000 });
   fireEvent.click(submit);
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
@@ -1137,7 +1137,7 @@ async function openAuthorizableSwap({
   registered?: SwapAuthorization['wallet'];
   clockSkewMs?: number;
 } = {}) {
-  vi.useFakeTimers({ toFake: ['Date', 'performance'], now: reviewTime + clockSkewMs });
+  vi.useFakeTimers({ toFake: ['Date'], now: reviewTime + clockSkewMs });
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
@@ -1429,7 +1429,7 @@ it.each([
 
 it('stops offering authorization once the signing window closes and gives a new review its own deadline', async () => {
   const { swap } = await openAuthorizableSwap();
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: reviewTime });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
@@ -1619,7 +1619,7 @@ it('clears the error of a lost Snap submit once the automatic check finds the sw
   client.swaps.submitSnapSwap.mockRejectedValueOnce(failure);
   client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('confirmed'));
   vi.useFakeTimers({
-    toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'],
+    toFake: ['Date', 'setTimeout', 'clearTimeout'],
     now: Date.now(),
     shouldAdvanceTime: true,
   });
@@ -1787,7 +1787,7 @@ it('starts checking a pending swap only once the wallet answered the approval', 
   const { client, approve, review } = await reviewAuthorizableSwap();
   const approval = Promise.withResolvers<undefined>();
   approve.mockImplementation(markThenApprove(() => approval.promise));
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: Date.now() });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
   fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();

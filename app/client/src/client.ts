@@ -321,7 +321,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       prepareCip103Grant: (request: FaucetRequest, options?: RequestOptions) =>
         send<WalletFaucetGrant>('/v1/faucet/wallet-grants', options, { body: request }),
       /** The ledger receipt of a claimed grant, or null while Canton has recorded none. */
-      loadClaim: (grantId: string, options?: RequestOptions) =>
+      findClaim: (grantId: string, options?: RequestOptions) =>
         send<FaucetClaim | null>('/v1/faucet/claims/' + encodePathSegment(grantId), options, { nullable: true }),
       /** Loads the trader's recorded receipts for a page of grant IDs. */
       listClaims: (grantIds: readonly string[], options?: RequestOptions) =>
@@ -480,7 +480,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         loadRequestPage<WithdrawalRequestPage>(withdrawalRoute, query),
     },
     admin: {
-      /** All applications, oldest first. */
+      /** All onboardings, oldest first. */
       listOnboardings: async (options?: RequestOptions) => send<Onboarding[]>('/v1/admin/onboardings', options),
       /** An identical repeat by the same operator returns the saved review; a different one fails with HTTP 409. */
       reviewOnboarding: async (id: string, decision: ReviewDecision, options?: RequestOptions) =>

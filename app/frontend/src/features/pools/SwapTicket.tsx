@@ -17,6 +17,7 @@ import {
 } from '@canton-dex/shared';
 import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { accountActivityHash, parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
@@ -415,7 +416,7 @@ export function SwapTicket({
               </>
             )}
             {!swapRequest.wallet && (
-              <p className="pool-caption">Connect the wallet for your verified party to authorize.</p>
+              <ActionNotice>Connect the wallet for your verified party to authorize.</ActionNotice>
             )}
           </>
         )}

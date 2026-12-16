@@ -266,7 +266,7 @@ it('offers withdrawal only after the deadline passes, also when the deadline is 
   const caption = 'You can withdraw the open allocations after the settlement deadline.';
   // A final settlement, so that no check of the list comes before the deadline timer.
   renderActivity([skip(lockedSwap)], { now });
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('1 swap loaded')).toBeDefined();
 
@@ -372,7 +372,7 @@ it('checks a submitted leg again until the list shows the withdrawal of its own 
     .mockResolvedValueOnce(createPage([first, markWithdrawn(second, 'input')]));
 
   const withdraw = target.getByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
   await act(async () => {
     fireEvent.click(withdraw);
     await vi.advanceTimersByTimeAsync(0);
@@ -424,7 +424,7 @@ it.each(['pending', 'hanging'] as const)('allows retry after the status deadline
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
   if (check === 'hanging') deferRecoveryCheck(client);
   const withdraw = await screen.findByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
 
   await act(async () => {
     fireEvent.click(withdraw);
@@ -458,7 +458,7 @@ it.each([
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
   const withdraw = await screen.findByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
   client.swaps.listOwnSwapRequests.mockRejectedValueOnce(refusal);
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
 
   await act(async () => {
     fireEvent.click(withdraw);
@@ -558,7 +558,7 @@ it('reads the loaded swaps again while they settle, keeping their pages and sear
       pageOf({ ...settling, settlement: settled }, { ...lockedSwap, settlement: { outcome: 'returned' } })(list);
     },
   });
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
   await act(() => vi.advanceTimersByTimeAsync(0));
   // A withdrawn swap is final, so the list is read again only after the search and the next page.
   await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -603,7 +603,7 @@ it('reads the swaps again through the last loaded one when new swaps come first'
       list.mockResolvedValueOnce(createPage([lockedSwap]));
     },
   });
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('2 swaps loaded')).toBeDefined();
 
@@ -626,7 +626,7 @@ it('clears a failed read of the next page once the loaded swaps are read again',
       list.mockResolvedValueOnce(createPage([settling], settling.inputAllocation));
     },
   });
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
   await act(() => vi.advanceTimersByTimeAsync(0));
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
@@ -641,7 +641,7 @@ it('clears a failed read of the next page once the loaded swaps are read again',
 it('pauses the reads of settling swaps while the tab is hidden', async () => {
   const settling = createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } });
   const { client } = renderActivity([settling]);
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
   await act(() => vi.advanceTimersByTimeAsync(0));
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -660,7 +660,7 @@ it('pauses the reads of settling swaps while the tab is hidden', async () => {
 it('keeps the loaded swaps and checks them again when the access token could not be refreshed', async () => {
   const settling = createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } });
   const { client } = renderActivity([settling]);
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'], now: afterDeadline });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
   await act(() => vi.advanceTimersByTimeAsync(0));
   client.swaps.listOwnSwapRequests
     .mockRejectedValueOnce(new DexClientError('network', 'Could not refresh the access token'))

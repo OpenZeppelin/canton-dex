@@ -184,7 +184,7 @@ export const createPoolCannotQuote = (kind: LiquidityRequestKind) =>
  * A paused pool gives no quote and no first preparation. A request prepared before the pause still reaches the ledger,
  * as a CIP-0103 wallet submits it without the backend, and waits there until the pool resumes.
  */
-export async function requireRunningPool(db: Db, kind: SettlementKind, poolId: string): Promise<void> {
+export async function verifyRunningPool(db: Db, kind: SettlementKind, poolId: string): Promise<void> {
   if (await isPoolPaused(db, poolId))
     throw new HttpError(409, `The operator paused this pool: new ${kind} requests open once it resumes`, 'POOL_PAUSED');
 }
@@ -195,7 +195,7 @@ async function quoteRequest<Q extends RequestQuote, P extends PreparedRequest<Q>
   trader: Caller,
   input: Q['input'],
 ): Promise<Q> {
-  await requireRunningPool(services.db, services.kind, input.poolId);
+  await verifyRunningPool(services.db, services.kind, input.poolId);
   const deadline = new Date(Date.now() + LIQUIDITY_SETTLEMENT_WINDOW_MS).toISOString();
   return (await services.requireQuote(trader, input, deadline)).quote;
 }
@@ -222,7 +222,7 @@ async function prepareRequest<Q extends RequestQuote, P extends PreparedRequest<
   if (!existing) {
     const remainingMs = deadline - Date.now();
     if (remainingMs < signingWindowMs || remainingMs > LIQUIDITY_SETTLEMENT_WINDOW_MS) throw createQuoteChanged(kind);
-    await requireRunningPool(services.db, kind, input.poolId);
+    await verifyRunningPool(services.db, kind, input.poolId);
     const { party, pool, quote } = await services.requireQuote(trader, input, settlementDeadline);
     if (!services.isSameQuote(quote, reviewed)) throw createQuoteChanged(kind);
     const beginOffset = await services.loadLedgerEnd();

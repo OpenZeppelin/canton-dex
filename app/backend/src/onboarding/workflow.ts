@@ -94,7 +94,7 @@ export async function ensureWalletUser(
   services: Pick<OnboardingServices, 'db' | 'parties' | 'log'>,
   trader: Caller,
 ): Promise<WalletUser> {
-  await store.requirePartyCreationApproval(services.db, trader.account.id);
+  await store.verifyPartyCreationApproval(services.db, trader.account.id);
   await enableWalletUser(services, trader, { preservePrimaryParty: true });
   return { userId: trader.account.subject };
 }

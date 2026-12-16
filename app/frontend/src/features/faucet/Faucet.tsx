@@ -10,6 +10,7 @@ import { isUserRejection } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { useEffect, useState } from 'react';
 import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
+import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { parseSnapKeyIndex } from '../../app/helpers';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
@@ -134,7 +135,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
         if (!approved) return;
       }
       if (!isCurrent()) return;
-      const receipt = await client.faucet.loadClaim(grant.grantId);
+      const receipt = await client.faucet.findClaim(grant.grantId);
       if (!isCurrent()) return;
       if (!receipt)
         throw new Error('Canton has not recorded the claim. Check your wallet activity and check the receipt again.');
@@ -168,7 +169,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     saveActivityReference(identity, { kind: 'claim', id: submission.grantId });
     const receipt = await client.faucet.submitSnapClaim(submission).catch(async (error: unknown) => {
       // A failed check of the receipt keeps the submission's error.
-      const confirmed = await client.faucet.loadClaim(prep.grantId).catch(() => undefined);
+      const confirmed = await client.faucet.findClaim(prep.grantId).catch(() => undefined);
       if (confirmed) return confirmed;
       if (error instanceof DexClientError && error.hasCode('CLAIM_EXPIRED')) {
         clearActivityReference(identity, { kind: 'claim', id: submission.grantId });
@@ -221,13 +222,13 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
             </div>
           ))}
           {account.data !== undefined && !partyId && (
-            <p>
+            <ActionNotice>
               Register your party in <a href="#account">Account</a> to claim tokens.
-            </p>
+            </ActionNotice>
           )}
-          {partyId && !session && !wallet && <p>Connect your wallet in the navigation bar.</p>}
+          {partyId && !session && !wallet && <ActionNotice>Connect your wallet in the navigation bar.</ActionNotice>}
           {partyId && !party && session && (
-            <p>Disconnect MetaMask and connect the CIP-0103 wallet for your verified party.</p>
+            <ActionNotice>Disconnect MetaMask and connect the CIP-0103 wallet for your verified party.</ActionNotice>
           )}
           {review && (
             <div className="claim-review">

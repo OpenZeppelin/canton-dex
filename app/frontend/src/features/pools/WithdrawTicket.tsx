@@ -3,6 +3,7 @@ import { approveCip103LiquidityRequest } from '@canton-dex/client/wallets';
 import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isQuantized } from '@canton-dex/shared';
 import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
+import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner } from '../../app/async';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { parseSnapKeyIndex, toError } from '../../app/helpers';
@@ -176,7 +177,7 @@ export function WithdrawTicket({
           <SnapKeyIndexField value={keyIndexText} disabled={liquidityRequest.pending} onChange={setKeyIndexText} />
         )}
         {canWithdraw && !liquidityRequest.canAuthorize && !liquidityRequest.requiresQuote && (
-          <p className="pool-caption">Connect the wallet for your verified party to sign.</p>
+          <ActionNotice>Connect the wallet for your verified party to sign.</ActionNotice>
         )}
         <LoadingButton type="submit" loading={liquidityRequest.pending} disabled={!canAuthorize}>
           Sign withdrawal request

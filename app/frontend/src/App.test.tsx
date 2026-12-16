@@ -198,7 +198,7 @@ it('uses the backend operator role to open the review queue and can sign out', a
   vi.spyOn(client.admin, 'listOnboardings').mockResolvedValue([]);
   const loadOwnOnboarding = vi.spyOn(client.onboarding, 'loadOwnOnboarding');
   show();
-  await screen.findByRole('heading', { name: 'Onboarding requests' });
+  await screen.findByRole('heading', { name: 'Onboardings' });
   expect(loadOwnOnboarding).not.toHaveBeenCalled();
   expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
   expect(screen.queryByRole('link', { name: 'Pools' })).toBeNull();
@@ -537,8 +537,8 @@ it('opens the new role on its initial screen when the account role changes', asy
   show();
   await openBitcoinPool();
   fireEvent(document, new Event('visibilitychange'));
-  await screen.findByRole('heading', { name: 'Onboarding requests' });
-  expect(screen.queryByRole('form', { name: 'Amounts' })).toBeNull();
+  await screen.findByRole('heading', { name: 'Onboardings' });
+  expect(screen.queryByRole('form', { name: 'Deposit' })).toBeNull();
   expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
 });
 
@@ -575,7 +575,7 @@ it('quotes the edited side and shows the exact amounts and limits before prepari
   await screen.findByDisplayValue('100.5');
   client.depositRequests.quoteDeposit.mockRejectedValue(new Error('Quote unavailable'));
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '120' } });
-  const amounts = within(screen.getByRole('form', { name: 'Amounts' }));
+  const amounts = within(screen.getByRole('form', { name: 'Deposit' }));
   fireEvent.click(amounts.getByRole('button', { name: '1%' }));
   expect(amounts.getByRole('button', { name: '1%' }).getAttribute('aria-pressed')).toBe('true');
   await screen.findByText('Quote unavailable');
@@ -730,7 +730,7 @@ it('preserves the deposit confirmation when the tab returns and the account refr
   visibility.mockReturnValue('visible');
   fireEvent(document, new Event('visibilitychange'));
   await screen.findByText('Account unavailable');
-  expect(screen.queryByRole('form', { name: 'Amounts' })).toBeNull();
+  expect(screen.queryByRole('form', { name: 'Deposit' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(within(await screen.findByRole('status')).getByText('Request reference')).toBeDefined();
   expect(submit).toHaveBeenCalledOnce();
@@ -872,7 +872,7 @@ it('offers a new deposit only once the recorded one is final', async () => {
     await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
     await screen.findByText('Deposit settled.');
     await clickButton('New deposit');
-    await screen.findByRole('heading', { name: 'Amounts' });
+    await screen.findByRole('heading', { name: 'Deposit' });
   } finally {
     vi.useRealTimers();
   }
@@ -893,7 +893,7 @@ it('reuses the Snap preparation after a declined signature and requires a new qu
   await screen.findByText('The deposit preparation expired. Review a new quote.');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sign deposit request' }).disabled).toBe(true);
   await clickButton('Edit amounts');
-  await screen.findByRole('heading', { name: 'Amounts' });
+  await screen.findByRole('heading', { name: 'Deposit' });
   const requestId = client.depositRequests.prepareDeposit.mock.calls[0]?.[0];
   expect(wallet.signDeposit.mock.calls.map(([preparation]) => preparation.requestId)).toEqual([requestId, requestId]);
 });

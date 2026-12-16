@@ -25,16 +25,16 @@ import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
 import { formatCount } from '../../app/helpers';
 
-const requestsHeading = 'Onboarding requests';
+const onboardingsHeading = 'Onboardings';
 
 export function OperatorOnboarding({ client }: { client: DexClient }) {
-  const applications = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
+  const onboardings = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
   const [openId, setOpenId] = useState<string | null>(null);
-  const open = applications.data?.find((onboarding) => onboarding.id === openId);
+  const open = onboardings.data?.find((onboarding) => onboarding.id === openId);
   return (
     <section className="venue-workspace operator-page">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1>{open ? open.application.legalName : requestsHeading}</h1>
+        <h1>{open ? open.application.legalName : onboardingsHeading}</h1>
         {openId && (
           <Button
             variant="secondary"
@@ -42,22 +42,22 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
               setOpenId(null);
             }}
           >
-            All requests
+            All onboardings
           </Button>
         )}
       </header>
-      <ErrorBanner error={applications.error} onRetry={applications.reload} />
-      {!applications.data && !applications.error && <p role="status">Loading requests…</p>}
+      <ErrorBanner error={onboardings.error} onRetry={onboardings.reload} />
+      {!onboardings.data && !onboardings.error && <p role="status">Loading onboardings…</p>}
       {open ? (
         <div className="onboarding-review-layout">
           <ApplicationDetails onboarding={open} showParty />
-          <ReviewPanel key={open.id} client={client} onboarding={open} onReviewed={applications.reload} />
+          <ReviewPanel key={open.id} client={client} onboarding={open} onReviewed={onboardings.reload} />
         </div>
       ) : (
-        applications.data && (
+        onboardings.data && (
           <DataTable
-            caption={requestsHeading}
-            rows={applications.data}
+            caption={onboardingsHeading}
+            rows={onboardings.data}
             getRowKey={(onboarding) => onboarding.id}
             emptyState={<p className="p-4">No applications yet.</p>}
             columns={[

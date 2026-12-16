@@ -9,7 +9,7 @@ import {
   isPastDeadline,
   listOperatorRequests,
   requireRequestPage,
-  requireRunningPool,
+  verifyRunningPool,
   requirePoolAccess,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
@@ -44,7 +44,7 @@ const requireSwapPool = (db: Db, trader: Caller, poolId: string) =>
 
 async function requirePoolForNewSwap(db: Db, trader: Caller, poolId: string) {
   const access = await requireSwapPool(db, trader, poolId);
-  await requireRunningPool(db, 'swap', poolId);
+  await verifyRunningPool(db, 'swap', poolId);
   return access;
 }
 
@@ -97,7 +97,7 @@ export async function prepareSnapSwap(
   if (!saved) {
     const status = await inspectSwap(db, intent, { review: terms });
     if (status.outcome !== 'pending') return status;
-    await requireRunningPool(db, 'swap', poolId);
+    await verifyRunningPool(db, 'swap', poolId);
     const signing = await ledger.loadSwapSigningInputs(party, pool);
     requireSwapDeadline(settlementDeadline, signing);
     const { inputHoldingCid, snap } = await ledger.prepareSwap(trader, signing.command, pool, terms);
