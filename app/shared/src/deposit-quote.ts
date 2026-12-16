@@ -1,4 +1,11 @@
-import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isSameAmount, unitsToDecimal } from './api/amounts.js';
+import {
+  DAML_DECIMAL_PLACES,
+  MAX_DECIMAL_UNITS,
+  decimalToUnits,
+  isPositiveDecimal,
+  isSameAmount,
+  unitsToDecimal,
+} from './api/amounts.js';
 import type { DepositQuote, DepositQuoteInput } from './api/deposit-requests.js';
 import {
   BASIS_POINTS,
@@ -9,7 +16,6 @@ import {
 } from './api/liquidity.js';
 
 const DECIMAL_UNIT = decimalToUnits('1');
-const MAX_DECIMAL_UNITS = 10n ** 38n - 1n;
 const BASIS_POINTS_BIGINT = BigInt(BASIS_POINTS);
 
 type QuotedAmounts = Omit<DepositQuote, 'input' | 'stateCid' | 'settlementDeadline'>;

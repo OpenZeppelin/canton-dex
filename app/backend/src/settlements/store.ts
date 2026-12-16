@@ -45,7 +45,9 @@ export const isRetryDue = (alias: string) =>
  * Defers each skipped request that no attempt holds until its retry time, and returns those it deferred. It does not
  * defer an expired request, one already deferred `MAX_SETTLEMENT_DEFERRALS` times, or one whose retry would leave less
  * than another deferral period before its deadline for the retried attempt to reach the pool: the pool then settles or
- * skips those.
+ * skips those. An `OutOfRange` request has neither limit and uses up none of its deferrals, because the pool would
+ * abort the attempt on it: it stays deferred until the pool state lets its amounts fit or its deadline passes, when the
+ * pool skips it as expired before any arithmetic.
  */
 export async function deferSkippedRequests<Request>(
   db: Db,
@@ -58,13 +60,21 @@ export async function deferSkippedRequests<Request>(
   const deferred = await Promise.all(
     deferrable.map(({ request, reason }) => {
       const { requestId, deadline } = getDeferral(request);
+      const limited = reason !== 'OutOfRange';
       return db
         .updateTable(table)
-        .set({ deferred_until: retryAt, deferral_reason: reason, settlement_deferrals: sql`settlement_deferrals + 1` })
+        .set({
+          deferred_until: retryAt,
+          deferral_reason: reason,
+          ...(limited && { settlement_deferrals: sql`settlement_deferrals + 1` }),
+        })
         .where('id', '=', requestId)
         .where('settlement_id', 'is', null)
-        .where('settlement_deferrals', '<', MAX_SETTLEMENT_DEFERRALS)
-        .where(sql<boolean>`${retryAt} <= ${deadline}::timestamptz - make_interval(secs => ${DEFERRAL_SECONDS})`)
+        .$if(limited, (query) =>
+          query
+            .where('settlement_deferrals', '<', MAX_SETTLEMENT_DEFERRALS)
+            .where(sql<boolean>`${retryAt} <= ${deadline}::timestamptz - make_interval(secs => ${DEFERRAL_SECONDS})`),
+        )
         .returning('id')
         .executeTakeFirst();
     }),

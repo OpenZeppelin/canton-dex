@@ -42,8 +42,10 @@ export type {
 } from './api/party.js';
 export {
   DAML_DECIMAL_PLACES,
+  DecimalRangeError,
   decimalToUnits,
   unitsToDecimal,
+  toDamlDecimal,
   isAtLeastMinimum,
   isPositiveDecimal,
   isQuantized,
