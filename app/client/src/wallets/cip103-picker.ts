@@ -39,7 +39,7 @@ export async function pickCip103Wallet(
   if (signal?.aborted) return;
   // Reserve the SDK's named popup during the click. Its picker and the selected gateway login share it.
   const pickerWindow = window.open('', SDK_POPUP_NAME, 'popup,width=400,height=600');
-  if (!pickerWindow) throw new Error('Allow popups to choose a Canton wallet.');
+  if (!pickerWindow) throw new Error('Allow popups to choose a CIP-0103 wallet.');
   const isClosed = () => pickerWindow.closed;
   const close = () => {
     pickerWindow.close();
@@ -74,7 +74,7 @@ export async function pickCip103Wallet(
       return adapter.getInfo();
     });
     if (!entries.length && window.canton?.request) {
-      const adapter = new ExtensionAdapter({ name: 'Canton wallet' });
+      const adapter = new ExtensionAdapter({ name: 'CIP-0103 wallet' });
       targets.set(adapter.providerId, window.canton);
       entries.push(adapter.getInfo());
     }

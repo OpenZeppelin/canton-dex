@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { createPingArguments } from '@canton-dex/shared';
-import { findPing, pingPackageId, pingTemplateId } from '../canton/ping.js';
+import { createPingArguments, PING_PACKAGE_ID, PING_TEMPLATE_ID } from '@canton-dex/shared';
+import { findPing } from '../canton/ping.js';
 import { scanHistory } from '../canton/history.js';
 import {
   createExerciseCommand,
@@ -88,10 +88,22 @@ function parseIssuance(
   return { updateId: transaction.updateId, grants };
 }
 
-async function loadOperatorReaders(operator: string, unavailable: HttpError) {
-  const rights = await listServiceUserRights(operatorLedger).catch(() => []);
+const createIssuanceHistoryUnavailable = (options?: ErrorOptions) =>
+  new HttpError(
+    503,
+    'The service cannot read the reviewing operator’s ledger history',
+    'ISSUANCE_HISTORY_UNAVAILABLE',
+    options,
+  );
+const createPingHistoryUnavailable = (options?: ErrorOptions) =>
+  new HttpError(503, 'The service cannot read the operator’s Ping history', undefined, options);
+
+async function loadOperatorReaders(operator: string, createUnavailable: (options?: ErrorOptions) => HttpError) {
+  const rights = await listServiceUserRights(operatorLedger).catch((cause: unknown) => {
+    throw createUnavailable({ cause });
+  });
   const readable = getReadableParties(rights);
-  if (readable.scope === 'parties' && !readable.parties.includes(operator)) throw unavailable;
+  if (readable.scope === 'parties' && !readable.parties.includes(operator)) throw createUnavailable();
   return readable;
 }
 
@@ -103,15 +115,10 @@ async function findIssuance(
   { commandId, beginOffset, operator, trader, poolIds }: IssuanceRequest,
   templates: Packages,
 ) {
-  const unavailable = new HttpError(
-    503,
-    'The service cannot read the reviewing operator’s ledger history',
-    'ISSUANCE_HISTORY_UNAVAILABLE',
-  );
   const history = await scanHistory(
     operatorLedger,
     beginOffset,
-    () => loadOperatorReaders(operator, unavailable),
+    () => loadOperatorReaders(operator, createIssuanceHistoryUnavailable),
     [templates.delegation.query, templates.access.query],
     (tx) => (tx.commandId === commandId ? tx : undefined),
   );
@@ -141,17 +148,17 @@ async function findIssuance(
 }
 
 async function requirePingPackage() {
-  if (!(await isPackageRegistered(operatorLedger.api, pingPackageId))) {
+  if (!(await isPackageRegistered(operatorLedger.api, PING_PACKAGE_ID))) {
     throw new HttpError(
       503,
-      `The venue participant is missing the trusted Ping package ${pingPackageId}. Contact the venue operator.`,
+      `The venue participant is missing the trusted Ping package ${PING_PACKAGE_ID}. Contact the venue operator.`,
       'PARTY_PROOF_PACKAGE_UNAVAILABLE',
     );
   }
 }
 
 export const onboardingLedger: OnboardingLedger = {
-  pingTemplateId,
+  pingTemplateId: PING_TEMPLATE_ID,
   loadSynchronizerId,
   isReviewTransferred,
   async loadPingContext() {
@@ -161,17 +168,16 @@ export const onboardingLedger: OnboardingLedger = {
   },
   admitParty: ({ partyId, operator }, poolIds) => admitParty(partyId, operator, poolIds),
   async hasPing(challenge) {
-    const unavailable = new HttpError(503, 'The service cannot read the operator’s Ping history');
     const result = await findPing(operatorLedger, {
       ...createPingArguments(challenge.partyId, challenge.operator, challenge.nonce),
       synchronizerId: await loadSynchronizerId(),
       afterOffset: challenge.beginOffset,
       recordedThrough: challenge.expiresAt,
-    }).catch(() => {
-      throw unavailable;
+    }).catch((cause: unknown) => {
+      throw createPingHistoryUnavailable({ cause });
     });
     if (result === 'found') return true;
-    await loadOperatorReaders(challenge.operator, unavailable);
+    await loadOperatorReaders(challenge.operator, createPingHistoryUnavailable);
     if (result === 'incomplete')
       throw new HttpError(
         503,

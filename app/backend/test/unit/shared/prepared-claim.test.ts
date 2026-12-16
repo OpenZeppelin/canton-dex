@@ -1,5 +1,5 @@
 import type { FaucetPreparation } from '@canton-dex/shared';
-import { ClaimMismatch, computePreparedTransactionHash, verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
+import { computePreparedTransactionHash, verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
 import { PreparedTransaction, type Exercise, type Value } from '@canton-network/core-ledger-proto';
 import { describe, expect, it } from 'vitest';
 import { claimant, preparedClaim } from '../../prepared-claim-fixture.js';
@@ -45,12 +45,7 @@ async function forgeClaim(change: (decoded: Decoded) => void, rehash = true): Pr
 }
 
 async function expectMismatch(preparation: FaucetPreparation, party: string, reason: string) {
-  const failure = await verifyPreparedClaim(preparation, party).then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  expect(failure).toBeInstanceOf(ClaimMismatch);
-  expect((failure as ClaimMismatch).message).toContain(reason);
+  await expect(verifyPreparedClaim(preparation, party)).rejects.toThrow(reason);
 }
 
 describe('a prepared faucet claim', () => {

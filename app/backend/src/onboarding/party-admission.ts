@@ -1,8 +1,8 @@
+import { PING_PACKAGE_ID } from '@canton-dex/shared';
 import { isHostActive } from '@canton-dex/shared/topology';
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import { listMissingVettedPackages, loadParticipantId } from '../canton/external-parties.js';
 import { findActiveContractPackageId } from '../canton/ledger.js';
-import { pingPackageId } from '../canton/ping.js';
 import { HttpError } from '../platform/errors.js';
 import { listDeployedDarPackages, loadPackages, getRegistryFactoryPackages } from '../venue/packages.js';
 import { listDelegatedPools, loadSynchronizerId, operatorLedger } from '../venue/pools.js';
@@ -43,7 +43,7 @@ async function listRemotePartyPackages(operator: string, poolIds: readonly strin
     [...factoryReaders].map(([id, reader]) => requireFactoryPackage(id, reader, disclosed.get(id))),
   );
   const applicationPackages = await listDeployedDarPackages([...new Set([dexId, ...registries])]);
-  return [...new Set([pingPackageId, ...applicationPackages])];
+  return [...new Set([PING_PACKAGE_ID, ...applicationPackages])];
 }
 
 /** Identifies where the party is hosted and checks package vetting when another participant hosts it. */

@@ -7,17 +7,48 @@ import {
   type TokenPrecisions,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
+import { findPartyReader } from '../iam/ledger-user.js';
 import { loadAccountParty } from '../iam/store.js';
 import { configuredSynchronizerId, ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { Ledger, listServiceUserRights, type Contract, type Template } from '../canton/ledger.js';
+import {
+  findActiveContractEvent,
+  Ledger,
+  listActiveContracts,
+  listServiceUserRights,
+  type Contract,
+  type Template,
+} from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
 import { loadPausedPoolIds } from './store.js';
-import { createCachedLoader, requireObject, requireText } from '../canton/helpers.js';
+import { createCachedLoader, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
+
+type FactoryKind = 'allocationFactory' | 'settlementFactory';
+
+/** The configuration's factory contract IDs for these pool tokens and kinds, in token order. */
+export function getFactoryCids(
+  config: Contract,
+  tokens: readonly ('base' | 'quote' | 'lp')[],
+  factoryKinds: readonly FactoryKind[],
+) {
+  const factories = requireObject(config.value.factories);
+  return tokens.flatMap((token) => factoryKinds.map((kind) => requireText(requireObject(factories[token])[kind])));
+}
+
+/** Discloses token contracts the DVV sees, such as the configured factories and reserve holdings, once each. */
+export async function listTokenDisclosures(dvv: string, contractIds: readonly string[], undisclosedMessage: string) {
+  return Promise.all(
+    [...new Set(contractIds)].map(async (id) => {
+      const event = await findActiveContractEvent(operatorLedger.api, id, dvv, true);
+      if (!event?.createdEventBlob) throw new HttpError(409, undisclosedMessage);
+      return toDisclosedContract(event);
+    }),
+  );
+}
 
 /** Other venues' contracts can be visible to the DVV. Only return its own contracts. */
 export async function listVenueContracts(dvv: string, templates: readonly Template[]) {
@@ -73,6 +104,9 @@ export function parseTokenDecimals(token: unknown): number {
     throw new Error(`Expected a token precision of at most ${String(DAML_DECIMAL_PLACES)} in the contract payload`);
   return decimals;
 }
+
+/** The pool fee in basis points of the configuration. The ledger writes a Daml `Int` as text. */
+export const parseFeeBps = (config: Contract) => Number(requireText(config.value.feeBps));
 
 /** A pool's reserves, LP supplies and token precisions: what its settlement reads and changes. */
 export type PoolLiquidity = PoolReserves & TokenPrecisions;
@@ -204,7 +238,9 @@ export async function loadOperatorPools(db: Db, caller: Caller): Promise<Operato
     loadPausedPoolIds(db),
   ]);
   if (!catalogue) return { outcome: 'not-delegated' };
-  const pools = catalogue.delegated.map(({ poolId, pool }) =>
+  // The catalogue lists a pool once per delegation of the operator.
+  const delegatedPools = new Map(catalogue.delegated.map(({ poolId, pool }) => [poolId, pool]));
+  const pools = [...delegatedPools].map(([poolId, pool]) =>
     toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId), pausedPoolIds),
   );
   return { outcome: 'delegated', pools };
@@ -218,7 +254,11 @@ export async function requireOperatorParty(db: Db, caller: Caller) {
 
 export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
 
-/** Reads the venue's pools and the trader's current grants from one DVV snapshot. */
+/**
+ * Reads the venue's pools as the DVV and the trader's current grants as the trader's party, with the trader's own
+ * rights. Without those rights, as for a linked party whose CIP-0103 wallet has another Ledger API user, the grants
+ * come from the DVV's snapshot of every trader's grants.
+ */
 export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSummary[]> {
   const [traderParty, dvv, templates, pausedPoolIds] = await Promise.all([
     loadAccountParty(db, caller.account.id),
@@ -228,17 +268,25 @@ export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSumma
   ]);
   if (dvv === null) throw new HttpError(503, 'The venue service cannot act as its operator');
 
-  const poolTemplates = [templates.pool, templates.state];
-  if (traderParty !== null) poolTemplates.push(templates.access);
-  const contracts = await listVenueContracts(dvv, poolTemplates);
-  const states = groupPoolStates(contracts, templates.state.id);
+  const { pool, state, access } = templates;
+  const reader = traderParty === null ? undefined : await findPartyReader(caller, traderParty);
+  const [contracts, ownGrants] = await Promise.all([
+    listVenueContracts(dvv, traderParty === null || reader ? [pool, state] : [pool, state, access]),
+    reader && traderParty !== null
+      ? // The trader's own client is built per request, so read the ledger end without creating its SDK.
+        reader
+          .get('/v2/state/ledger-end', { query: {} })
+          .then(({ offset = 0 }) => listActiveContracts(reader, traderParty, [access], offset))
+      : [],
+  ]);
+  const states = groupPoolStates(contracts, state.id);
   const grantedPoolIds = new Set(
-    contracts
-      .filter(({ templateId, value }) => templateId === templates.access.id && value.trader === traderParty)
+    [...contracts, ...ownGrants]
+      .filter(({ templateId, value }) => templateId === access.id && value.dvv === dvv && value.trader === traderParty)
       .map(({ value }) => requireText(value.poolCid)),
   );
   return contracts
-    .filter(({ templateId }) => templateId === templates.pool.id)
+    .filter(({ templateId }) => templateId === pool.id)
     .map(({ contractId, value }) =>
       toPoolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId), pausedPoolIds),
     );

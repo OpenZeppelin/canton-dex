@@ -4,15 +4,7 @@ import {
   type LiquidityPreparation,
   type LiquidityRequestTerms,
 } from '@canton-dex/shared';
-import {
-  isContractEventsNotFound,
-  ledgerTimeToleranceMs,
-  parseDecimal,
-  requireList,
-  requireObject,
-  requireText,
-  toDisclosedContract,
-} from '../canton/helpers.js';
+import { ledgerTimeToleranceMs, parseDecimal, requireList, requireObject, requireText } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import {
   HTTP_DEADLINE_MS,
@@ -20,8 +12,6 @@ import {
   findActiveContractEvent,
   findArchivedContractOffset,
   getChoiceExercises,
-  isContractAbsentAtOffset,
-  type Contract,
   type Transaction,
 } from '../canton/ledger.js';
 import type {
@@ -31,21 +21,24 @@ import type {
   RequestRejection,
 } from '../platform/database.js';
 import { createSettlementDryRun, type DryRunOutcome } from '../settlements/dry-run.js';
-import type { SettlementAttempt, SettlementSubmission } from '../settlements/settlement-engine.js';
+import {
+  createRejectionLookupError,
+  type SettlementAttempt,
+  type SettlementSubmission,
+} from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
 import {
-  listVenueContracts,
-  loadVenueDvv,
-  operatorLedger,
-  parsePoolLiquidity,
-  type PoolLiquidity,
-} from '../venue/pools.js';
+  CANCEL_REQUEST_CHOICE,
+  findGrantRejection,
+  listSettlementDisclosures,
+  loadSettlementPool,
+  parseSkipReason,
+} from '../settlements/settlement-ledger.js';
+import { operatorLedger, parsePoolLiquidity, type PoolLiquidity } from '../venue/pools.js';
 import { getRequestDeadline } from './helpers.js';
-import { listLiquidityTokenDisclosures } from './request-ledger.js';
 
-export const CANCEL_REQUEST_CHOICE = 'VenueDelegation_CancelRequest';
-
-interface SettlementKind<Quote, Terms extends LiquidityRequestTerms> {
+/** The settlement choice of one liquidity request kind, with how it builds, reads and dry-runs the kind's terms. */
+interface LiquiditySettlementChoice<Quote, Terms extends LiquidityRequestTerms> {
   choice: string;
   toTerms: (requestId: string, quote: Quote) => Terms;
   parseSettlementId: (terms: Record<string, unknown>) => string;
@@ -67,7 +60,7 @@ export interface SettlementRequest<Quote> {
 function parseRequestResult(value: unknown, settledAt: string): PoolRequestResult {
   const { tag, value: fields } = requireObject(value);
   const outcome = requireObject(fields);
-  if (tag === 'Skipped') return { outcome: 'skipped', reason: requireText(outcome.reason) };
+  if (tag === 'Skipped') return { outcome: 'skipped', reason: parseSkipReason(outcome.reason) };
   if (tag !== 'Settled') throw new Error('Invalid request outcome in liquidity settlement');
   const { baseAmount, quoteAmount, lpAmount } = requireObject(outcome.outcome);
   return {
@@ -80,50 +73,17 @@ function parseRequestResult(value: unknown, settledAt: string): PoolRequestResul
   };
 }
 
-/** Requires exactly one match for a settlement dependency in the venue's active contracts. */
-function requireSingleContract([contract, duplicate]: Contract[]) {
-  if (!contract || duplicate) throw new Error('Cannot identify a unique active contract for liquidity settlement');
-  return contract;
-}
-
-/** Loads the operator's current delegation and the pool with its current configuration and state. */
-async function loadSettlementPool(operator: string, poolId: string) {
-  const [dvv, templates] = await Promise.all([loadVenueDvv(operator), loadPackages()]);
-  if (!dvv) throw new Error('The settlement operator lacks venue rights');
-  const { delegation, pool, config, state } = templates;
-  const contracts = await listVenueContracts(dvv, [delegation, pool, config, state]);
-  const delegated = contracts.filter(({ value }) => value.venueOperator === operator);
-  const current = delegated.filter(({ value }) => value.poolCid === poolId);
-  return {
-    dvv,
-    delegation,
-    delegationContract: requireSingleContract(delegated.filter(({ templateId }) => templateId === delegation.id)),
-    poolContract: requireSingleContract(contracts.filter((c) => c.templateId === pool.id && c.contractId === poolId)),
-    configuration: requireSingleContract(current.filter(({ templateId }) => templateId === config.id)),
-    reserves: requireSingleContract(current.filter(({ templateId }) => templateId === state.id)),
-  };
-}
-
 /** Loads the operator's current delegation, pool state and disclosures needed to settle against those reserves. */
 async function loadSettlementContracts(operator: string, poolId: string) {
-  const { dvv, delegation, delegationContract, poolContract, configuration, reserves } = await loadSettlementPool(
-    operator,
-    poolId,
-  );
-  const disclosures = await listLiquidityTokenDisclosures(
-    dvv,
-    configuration,
-    ['allocationFactory', 'settlementFactory'],
-    'The venue cannot disclose a liquidity token contract',
-    [requireText(reserves.value.baseHoldingCid), requireText(reserves.value.quoteHoldingCid)],
-  );
+  const pool = await loadSettlementPool(operator, poolId);
+  const { dvv, delegation, delegationCid, configuration, poolState } = pool;
   return {
     dvv,
     delegation,
-    delegationCid: delegationContract.contractId,
+    delegationCid,
     configCid: configuration.contractId,
-    stateCid: reserves.contractId,
-    disclosedContracts: [toDisclosedContract(poolContract), toDisclosedContract(configuration), ...disclosures],
+    stateCid: poolState.contractId,
+    disclosedContracts: await listSettlementDisclosures(pool, ['base', 'quote', 'lp']),
   };
 }
 
@@ -131,20 +91,20 @@ async function loadSettlementContracts(operator: string, poolId: string) {
 export function createSettlementLedger<
   Quote extends { settlementDeadline: string },
   Terms extends LiquidityRequestTerms,
->({ choice, toTerms, parseSettlementId, dryRunRequest }: SettlementKind<Quote, Terms>) {
+>({ choice, toTerms, parseSettlementId, dryRunRequest }: LiquiditySettlementChoice<Quote, Terms>) {
   type Attempt = SettlementAttempt<SettlementRequest<Quote>>;
 
   /** Dry-runs requests from the pool's current state and their signed terms, as the pool settles them. */
   async function loadSettlementDryRun({ operator, poolId }: Attempt) {
-    const { poolContract, reserves } = await loadSettlementPool(operator, poolId);
+    const { poolContract, poolState } = await loadSettlementPool(operator, poolId);
     return createSettlementDryRun<PoolLiquidity, SettlementRequest<Quote>>(
-      parsePoolLiquidity(poolContract.value, reserves),
+      parsePoolLiquidity(poolContract.value, poolState),
       getRequestDeadline,
       (state, { preparation }) => dryRunRequest(state, toTerms(preparation.requestId, preparation.quote)),
     );
   }
 
-  /** Builds a batch entry from the trader's original grant, quoted terms and recorded allocations. */
+  /** Builds a settlement entry from the trader's original grant, quoted terms and recorded allocations. */
   function toSettlementRequest({ preparation: { command, quote, requestId }, allocations }: SettlementRequest<Quote>) {
     const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
     const assetArgs = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };
@@ -159,32 +119,6 @@ export function createSettlementLedger<
       },
       tokenArgs: { base: assetArgs, quote: assetArgs, lp: assetArgs },
     };
-  }
-
-  /**
-   * Returns the original grant's archive offset or, if its events are unavailable, the offset of a snapshot proving its
-   * absence. The engine must check settlement history through that offset before recording a rejection.
-   */
-  async function findGrantRejection(
-    dvv: string,
-    { grantContractId: contractId, grantTemplateId }: SettlementRequest<Quote>['preparation']['command'],
-    beginOffset: number,
-  ): Promise<RequestRejection | undefined> {
-    try {
-      const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv);
-      if (ledgerOffset !== undefined) return { outcome: 'grant-archived', contractId, ledgerOffset };
-    } catch (error) {
-      if (!isContractEventsNotFound(error)) throw error;
-      // A pruned grant can only be ruled out from its stakeholder's snapshot.
-      const { access } = await loadPackages();
-      const templateQuery = access.id === grantTemplateId ? access.query : undefined;
-      const ledgerOffset = await operatorLedger.loadLedgerEnd();
-      if (
-        ledgerOffset >= beginOffset &&
-        (await isContractAbsentAtOffset(operatorLedger.api, dvv, contractId, ledgerOffset, templateQuery))
-      )
-        return { outcome: 'grant-inactive', contractId, ledgerOffset };
-    }
   }
 
   /**
@@ -203,6 +137,32 @@ export function createSettlementLedger<
       const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv).catch(() => undefined);
       if (ledgerOffset !== undefined) return { outcome: 'allocation-archived', contractId, ledgerOffset };
     }
+  }
+
+  /** The rejection of each request of the attempt that has one, by request ID. */
+  async function findRequestRejections(
+    dvv: string,
+    requests: readonly SettlementRequest<Quote>[],
+    beginOffset: number,
+  ): Promise<Record<string, RequestRejection>> {
+    // Even a skipped request fetches its original grant, so one ended grant aborts the whole attempt.
+    const grants = new Map(requests.map(({ preparation: { command } }) => [command.grantContractId, command]));
+    const grantRejections = new Map(
+      await Promise.all(
+        [...grants].map(
+          async ([id, { grantTemplateId }]) =>
+            [id, await findGrantRejection(dvv, beginOffset, id, grantTemplateId)] as const,
+        ),
+      ),
+    );
+    const rejections = await Promise.all(
+      requests.map(async (request) => {
+        const { requestId, command } = request.preparation;
+        const rejection = grantRejections.get(command.grantContractId) ?? (await findAllocationRejection(dvv, request));
+        return rejection ? [[requestId, rejection] as const] : [];
+      }),
+    );
+    return Object.fromEntries(rejections.flat());
   }
 
   /**
@@ -234,22 +194,9 @@ export function createSettlementLedger<
       if (transaction.commandId !== commandId) throw new Error('Unexpected command in liquidity settlement response');
       return { outcome: 'submitted' };
     } catch (error) {
-      // Even a skipped request fetches its original grant, so one ended grant aborts the whole attempt.
-      const grants = new Map(requests.map(({ preparation: { command } }) => [command.grantContractId, command]));
-      const grantRejections = new Map(
-        await Promise.all(
-          [...grants].map(async ([id, command]) => [id, await findGrantRejection(dvv, command, beginOffset)] as const),
-        ),
-      );
-      const rejections = await Promise.all(
-        requests.map(async (request) => {
-          const { requestId, command } = request.preparation;
-          const rejection =
-            grantRejections.get(command.grantContractId) ?? (await findAllocationRejection(dvv, request));
-          return rejection ? [[requestId, rejection] as const] : [];
-        }),
-      );
-      const requestResults = Object.fromEntries(rejections.flat());
+      const requestResults = await findRequestRejections(dvv, requests, beginOffset).catch((lookupError: unknown) => {
+        throw createRejectionLookupError(error, lookupError);
+      });
       const offsets = Object.values(requestResults).map(({ ledgerOffset }) => ledgerOffset);
       if (offsets.length === 0) throw error;
       const ledgerOffset = Math.max(...offsets);

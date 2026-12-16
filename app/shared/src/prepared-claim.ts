@@ -17,14 +17,16 @@ import {
 } from './api.js';
 import { base64ToBytes } from './bytes.js';
 
-/** The prepared transaction is not the claim the venue described. */
-export class ClaimMismatch extends Error {}
-
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new ClaimMismatch(message);
-}
-
 const HASH_BYTES = 32;
+
+/** The operations whose prepared transaction a wallet checks before it signs. */
+export type PreparedOperation = 'claim' | 'deposit' | 'withdrawal' | 'swap' | 'swap recovery';
+
+/** A checked prepared transaction: the hash to sign and the amounts the signer authorizes. */
+export interface VerifiedAmounts {
+  hash: Uint8Array<ArrayBuffer>;
+  amounts: TokenAmount[];
+}
 
 export function verifyPreparedValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -60,12 +62,12 @@ export function getScalar(
 }
 
 function parseGrantedAmounts(value: Value | undefined): TokenAmount[] {
-  check(value?.sum.oneofKind === 'list', 'The grant lists no amounts');
+  verifyPreparedValue(value?.sum.oneofKind === 'list', 'The grant lists no amounts');
   return value.sum.list.elements.map((element) => {
     const fields = getRecordFields(element);
     const instrumentId = getScalar(fields.get('instrumentId'), 'text');
     const amount = getScalar(fields.get('amount'), 'numeric');
-    check(instrumentId && amount && /^\d+(\.\d+)?$/.test(amount), 'The grant holds an unreadable amount');
+    verifyPreparedValue(instrumentId && amount && /^\d+(\.\d+)?$/.test(amount), 'The grant holds an unreadable amount');
     return { instrumentId, amount: unitsToDecimal(decimalToUnits(amount)) };
   });
 }
@@ -83,20 +85,25 @@ export async function computePreparedTransactionHash(preparedTransaction: string
 export async function verifyPreparedExercise(
   preparation: { preparedTransaction: string; hash: string },
   partyId: string,
-  operation: 'claim' | 'deposit' | 'withdrawal' | 'swap' | 'swap recovery',
+  operation: PreparedOperation,
 ) {
-  const verify: typeof verifyPreparedValue = operation === 'claim' ? check : verifyPreparedValue;
   const decoded = decodePreparedTransaction(preparation.preparedTransaction);
   const { transaction, metadata } = decoded;
-  verify(transaction && metadata, `The prepared ${operation} is incomplete`);
-  verify(isOnlyParty(metadata.submitterInfo?.actAs, partyId), `The ${operation} does not act as this party alone`);
+  verifyPreparedValue(transaction && metadata, `The prepared ${operation} is incomplete`);
+  verifyPreparedValue(
+    isOnlyParty(metadata.submitterInfo?.actAs, partyId),
+    `The ${operation} does not act as this party alone`,
+  );
 
   const created = new Set<string>();
   const nodes = new Map<string, Exercise | null>();
   for (const { nodeId, versionedNode } of transaction.nodes) {
-    verify(versionedNode.oneofKind === 'v1' && !nodes.has(nodeId), `The ${operation} holds an unreadable node`);
+    verifyPreparedValue(
+      versionedNode.oneofKind === 'v1' && !nodes.has(nodeId),
+      `The ${operation} holds an unreadable node`,
+    );
     const { nodeType } = versionedNode.v1;
-    verify(
+    verifyPreparedValue(
       nodeType.oneofKind !== 'rollback' && nodeType.oneofKind !== undefined,
       `The ${operation} holds an unexpected node`,
     );
@@ -106,14 +113,14 @@ export async function verifyPreparedExercise(
 
   const [rootId] = transaction.roots;
   const root = transaction.roots.length === 1 && rootId !== undefined ? nodes.get(rootId) : undefined;
-  verify(root, `The transaction is not a single ${operation}`);
+  verifyPreparedValue(root, `The transaction is not a single ${operation}`);
   const inputs = metadata.inputContracts.flatMap(({ contract }) => (contract.oneofKind === 'v1' ? [contract.v1] : []));
   const consumedInputs = [...nodes.values()].filter(
     (exercise): exercise is Exercise => !!exercise?.consuming && !created.has(exercise.contractId),
   );
   const described = base64ToBytes(preparation.hash);
   const hash = await computePreparedTransactionHash(decoded);
-  verify(
+  verifyPreparedValue(
     hash.length === HASH_BYTES &&
       described.length === hash.length &&
       hash.every((byte, index) => byte === described[index]),
@@ -129,12 +136,9 @@ export async function verifyPreparedExercise(
  * The transaction must have one root, the party's `TestTokenGrant_Claim` on a grant issued to it with
  * the described grant ID and amounts, and it may consume only that grant and contracts it creates itself.
  */
-export async function verifyPreparedClaim(
-  preparation: FaucetPreparation,
-  partyId: string,
-): Promise<{ hash: Uint8Array<ArrayBuffer>; amounts: TokenAmount[] }> {
+export async function verifyPreparedClaim(preparation: FaucetPreparation, partyId: string): Promise<VerifiedAmounts> {
   const { root: claim, inputs, consumedInputs, hash } = await verifyPreparedExercise(preparation, partyId, 'claim');
-  check(
+  verifyPreparedValue(
     claim.choiceId === FAUCET_CLAIM_CHOICE &&
       claim.templateId?.moduleName === FAUCET_GRANT_MODULE &&
       claim.templateId.entityName === FAUCET_GRANT_TEMPLATE &&
@@ -143,23 +147,26 @@ export async function verifyPreparedClaim(
       isOnlyParty(claim.actingParties, partyId),
     'The transaction does not claim a test-token grant as this party',
   );
-  check(
+  verifyPreparedValue(
     consumedInputs.every((exercise) => exercise === claim),
     'The claim consumes a contract other than its grant',
   );
 
   const grant = inputs.find(({ contractId }) => contractId === claim.contractId);
-  check(
+  verifyPreparedValue(
     grant?.templateId?.packageId === claim.templateId.packageId &&
       grant.templateId.moduleName === FAUCET_GRANT_MODULE &&
       grant.templateId.entityName === FAUCET_GRANT_TEMPLATE,
     'The claimed contract is not a test-token grant',
   );
   const fields = getRecordFields(grant.argument);
-  check(getScalar(fields.get('recipient'), 'party') === partyId, 'The grant is issued to another party');
-  check(getScalar(fields.get('grantId'), 'text') === preparation.grantId, 'The grant is not the one requested');
+  verifyPreparedValue(getScalar(fields.get('recipient'), 'party') === partyId, 'The grant is issued to another party');
+  verifyPreparedValue(
+    getScalar(fields.get('grantId'), 'text') === preparation.grantId,
+    'The grant is not the one requested',
+  );
   const amounts = parseGrantedAmounts(fields.get('amounts'));
-  check(
+  verifyPreparedValue(
     amounts.length === preparation.amounts.length &&
       amounts.every(
         ({ instrumentId, amount }, index) =>

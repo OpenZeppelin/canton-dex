@@ -3,11 +3,15 @@ import { returnUnsettledRequestFunds } from '../../../src/liquidity-requests/wor
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
-import { startWithdrawalPolling } from '../../../src/withdrawals/withdrawal-polling.js';
+import { withdrawalPolling } from '../../../src/withdrawals/withdrawal-polling.js';
 import { recordWithdrawalRequests } from '../../../src/withdrawals/workflow.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 
-vi.mock(import('../../../src/liquidity-requests/workflow.js'));
+// The kind's workflow module builds its use cases with the shared factory when it loads.
+vi.mock(import('../../../src/liquidity-requests/workflow.js'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  returnUnsettledRequestFunds: vi.fn(),
+}));
 vi.mock(import('../../../src/settlements/settlement-engine.js'));
 vi.mock(import('../../../src/withdrawals/settlement-ledger.js'));
 vi.mock(import('../../../src/withdrawals/withdrawal-ledger.js'));
@@ -26,12 +30,12 @@ it('settles withdrawals on the settlement database, records those Canton recorde
   const [db, settlementDb] = [createUnusedDatabase(), createUnusedDatabase()];
   const log = { error: vi.fn() };
 
-  const stop = startWithdrawalPolling({ db, settlementDb, log });
+  const stop = withdrawalPolling.start({ db, settlementDb, log }, () => Promise.resolve(false));
   await stop();
 
   expect(createSettlementEngine).toHaveBeenCalledExactlyOnceWith(
     settlementDb,
-    withdrawalSettlementStore,
+    { ...withdrawalSettlementStore, findNextSettlement: expect.any(Function) as unknown },
     withdrawalSettlementLedger,
     expect.any(Function),
   );

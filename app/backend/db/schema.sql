@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS onboardings (
     issuance_begin_offset BIGINT CHECK (issuance_begin_offset >= 0),
     issuance_unresolved BOOLEAN NOT NULL DEFAULT false,
     ledger_steps JSONB CHECK (jsonb_typeof(ledger_steps) = 'array' AND jsonb_array_length(ledger_steps) > 0),
+    -- The codes are PARTY_REGISTRATION_BLOCKS in app/shared/src/api.ts.
+    registration_block TEXT CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
+        AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED'))),
 
     CHECK (num_nulls(review_decision, reviewed_by, reviewed_at) IN (0, 3)),
     CHECK ((review_decision IS NOT DISTINCT FROM 'APPROVED') = (approved_pools <> '[]')),
@@ -56,11 +59,6 @@ CREATE TABLE IF NOT EXISTS onboardings (
         AND (NOT issuance_unresolved OR (party_status IS NOT DISTINCT FROM 'CONFIRMED' AND ledger_steps IS NULL))
     )
 );
-
--- The codes are PARTY_REGISTRATION_BLOCKS in app/shared/src/api.ts.
-ALTER TABLE onboardings ADD COLUMN IF NOT EXISTS registration_block TEXT
-    CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
-        AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED')));
 
 CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
     ON onboardings ((coalesce(topology->>'partyId', party_challenge->>'partyId')))
@@ -102,6 +100,8 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     deferred_until TIMESTAMPTZ,
     deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
     settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
+    -- The failed checks for where Canton recorded the request since the last one that ran, which back off its next check.
+    record_check_failures INTEGER NOT NULL DEFAULT 0 CHECK (record_check_failures >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     deferred_until TIMESTAMPTZ,
     deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
     settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
+    record_check_failures INTEGER NOT NULL DEFAULT 0 CHECK (record_check_failures >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

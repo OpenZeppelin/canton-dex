@@ -266,8 +266,8 @@ export async function registerFundedTrader(
   amounts: { instrumentId: string; amount: string }[],
 ) {
   const { trader, wallet, partyId } = await registerVerifiedTrader(operator, poolId);
-  const funding = await trader.client.faucet.prepareClaim({ amounts });
-  await trader.client.faucet.submitClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
+  const funding = await trader.client.faucet.prepareSnapClaim({ amounts });
+  await trader.client.faucet.submitSnapClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
   return { ...trader, wallet, partyId };
 }
 

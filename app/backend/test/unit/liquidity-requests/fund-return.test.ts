@@ -10,7 +10,7 @@ import {
   saveRecordedRequest,
 } from '../../../src/liquidity-requests/store.js';
 import { returnUnsettledRequestFunds } from '../../../src/liquidity-requests/workflow.js';
-import { ensureSchema, type PoolRequestResult, type RequestRejection } from '../../../src/platform/database.js';
+import type { PoolRequestResult, RequestRejection } from '../../../src/platform/database.js';
 import { savePoolPause } from '../../../src/venue/store.js';
 import { saveWithdrawalPreparation } from '../../../src/withdrawals/store.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
@@ -54,7 +54,13 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     const store = createSettlementStore(kind);
     const pending = await store.findNextSettlement(app.db, 'pool');
     if (!pending) throw new Error('No recorded request to settle');
-    const attempt = { ...pending, poolId: 'pool', commandId: randomUUID(), operator: 'operator', beginOffset: 100 };
+    const attempt = {
+      requests: pending.requests,
+      poolId: 'pool',
+      commandId: randomUUID(),
+      operator: 'operator',
+      beginOffset: 100,
+    };
     await store.insertSettlement(app.db, attempt);
     return { store, attempt };
   }
@@ -109,6 +115,7 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     ['a deposit with altered terms', 'TermsInvalid', 'Terms'],
     ['a deposit whose trader runs the venue', 'TraderNotDistinct', 'Terms'],
     ['a deposit with a mismatched allocation', 'AllocationMismatch', 'Terms'],
+    ['a deposit skipped for a reason from a newer pool package', 'Unknown', 'Limit'],
   ] as const)('returns the funds of %s once', async (_label, reason, cancelReason) => {
     await seedCommittedRequest('deposit', { outcome: 'skipped', reason });
 
@@ -169,15 +176,6 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     await returnFunds('withdrawal');
     expect(ledger.returnRequestFunds).not.toHaveBeenCalled();
     await savePoolPause(app.db, { poolId: 'pool', paused: false });
-    await returnFunds('withdrawal');
-    expect(ledger.returnRequestFunds).toHaveBeenCalledOnce();
-  });
-
-  it('returns funds on a database that an older backend created without the pause table', async () => {
-    await seedCommittedRequest('withdrawal', { outcome: 'skipped', reason: 'BelowMinPayout' });
-    await sql`DROP TABLE paused_pools`.execute(app.db);
-
-    await ensureSchema(app.db);
     await returnFunds('withdrawal');
     expect(ledger.returnRequestFunds).toHaveBeenCalledOnce();
   });

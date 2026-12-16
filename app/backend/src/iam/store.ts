@@ -12,6 +12,13 @@ export async function findOrCreateAccount(
   subject: string,
   displayName: string | undefined,
 ): Promise<Account> {
+  const selectAccount = db
+    .selectFrom('accounts')
+    .select(['id', 'issuer', 'subject', 'display_name as displayName', 'role'])
+    .where('issuer', '=', issuer)
+    .where('subject', '=', subject);
+  const existing = await selectAccount.executeTakeFirst();
+  if (existing) return existing;
   await db
     .insertInto('accounts')
     .values({
@@ -23,12 +30,7 @@ export async function findOrCreateAccount(
     })
     .onConflict((conflict) => conflict.columns(['issuer', 'subject']).doNothing())
     .execute();
-  return db
-    .selectFrom('accounts')
-    .select(['id', 'issuer', 'subject', 'display_name as displayName', 'role'])
-    .where('issuer', '=', issuer)
-    .where('subject', '=', subject)
-    .executeTakeFirstOrThrow();
+  return selectAccount.executeTakeFirstOrThrow();
 }
 
 /** Reads the account's verified party, or null when it has none. The account must exist. */

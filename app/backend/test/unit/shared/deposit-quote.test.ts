@@ -74,8 +74,8 @@ it.each([
   ['a price below the minimum tick', {}, subQuantumPrice, 'invalid-pool'],
   ['a price above the maximum ratio', { side: 'base', amount: quantum }, oversizedPrice, 'invalid-pool'],
   ['an invalid token precision', {}, { baseDecimals: 11 }, 'invalid-pool'],
-  ['an excessive slippage', { slippageBps: 5001 }, {}, 'invalid-slippage'],
-  ['a partial basis point', { slippageBps: 0.1 }, {}, 'invalid-slippage'],
+  ['an excessive tolerance', { slippageBps: 5001 }, {}, 'invalid-tolerance'],
+  ['a partial basis point', { slippageBps: 0.1 }, {}, 'invalid-tolerance'],
 ] as const)('reports the cause for %s', (_label, changes, state, outcome) => {
   expect(calculateDepositQuote({ ...input, ...changes }, { ...pool, ...state })).toEqual({ outcome });
 });
@@ -90,5 +90,5 @@ it.each([
 ])('rejects a quote that %s', (_label, changes) => {
   expect(() => {
     verifyDepositLimits({ input, ...roundedAmounts, ...changes });
-  }).toThrow('does not preserve your amount and slippage');
+  }).toThrow('does not preserve your amount and tolerance');
 });

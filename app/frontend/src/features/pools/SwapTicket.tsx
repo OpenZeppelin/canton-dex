@@ -17,8 +17,9 @@ import {
 } from '@canton-dex/shared';
 import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { accountActivityHash, toError } from '../../app/helpers';
+import { accountActivityHash, parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
 import {
   DEFAULT_TOLERANCE_BPS,
@@ -27,15 +28,14 @@ import {
   formatReserve,
   formatShortId,
   formatTolerance,
-  parseSnapKeyIndex,
   swapReservesConflictMessage,
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
 } from './helpers';
-import { LocalTime } from './LocalTime';
-import { SnapKeyIndexField } from './SnapKeyIndexField';
+import { LocalTime } from '../../app/LocalTime';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { TolerancePicker } from './TolerancePicker';
-import { useSwapAuthorization } from './useSwapAuthorization';
+import { useSwapRequest } from './useSwapRequest';
 import { useTimeReached } from './useTimeReached';
 
 const DEFAULT_DEADLINE_MS = 600_000;
@@ -178,8 +178,8 @@ export function SwapTicket({
   const reservesByState = useRef(new Map<string, SwapReserves>());
   const editRequested = useRef(false);
   const reviewRef = useRef<SwapReview>(undefined);
-  const authorization = useSwapAuthorization(client, poolId);
-  const request = authorization.status;
+  const swapRequest = useSwapRequest(client, poolId);
+  const request = swapRequest.status;
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
 
@@ -315,7 +315,7 @@ export function SwapTicket({
     change();
     showReview(undefined);
     reviewAction.clearError();
-    authorization.reset();
+    swapRequest.reset();
   }
 
   function onNewSwap() {
@@ -337,7 +337,7 @@ export function SwapTicket({
             Check status asks Canton about this swap. When Canton confirms that the request expired without a swap, you
             can review a new one.
           </p>
-          <LoadingButton loading={authorization.pending} onClick={() => void authorization.checkStatus()}>
+          <LoadingButton loading={swapRequest.pending} onClick={() => void swapRequest.checkStatus()}>
             Check status
           </LoadingButton>
           {activityLink}
@@ -352,7 +352,7 @@ export function SwapTicket({
             </p>
             <details>
               <summary className="cursor-pointer">Request reference</summary>
-              <code className="break-all text-xs">{request.intent.requestId}</code>
+              <code className="break-all text-xs">{request.reference.requestId}</code>
             </details>
           </div>
           {activityLink}
@@ -402,35 +402,35 @@ export function SwapTicket({
               Authorizing locks {reviewed.amountIn} {tokens.tokenIn.symbol} until the venue settles the swap or returns
               the funds. After the settlement deadline, you can also withdraw them in Swap activity.
             </p>
-            {authorization.wallet === 'cip103' && (
+            {swapRequest.wallet === 'cip103' && (
               <p className="pool-caption">
                 When you authorize, your wallet’s participant receives these swap terms to prepare the transaction.
               </p>
             )}
-            {authorization.wallet === 'snap' && (
+            {swapRequest.wallet === 'snap' && (
               <>
                 <p className="pool-caption">
                   When you authorize, the venue receives these swap terms to prepare the transaction for your Snap.
                 </p>
-                <SnapKeyIndexField value={keyIndexText} disabled={authorization.pending} onChange={setKeyIndexText} />
+                <SnapKeyIndexField value={keyIndexText} disabled={swapRequest.pending} onChange={setKeyIndexText} />
               </>
             )}
-            {!authorization.wallet && (
-              <p className="pool-caption">Connect the wallet for your verified party to authorize.</p>
+            {!swapRequest.wallet && (
+              <ActionNotice>Connect the wallet for your verified party to authorize.</ActionNotice>
             )}
           </>
         )}
         <LoadingButton
           type="button"
-          loading={authorization.pending}
+          loading={swapRequest.pending}
           disabled={
             status !== 'current' ||
-            !authorization.canAuthorize ||
-            (authorization.wallet === 'snap' && keyIndex === undefined)
+            !swapRequest.canAuthorize ||
+            (swapRequest.wallet === 'snap' && keyIndex === undefined)
           }
           onClick={() => {
             if (getVenueTimeMs() >= authorizeByMs) return;
-            void authorization.authorize(
+            void swapRequest.authorize(
               {
                 direction: reviewed.direction,
                 amountIn: reviewed.amountIn,
@@ -449,7 +449,7 @@ export function SwapTicket({
         <Button
           type="button"
           variant="outline"
-          disabled={authorization.pending}
+          disabled={swapRequest.pending}
           onClick={() => {
             editRequested.current = true;
             editSwap(() => undefined);
@@ -591,7 +591,7 @@ export function SwapTicket({
       {panel}
       <ErrorBanner error={readError} title={swapSnapshotLoadErrorMessage} size="compact" onRetry={reload} />
       <ErrorBanner error={reviewAction.error} title="Could not review the swap" size="compact" />
-      <ErrorBanner error={authorization.error} title="Swap request failed" size="compact" />
+      <ErrorBanner error={swapRequest.error} title="Swap request failed" size="compact" />
     </>
   );
 }

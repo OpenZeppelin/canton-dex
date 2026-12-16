@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import { parseDecimal, requireObject, requireText } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import { getChoiceExercises, type Transaction } from '../canton/ledger.js';
-import type { RequestPollingServices } from '../liquidity-requests/request-polling.js';
+import type { PollingServices } from '../settlements/polling.js';
 import type { Db } from '../platform/database.js';
 import { loadPackages } from '../venue/packages.js';
 import { loadVenueDvv, operatorLedger } from '../venue/pools.js';
@@ -103,7 +103,7 @@ export type SwapHistory = Awaited<ReturnType<typeof loadSwapHistory>>;
 const runningScans = new WeakMap<Db, Promise<SwapHistory>>();
 
 /** Each application database has one venue DVV. Join its active scan unless the caller just observed a record time. */
-export async function reconcileSwapRequests(db: Db, fresh = false): Promise<SwapHistory> {
+export async function syncSwapHistory(db: Db, fresh = false): Promise<SwapHistory> {
   if (fresh) await runningScans.get(db)?.catch(() => undefined);
   const running = runningScans.get(db);
   if (running) return running;
@@ -116,7 +116,7 @@ const POLL_INTERVAL_MS = 1_000;
 const RETRY_INTERVAL_MS = 30_000;
 
 /** Polls the swap history every second, or every 30 seconds after a failure, until the returned stop resolves. */
-export function startSwapDiscovery({ db, log }: Pick<RequestPollingServices, 'db' | 'log'>) {
+export function startSwapDiscovery({ db, log }: Pick<PollingServices, 'db' | 'log'>) {
   const onError = (err: unknown) => {
     log.error({ err }, 'Swap reconciliation failed');
   };
@@ -125,7 +125,7 @@ export function startSwapDiscovery({ db, log }: Pick<RequestPollingServices, 'db
   async function poll() {
     let delayMs = POLL_INTERVAL_MS;
     try {
-      await reconcileSwapRequests(db);
+      await syncSwapHistory(db);
     } catch (error) {
       onError(error);
       delayMs = RETRY_INTERVAL_MS;

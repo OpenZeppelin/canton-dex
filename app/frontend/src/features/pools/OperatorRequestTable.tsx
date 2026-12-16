@@ -1,19 +1,19 @@
 import type { LiquidityRequestSummary, PoolSummary, RequestOptions } from '@canton-dex/client';
 import { LiquidityRequestListQuery } from '@canton-dex/shared';
 import {
-  Button,
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   DataTable,
-  Input,
-  Label,
   type DataTableColumn,
 } from '@openzeppelin/ui-components';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { ErrorBanner } from '../../app/async';
+import { formatCount } from '../../app/helpers';
+import { LocalTime } from '../../app/LocalTime';
 import { formatShortId, truncateMiddle, type RequestIdentity } from './helpers';
+import { LoadMoreButton, RequestListToolbar } from './RequestListToolbar';
 import { useRequestPages } from './useRequestPages';
 
 /**
@@ -37,9 +37,8 @@ export function OperatorRequestTable<T extends Pick<LiquidityRequestSummary, 'po
   renderActions?: (request: T, pool: PoolSummary | undefined) => ReactNode;
 }) {
   const titleId = useId();
-  const searchId = useId();
-  const [searchInput, setSearchInput] = useState('');
-  const { results, search, pending, failure, loadPage } = useRequestPages(listPage);
+  const pages = useRequestPages(listPage, (request) => getRequestIdentity(request).key);
+  const { results, search, pending, failure } = pages;
   const poolsById = new Map(results?.pools.map((pool) => [pool.poolId, pool]));
   const findPool = (poolId: string) => poolsById.get(poolId);
   const subject = title.toLowerCase();
@@ -53,50 +52,21 @@ export function OperatorRequestTable<T extends Pick<LiquidityRequestSummary, 'po
           </h1>
           {results && (
             <CardDescription className="mt-0.5 text-xs" aria-live="polite" aria-atomic="true">
-              {String(results.items.length)} {results.items.length === 1 ? 'request' : 'requests'} loaded
+              {formatCount(results.items.length, 'request')} loaded
             </CardDescription>
           )}
         </div>
-        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-          <form
-            role="search"
-            aria-label={title}
-            className="flex min-w-0 flex-1 gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void loadPage(searchInput.trim());
-            }}
-          >
-            <Label className="sr-only" htmlFor={searchId}>
-              Search requests
-            </Label>
-            <Input
-              id={searchId}
-              type="search"
-              placeholder="Search requests"
-              className="h-9 w-full min-w-0 text-sm sm:w-56"
-              maxLength={LiquidityRequestListQuery.properties.search.maxLength}
-              value={searchInput}
-              onChange={(event) => {
-                setSearchInput(event.target.value);
-              }}
-            />
-            <Button type="submit" variant="secondary" disabled={pending}>
-              Search
-            </Button>
-          </form>
-          <Button type="button" variant="outline" disabled={pending} onClick={() => void loadPage(search)}>
-            Refresh
-          </Button>
-        </div>
+        <RequestListToolbar
+          pages={pages}
+          label={title}
+          searchLabel="Search requests"
+          placeholder="Search requests"
+          maxLength={LiquidityRequestListQuery.properties.search.maxLength}
+        />
       </CardHeader>
       {failure && (
         <CardContent>
-          <ErrorBanner
-            error={failure.error}
-            title={`Could not load ${subject}`}
-            onRetry={() => void loadPage(search, failure.retryCursor)}
-          />
+          <ErrorBanner error={failure.error} title={`Could not load ${subject}`} onRetry={() => void pages.retry()} />
         </CardContent>
       )}
       {pending && !results && <CardContent role="status">Loading {subject}…</CardContent>}
@@ -133,7 +103,7 @@ export function OperatorRequestTable<T extends Pick<LiquidityRequestSummary, 'po
               id: 'created',
               header: 'Created',
               cellClassName: 'tabular-nums whitespace-nowrap text-xs',
-              cell: ({ createdAt }) => <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>,
+              cell: ({ createdAt }) => <LocalTime time={createdAt} />,
             },
             ...(renderActions
               ? [
@@ -150,14 +120,7 @@ export function OperatorRequestTable<T extends Pick<LiquidityRequestSummary, 'po
       )}
       {results?.nextCursor && (
         <CardContent className="flex justify-center border-t px-5 py-3">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={pending}
-            onClick={() => void loadPage(search, results.nextCursor)}
-          >
-            Load more
-          </Button>
+          <LoadMoreButton pages={pages} />
         </CardContent>
       )}
     </Card>

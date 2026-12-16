@@ -12,7 +12,7 @@ import type { ExternalParties } from '../onboarding/external-parties.js';
 import { registerOnboardingRoutes } from '../onboarding/route.js';
 import { registerPositionRoutes } from '../positions/route.js';
 import { registerSwapRoutes } from '../swaps/route.js';
-import { registerWithdrawalRoutes } from '../withdrawals/route.js';
+import { registerWithdrawalRequestRoutes } from '../withdrawals/route.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import { registerVenueRoutes } from '../venue/route.js';
 import type { Db } from './database.js';
@@ -61,6 +61,11 @@ export async function createApp({
     findOrCreateAccount: (tokenIssuer, subject, displayName) =>
       findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
+  // A response for a caller carries that account's data, which no cache may keep.
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (request.caller) reply.header('Cache-Control', 'no-store');
+    return payload;
+  });
   registerIamRoutes(app, db);
   registerVenueRoutes(app, { db, loadOperatorPools, listTraderPools });
   registerDepositRequestRoutes(app, { db, loadOperatorPools, listTraderPools });
@@ -68,6 +73,6 @@ export async function createApp({
   registerFaucetRoutes(app, { db, ledger: faucet });
   registerPositionRoutes(app, { db, ledger: faucet, listTraderPools });
   registerSwapRoutes(app, { db, loadOperatorPools });
-  registerWithdrawalRoutes(app, { db, loadOperatorPools, listTraderPools });
+  registerWithdrawalRequestRoutes(app, { db, loadOperatorPools, listTraderPools });
   return app;
 }

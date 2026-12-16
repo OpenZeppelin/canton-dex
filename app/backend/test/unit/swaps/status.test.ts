@@ -16,7 +16,7 @@ describe.skipIf(!hasDatabase)('CIP-0103 swap status', () => {
     const status = (query = deadline) => app.request(subject, 'GET', path + query);
     const clock = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(true);
     const history = { dvv: 'dvv-' + subject, endOffset: 10 };
-    const scan = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(history);
+    const scan = vi.spyOn(discovery, 'syncSwapHistory').mockResolvedValue(history);
     return { partyId, terms, status, clock, scan, history };
   }
 

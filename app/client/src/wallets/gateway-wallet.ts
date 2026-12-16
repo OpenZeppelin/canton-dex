@@ -9,7 +9,7 @@ import {
   listAllocatedAccounts,
   createLedgerReader,
   createPingCommands,
-  createPingReply,
+  createApprovalReply,
   sessionExpiredMessage,
   waitForWalletReply,
   sendWalletRequest,
@@ -108,8 +108,8 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
   let receiveToken: ((token: string) => void) | undefined;
   let lastOutcome: Pick<TxChangedEvent, 'commandId' | 'status'> | undefined;
   let approval:
-    | (ReturnType<typeof createPingReply> & {
-        preparationId: string;
+    | (ReturnType<typeof createApprovalReply> & {
+        commandId: string;
         url: Promise<URL> | undefined;
         missedEvents: boolean;
       })
@@ -140,7 +140,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
     const { commandId, status } = transaction;
     if (
       (status === 'executed' || status === 'failed') &&
-      (approval?.preparationId === commandId || loadWalletSession(formatApprovalKey(commandId)) === 'pending')
+      (approval?.commandId === commandId || loadWalletSession(formatApprovalKey(commandId)) === 'pending')
     ) {
       recordOutcome(commandId, status);
     }
@@ -398,21 +398,21 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
     },
     async approveTransaction(transaction, onLateFailure, resuming) {
       if (!sessionToken) throw new Error(notConnectedMessage);
-      const preparationId = transaction.commandId;
-      const key = formatApprovalKey(preparationId);
-      const priorOutcome = lastOutcome?.commandId === preparationId ? lastOutcome.status : undefined;
+      const commandId = transaction.commandId;
+      const key = formatApprovalKey(commandId);
+      const priorOutcome = lastOutcome?.commandId === commandId ? lastOutcome.status : undefined;
       if (priorOutcome === 'executed' || loadWalletSession(key) === 'executed') return;
       await prompt<undefined>(async (win, signal, reply) => {
-        const listener = createPingReply(preparationId, signal, reply, clearApproval, onLateFailure);
+        const listener = createApprovalReply(commandId, signal, reply, clearApproval, onLateFailure);
         // UPGRADE(wallet-gateway 1.15): every prepare allocates a new transaction ID, even with the same command ID.
-        if (approval?.preparationId === preparationId) {
+        if (approval?.commandId === commandId) {
           Object.assign(approval, listener);
           if (approval.missedEvents) {
             throw new Error('The Gateway did not report an outcome. ' + activityHelpMessage);
           }
         } else {
           approval = {
-            preparationId,
+            commandId,
             url: undefined,
             ...listener,
             missedEvents: stream?.readyState !== EventSource.OPEN,
@@ -438,7 +438,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
         const target = await pending.url.catch((error: unknown) => {
           if (isUserRejection(error)) {
             if (approval === pending) {
-              recordOutcome(preparationId, 'failed');
+              recordOutcome(commandId, 'failed');
               pending.fail(toJsonRpcError(error));
             }
             throw error;

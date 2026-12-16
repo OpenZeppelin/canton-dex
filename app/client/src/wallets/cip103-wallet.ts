@@ -206,55 +206,54 @@ async function approveCip103Request(
     disclosedContracts: command.disclosedContracts,
     commands: [exercise],
   };
-  if (onLateFailure) await wallet.approveTransaction(transaction, onLateFailure);
-  else await wallet.approveTransaction(transaction);
+  await wallet.approveTransaction(transaction, onLateFailure);
 }
 
-/** Approves the reviewed deposit with one unlocked holding of each pool token that the wallet selects. */
-export async function approveCip103Deposit(
+/** A deposit or withdrawal the venue prepared, with the quote the trader reviewed. */
+export type ReviewedLiquidityRequest =
+  | { kind: 'deposit'; preparation: DepositPreparation; reviewed: DepositQuote }
+  | { kind: 'withdrawal'; preparation: WithdrawalPreparation; reviewed: WithdrawalQuote };
+
+/**
+ * Approves the reviewed request with holdings the wallet selects: one unlocked holding of each pool token for a deposit,
+ * one unlocked LP holding that covers the amount for a withdrawal.
+ */
+export async function approveCip103LiquidityRequest(
   wallet: Cip103Wallet,
-  preparation: DepositPreparation,
-  reviewed: DepositQuote,
+  request: ReviewedLiquidityRequest,
   partyId: string,
   onBeforeApproval: () => void,
+  onLateFailure?: (reason: Error) => void,
 ) {
-  if (preparation.wallet !== 'cip103') throw new Error('Use the Snap wallet for this deposit.');
-  const { command, requestId, instruments } = preparation;
-  verifyDepositCommand(preparation, reviewed, partyId);
-  const terms = toDepositTerms(requestId, reviewed);
-  await approveCip103Request(
-    wallet,
-    { requestId, command, partyId, poolId: reviewed.input.poolId },
-    (holdings) => {
-      const selection = selectDepositHoldings(holdings, partyId, instruments, terms);
+  if (request.preparation.wallet !== 'cip103') throw new Error(`Use the Snap wallet for this ${request.kind}.`);
+  const { command, requestId } = request.preparation;
+  let createExercise: (holdings: readonly HoldingCandidate[]) => LiquidityExercise;
+  if (request.kind === 'deposit') {
+    const { preparation, reviewed } = request;
+    verifyDepositCommand(preparation, reviewed, partyId);
+    const terms = toDepositTerms(requestId, reviewed);
+    createExercise = (holdings) => {
+      const selection = selectDepositHoldings(holdings, partyId, preparation.instruments, terms);
       if (selection.outcome === 'missing') throw createHoldingMissingError(selection.amount, selection.instrumentId);
       return createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, terms, selection.holdings);
-    },
-    onBeforeApproval,
-  );
-}
-
-/** Approves the reviewed withdrawal with one unlocked LP holding that covers the amount, which the wallet selects. */
-export async function approveCip103Withdrawal(
-  wallet: Cip103Wallet,
-  preparation: WithdrawalPreparation,
-  reviewed: WithdrawalQuote,
-  partyId: string,
-  onBeforeApproval: () => void,
-) {
-  if (preparation.wallet !== 'cip103') throw new Error('Use the Snap wallet for this withdrawal.');
-  const { command, requestId, lpInstrument } = preparation;
-  verifyWithdrawalCommand(preparation, reviewed, partyId);
-  const terms = toWithdrawalTerms(requestId, reviewed);
+    };
+  } else {
+    const { preparation, reviewed } = request;
+    verifyWithdrawalCommand(preparation, reviewed, partyId);
+    const terms = toWithdrawalTerms(requestId, reviewed);
+    createExercise = (holdings) => {
+      const lpHoldingCid = findHolding(holdings, partyId, preparation.lpInstrument, terms.lpAmount);
+      if (!lpHoldingCid) throw createHoldingMissingError(terms.lpAmount, preparation.lpInstrument.id);
+      return createLiquidityExercise(command, REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE, terms, { lpHoldingCid });
+    };
+  }
+  const poolId = request.reviewed.input.poolId;
   await approveCip103Request(
     wallet,
-    { requestId, command, partyId, poolId: reviewed.input.poolId },
-    (holdings) => {
-      const lpHoldingCid = findHolding(holdings, partyId, lpInstrument, terms.lpAmount);
-      if (!lpHoldingCid) throw createHoldingMissingError(terms.lpAmount, lpInstrument.id);
-      return createLiquidityExercise(command, REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE, terms, { lpHoldingCid });
-    },
+    { requestId, command, partyId, poolId },
+    createExercise,
     onBeforeApproval,
+    onLateFailure,
   );
 }
 
@@ -388,7 +387,7 @@ export class WalletNotifications {
 }
 
 /** Both wallet transports emit txChanged for all transactions, including intermediate states. */
-export function createPingReply(
+export function createApprovalReply(
   commandId: string,
   signal: AbortSignal,
   { resolve, reject }: WalletReply<undefined>,

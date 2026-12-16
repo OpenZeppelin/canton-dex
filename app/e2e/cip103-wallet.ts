@@ -174,7 +174,7 @@ const createHoldingMissingError = (instrumentId: string) =>
 
 /** Claims test tokens through a wallet grant the operator issues for the trader's party. */
 export async function claimCip103Grant(trader: Cip103Trader, request: FaucetRequest) {
-  const grant = await trader.client.faucet.prepareWalletGrant(request);
+  const grant = await trader.client.faucet.prepareCip103Grant(request);
   await submitAsCip103Wallet(trader, {
     commandId: grant.grantId,
     partyId: grant.partyId,

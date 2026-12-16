@@ -12,11 +12,23 @@ import {
 } from '../../test/wallets';
 import { Faucet } from './Faucet';
 
-it('recovers the signed claim from its receipt when the submission response is lost', async () => {
+const amounts = [{ instrumentId: 'BASE', amount: '10' }];
+
+it.each([
+  [
+    'recovers the signed claim from its receipt',
+    () => Promise.resolve({ grantId: 'grant', amounts }),
+    /Claim confirmed.*10 BASE/,
+  ],
+  [
+    'keeps its error when the receipt check fails too',
+    () => Promise.reject(new Error('Receipt unavailable')),
+    'Lost response',
+  ],
+])('%s when the submission response is lost', async (_case, loadReceipt, shown) => {
   const client = clientForTest();
   vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(createOnboardingIn('COMPLETED'));
   const instrument = { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' };
-  const amounts = [{ instrumentId: 'BASE', amount: '10' }];
   const prepared = {
     grantId: 'grant',
     amounts,
@@ -26,9 +38,9 @@ it('recovers the signed claim from its receipt when the submission response is l
   };
   vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([instrument]);
   vi.spyOn(client.faucet, 'listBalances').mockResolvedValue([]);
-  const prepare = vi.spyOn(client.faucet, 'prepareClaim').mockResolvedValue(prepared);
-  const submit = vi.spyOn(client.faucet, 'submitClaim').mockRejectedValue(new Error('Lost response'));
-  const loadClaim = vi.spyOn(client.faucet, 'loadClaim').mockResolvedValue({ grantId: 'grant', amounts });
+  const prepare = vi.spyOn(client.faucet, 'prepareSnapClaim').mockResolvedValue(prepared);
+  const submit = vi.spyOn(client.faucet, 'submitSnapClaim').mockRejectedValue(new Error('Lost response'));
+  const findClaim = vi.spyOn(client.faucet, 'findClaim').mockImplementation(loadReceipt);
   const signClaim = vi
     .fn<SnapWallet['signClaim']>()
     .mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
@@ -52,11 +64,11 @@ it('recovers the signed claim from its receipt when the submission response is l
   await screen.findByRole('heading', { name: 'Review claim' });
   expect(prepare).toHaveBeenCalledExactlyOnceWith({ amounts });
   await clickButton('Sign and claim');
-  await screen.findByText(/Claim confirmed.*10 BASE/);
+  await screen.findByText(shown);
   // The wallet receives the prepared transaction, so it can check the claim before it signs.
   expect(signClaim).toHaveBeenCalledExactlyOnceWith(prepared, expect.any(String), 0);
   expect(submit).toHaveBeenCalledExactlyOnceWith({ grantId: 'grant', signature: 'signed' });
-  expect(loadClaim).toHaveBeenCalledExactlyOnceWith('grant');
+  expect(findClaim).toHaveBeenCalledExactlyOnceWith('grant');
 });
 
 it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the approval returns', async (outcome) => {
@@ -68,7 +80,6 @@ it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the
   vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([
     { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' },
   ]);
-  const amounts = [{ instrumentId: 'BASE', amount: '10' }];
   const registry = { templateId: 'rules', contractId: 'registry', createdEventBlob: 'blob' };
   const grant = {
     amounts,
@@ -79,9 +90,9 @@ it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the
     synchronizerId: 'sync',
     registry,
   };
-  vi.spyOn(client.faucet, 'prepareWalletGrant').mockResolvedValue(grant);
-  const loadClaim = vi
-    .spyOn(client.faucet, 'loadClaim')
+  vi.spyOn(client.faucet, 'prepareCip103Grant').mockResolvedValue(grant);
+  const findClaim = vi
+    .spyOn(client.faucet, 'findClaim')
     .mockResolvedValueOnce(null)
     .mockResolvedValue({ grantId: grant.grantId, amounts });
   const cip103Wallet = createCip103WalletForTest({
@@ -127,6 +138,6 @@ it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the
   }
   await clickButton('Check claim receipt');
   await screen.findByText(/Claim confirmed.*10 BASE/);
-  expect(loadClaim).toHaveBeenCalledTimes(2);
+  expect(findClaim).toHaveBeenCalledTimes(2);
   expect(approveTransaction).toHaveBeenCalledOnce();
 });

@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import * as canton from '../../../src/canton/ledger.js';
 import * as faucet from '../../../src/faucet/packages.js';
 import type { Caller } from '../../../src/iam/authentication.js';
+import * as ledgerUser from '../../../src/iam/ledger-user.js';
 import * as accounts from '../../../src/iam/store.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import { AccessDenied } from '../../../src/platform/errors.js';
@@ -227,6 +228,14 @@ describe('operator pools', () => {
     expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, pool, config, venueTemplates.state]);
   });
 
+  it('lists a pool once when the operator holds two delegations', async () => {
+    const { listContracts, list } = mockDelegation('active');
+    const contracts = await catalogue.operatorLedger.listContracts('dvv', []);
+    const second = createContract(venueTemplates.delegation.id, 'second', { dvv: 'dvv', venueOperator: 'operator' });
+    listContracts.mockResolvedValueOnce([...contracts, second]);
+    expect(await list()).toEqual({ outcome: 'delegated', pools: [bitcoinPool] });
+  });
+
   it.each([
     ['no DVV', ['operator']],
     ['two DVVs', ['dvv', 'other-dvv']],
@@ -285,7 +294,8 @@ describe('trader pools', () => {
     vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue(venueTemplates);
     vi.spyOn(catalogue.operatorLedger, 'loadPrimaryParty').mockResolvedValue('operator');
     const listContracts = vi.spyOn(catalogue.operatorLedger, 'listContracts');
-    return { loadAccountParty, rights, listContracts };
+    const findPartyReader = vi.spyOn(ledgerUser, 'findPartyReader').mockResolvedValue(undefined);
+    return { loadAccountParty, rights, listContracts, findPartyReader };
   }
 
   it.each([
@@ -330,6 +340,19 @@ describe('trader pools', () => {
       expect(loadAccountParty).toHaveBeenCalledExactlyOnceWith(db, trader.account.id);
     },
   );
+
+  it('reads the grants as the trader’s party when the trader’s user can read as it', async () => {
+    const { listContracts, findPartyReader } = mockTraderCatalogue('trader-party');
+    const reader = { get: () => Promise.resolve({ offset: 9 }) } as unknown as canton.LedgerApi;
+    findPartyReader.mockResolvedValue(reader);
+    listContracts.mockResolvedValueOnce([...pools, goldState, bitcoinState]);
+    // The party filter also returns the party's grants of other venues.
+    const grants = vi.spyOn(canton, 'listActiveContracts').mockResolvedValue([activeGrant, ...otherGrants.slice(1, 2)]);
+    expect(await catalogue.listTraderPools(createUnusedDatabase(), trader)).toEqual([bitcoinPool, goldPool]);
+    expect(findPartyReader).toHaveBeenCalledExactlyOnceWith(trader, 'trader-party');
+    expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [pool, state]);
+    expect(grants).toHaveBeenCalledExactlyOnceWith(reader, 'trader-party', [access], 9);
+  });
 
   it('reports an unavailable catalogue when the service loses operator rights', async () => {
     const { rights, listContracts } = mockTraderCatalogue('trader-party');

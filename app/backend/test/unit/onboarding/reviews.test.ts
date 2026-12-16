@@ -194,6 +194,9 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
       });
       expect(prepare.statusCode).toBe(409);
       expect(prepare.json()).toMatchObject({ detail: 'The venue must approve this application first' });
+      const walletUser = await request('rejected-flow-trader', 'POST', '/v1/onboardings/mine/wallet-user');
+      expect(walletUser.statusCode).toBe(409);
+      expect(walletUser.json()).toMatchObject({ detail: 'The venue must approve this application first' });
       expect(t.parties.enableUser).not.toHaveBeenCalled();
       expect((await request('rejected-flow-trader', 'POST', '/v1/onboardings', t.application)).statusCode).toBe(409);
     });

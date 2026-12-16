@@ -6,7 +6,7 @@ import {
   depositSettlementLedger,
   dryRunDeposit,
 } from '../../../src/deposits/settlement-ledger.js';
-import { CANCEL_REQUEST_CHOICE } from '../../../src/liquidity-requests/settlement-ledger.js';
+import { CANCEL_REQUEST_CHOICE } from '../../../src/settlements/settlement-ledger.js';
 import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/store.js';
 import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
 import * as canton from '../../../src/canton/ledger.js';
@@ -114,6 +114,12 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
 it.each([
   ['settled', settled, 'successor', settledRequest],
   ['skipped', skipped, batch.stateCid, { outcome: 'skipped', reason: 'BelowMinLpOut' }],
+  [
+    'skipped for a newer reason',
+    { ...skipped, outcomes: [{ tag: 'Skipped', value: { reason: 'Later' } }] },
+    batch.stateCid,
+    { outcome: 'skipped', reason: 'Unknown' },
+  ],
 ])('reads a %s deposit outcome from an exercise without created events', async (_label, result, stateCid, expected) => {
   const post = mockSettlementHistory(result);
   await expect(depositSettlementLedger.findSettlement(attempt)).resolves.toEqual({
@@ -251,6 +257,15 @@ it('preserves the submit error when it finds no visible archive', async () => {
   const rejection = new Error('Submit failed');
   submit.mockRejectedValue(rejection);
   await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toBe(rejection);
+});
+
+it('keeps the submit error and the lookup error when the grant lookup fails too', async () => {
+  const lookupError = new Error('Lookup failed');
+  const submitError = new Error('Submit failed');
+  mockSettlementVenue([], lookupError).mockRejectedValue(submitError);
+  await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toMatchObject({
+    errors: [submitError, lookupError],
+  });
 });
 
 describe('an archived allocation', () => {

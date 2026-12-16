@@ -11,17 +11,13 @@ import {
 import { findActiveContractEvent } from '../canton/ledger.js';
 import { computeSigningIdentity } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
-import {
-  getFactoryCids,
-  requestLedger,
-  type RequestPool,
-  type SigningParty,
-} from '../liquidity-requests/request-ledger.js';
+import { requestLedger, type RequestPool } from '../liquidity-requests/request-ledger.js';
+import type { VerifiedParty } from '../onboarding/workflow.js';
 import { loadEffectiveParty, verifySignedHash } from '../onboarding/party-topology.js';
 import { contractDarPath } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import { maximumTtlMissingMessage, minDeadlineMs, parseMaximumTtlMs } from '../venue/helpers.js';
-import { loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
+import { getFactoryCids, loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 
 export { maximumTtlMissingMessage };
 
@@ -53,7 +49,7 @@ export async function loadSwapDeadlineRange(pool: RequestPool) {
   return (await loadSwapFactories(pool, false)).range;
 }
 
-export async function loadSwapSigningInputs(party: SigningParty, pool: RequestPool) {
+export async function loadSwapSigningInputs(party: VerifiedParty, pool: RequestPool) {
   const { range, events } = await loadSwapFactories(pool, true);
   const command: api.LiquidityWalletCommand = {
     partyId: party.partyId,

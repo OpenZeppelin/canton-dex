@@ -27,14 +27,14 @@ it('adds a faucet claim to the open activity list when the trader sends it, with
     { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' },
   ]);
   client.faucet.listBalances.mockResolvedValue([]);
-  client.faucet.prepareClaim.mockResolvedValue({
+  client.faucet.prepareSnapClaim.mockResolvedValue({
     grantId: 'grant-1',
     amounts,
     preparedTransaction: 'prepared-transaction',
     hash: 'hash',
     expiresAt: new Date(Date.now() + 45_000).toISOString(),
   });
-  client.faucet.submitClaim.mockResolvedValue({ grantId: 'grant-1', amounts });
+  client.faucet.submitSnapClaim.mockResolvedValue({ grantId: 'grant-1', amounts });
   client.faucet.listClaims.mockResolvedValue([{ grantId: 'grant-1', amounts }]);
   const wallet = createSnapWalletForTest();
   wallet.signClaim.mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
@@ -48,6 +48,43 @@ it('adds a faucet claim to the open activity list when the trader sends it, with
   await clickButton('Sign and claim');
   const row = within(await screen.findByRole('group', { name: 'Faucet claim grant-1' }));
   expect(await row.findByText('Claimed 10 BASE')).toBeDefined();
+});
+
+it.each([
+  ['queued', { outcome: 'queued' }, 'Queued', true],
+  [
+    'deferred',
+    { outcome: 'deferred', cause: 'Limit', deferrals: 1, retryAt: '2026-12-09T12:00:00Z' },
+    'Deferred (Limit), 1 of 3',
+    true,
+  ],
+  [
+    'settled',
+    { outcome: 'settled', baseAmount: '1', quoteAmount: '2', lpAmount: '3', settledAt: '2026-12-09T12:00:00Z' },
+    'Settled',
+    false,
+  ],
+  [
+    'returning its funds',
+    { outcome: 'not-settled', reason: 'Limit', cause: 'BelowMinLpOut', funds: 'returning' },
+    'Not settled (BelowMinLpOut), funds returning',
+    true,
+  ],
+  [
+    'not settled',
+    { outcome: 'not-settled', reason: 'Limit', cause: 'BelowMinLpOut', funds: 'returned' },
+    'Not settled (BelowMinLpOut), funds returned',
+    false,
+  ],
+] as const)('shows the result of a recorded deposit %s', async (_case, result, text, recheck) => {
+  saveActivityReference('trader', { kind: 'deposit', id: 'request-1' });
+  const client = clientForTest();
+  client.depositRequests.reconcileDeposit.mockResolvedValue({ outcome: 'confirmed', requestId: 'request-1', result });
+  renderActivity(client);
+  await selectTab('Deposits');
+  const row = within(await screen.findByRole('group', { name: 'Deposit request request-1' }));
+  expect(await row.findByText(text)).toBeDefined();
+  expect(row.queryByRole('button', { name: 'Check again' }) !== null).toBe(recheck);
 });
 
 it('reads one page of claim receipts per request and retries a failed page', async () => {
