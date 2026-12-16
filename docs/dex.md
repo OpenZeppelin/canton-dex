@@ -675,8 +675,8 @@ a liquidity party of its own, both seed amounts and an LP receipt in
 allocations naming `dvv` as executor, at the price it chooses and at or
 above a venue minimum; `dvv`'s acceptance settles the seed in the same
 transaction that creates the pool, so no empty pool ever exists and no
-configured initial ratio exists. Rejection returns the seed at once; a
-withdrawn or lapsed proposal's seed returns after its deadline.
+configured initial ratio exists. A rejected, withdrawn or lapsed proposal's
+seed returns after its deadline.
 
 Liquidity provision will reuse the swap's allocation lifecycle, with the
 LP-token mint riding the same settlement as a normal transfer leg:
