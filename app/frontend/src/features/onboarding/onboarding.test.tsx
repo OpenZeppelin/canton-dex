@@ -214,7 +214,7 @@ it('offers the wallet picker after a party choice and keeps the approval visible
   renderTrader(client, undefined, true);
   await screen.findByRole('button', { name: 'Create a new party' });
   const findOption = (name: string) => screen.queryByRole<HTMLButtonElement>('button', { name });
-  const cip103 = 'Connect Canton wallet (CIP-0103)';
+  const cip103 = 'Connect CIP-0103 wallet';
   const snap = 'Connect MetaMask + Canton Snap';
   expect(findOption(cip103)).toBeNull();
   expect(findOption(snap)).toBeNull();
@@ -237,9 +237,9 @@ it('offers the wallet picker after a party choice and keeps the approval visible
   expect(findOption(cip103)?.getAttribute('aria-disabled')).toBe('true');
   expect(screen.getByText('Continue in your wallet to connect.')).toBeDefined();
   act(() => {
-    wizard.setSnapshot({ busy: false, error: 'Allow popups to choose a Canton wallet.' });
+    wizard.setSnapshot({ busy: false, error: 'Allow popups to choose a CIP-0103 wallet.' });
   });
-  await screen.findByText('Allow popups to choose a Canton wallet.');
+  await screen.findByText('Allow popups to choose a CIP-0103 wallet.');
   await clickButton('Back');
   expect(wizard.goBack).toHaveBeenCalledOnce();
   act(() => {
@@ -345,7 +345,7 @@ it('lets the trader choose another party during a proof check and focuses the wa
     });
   });
   await screen.findByRole('heading', { name: 'Choose a wallet' });
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Connect Canton wallet (CIP-0103)' }));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Connect CIP-0103 wallet' }));
   expect(screen.queryByText(partyId)).toBeNull();
   expect(screen.getByText('2 pools approved.')).toBeDefined();
 });
@@ -403,9 +403,7 @@ it('describes an unavailable Snap option and still offers the Canton picker', as
     description: /registration conflicts.*Choose a CIP-0103 wallet/,
   });
   expect(snap.disabled).toBe(true);
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect Canton wallet (CIP-0103)' }).disabled).toBe(
-    false,
-  );
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect CIP-0103 wallet' }).disabled).toBe(false);
 });
 
 it('registers the approved party and resumes confirmation without another wallet signature', async () => {

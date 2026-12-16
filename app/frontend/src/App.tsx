@@ -166,12 +166,14 @@ function TraderWorkspace({
   );
 }
 
+const operatorSections = ['Onboarding', 'Pools', 'Deposit requests', 'Withdrawal requests', 'Swap requests'] as const;
+
 function OperatorWorkspace({ client }: { client: DexClient }) {
-  const [section, setSection] = useState('Onboarding');
+  const [section, setSection] = useState<(typeof operatorSections)[number]>('Onboarding');
   return (
     <>
       <nav aria-label="Operator" className="flex flex-wrap gap-2">
-        {['Onboarding', 'Pools', 'Deposit requests', 'Withdrawal requests', 'Swap requests'].map((label) => (
+        {operatorSections.map((label) => (
           <Button
             key={label}
             type="button"

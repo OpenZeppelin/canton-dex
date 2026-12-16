@@ -131,7 +131,7 @@ describe.concurrent('Run settlements', () => {
       await expect(operator.client.admin.pausePool(pool.poolId)).resolves.toEqual(paused);
       await expect(operator.client.admin.pausePool(pool.poolId)).resolves.toEqual(paused);
       await expectProblem(() => operator.client.admin.pausePool(randomUUID()), 404);
-      await expectProblem(() => quoteDeposit(first, pool, '0.01'), 409);
+      await expectProblem(() => quoteDeposit(first, pool, '0.01'), 409, 'POOL_PAUSED');
       const firstDeposit = await submitFirst();
       const requests = [firstDeposit, await submitWithdrawal(), await submitLast()];
 

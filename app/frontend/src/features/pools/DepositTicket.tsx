@@ -1,27 +1,18 @@
 import type { DepositPreparation, DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
-import { approveCip103Deposit, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
-import { isLiquidityBps, isPositiveDecimal, isQuantized, MAX_LIQUIDITY_BPS } from '@canton-dex/shared';
-import {
-  Button,
-  Input,
-  Label,
-  LoadingButton,
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@openzeppelin/ui-components';
+import { approveCip103LiquidityRequest } from '@canton-dex/client/wallets';
+import { isPositiveDecimal, isQuantized } from '@canton-dex/shared';
+import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
-import { toError } from '../../app/helpers';
-import { focusShownElement } from './helpers';
-import { LocalTime } from './LocalTime';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { parseSnapKeyIndex, toError } from '../../app/helpers';
+import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatTolerance } from './helpers';
+import { LocalTime } from '../../app/LocalTime';
 import { RequestResult } from './RequestResult';
+import { TolerancePicker } from './TolerancePicker';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
 
-const defaultSlippageBps = '50';
 const quoteDelayMs = 300;
-const formatSlippage = (bps: number) => `${String(bps)} bps (${String(bps / 100)}%)`;
 
 function createDepositFlow({ depositRequests }: DexClient): LiquidityRequestFlow<DepositQuote, DepositPreparation> {
   return {
@@ -29,7 +20,8 @@ function createDepositFlow({ depositRequests }: DexClient): LiquidityRequestFlow
     prepare: depositRequests.prepareDeposit,
     signSnap: (wallet, ...signing) => wallet.signDeposit(...signing),
     submit: depositRequests.submitDeposit,
-    approveCip103: (...approval) => approveCip103Deposit(...approval),
+    approveCip103: (wallet, preparation, reviewed, ...liquidityRequest) =>
+      approveCip103LiquidityRequest(wallet, { kind: 'deposit', preparation, reviewed }, ...liquidityRequest),
     reconcile: depositRequests.reconcileDeposit,
     requoteCodes: ['DEPOSIT_REJECTED', 'DEPOSIT_QUOTE_CHANGED'],
   };
@@ -54,26 +46,27 @@ export function DepositTicket({
   const heading = useRef<HTMLHeadingElement>(null);
   const { poolId, baseSymbol, quoteSymbol, baseDecimals, quoteDecimals } = pool;
   const [input, setInput] = useState<{ side: DepositQuoteInput['side']; amount: string }>({ side: 'base', amount: '' });
-  const [slippage, setSlippage] = useState(defaultSlippageBps);
+  const [toleranceBps, setToleranceBps] = useState(DEFAULT_TOLERANCE_BPS);
   const [quote, setQuote] = useState<DepositQuote>();
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
-  const [keyIndex, setKeyIndex] = useState('0');
-  const approval = useLiquidityRequest(client, createDepositFlow(client), poolId, onFinished);
-  const { pendingId, recorded } = approval;
+  const [keyIndexText, setKeyIndexText] = useState('0');
+  const keyIndex = parseSnapKeyIndex(keyIndexText);
+  const liquidityRequest = useLiquidityRequest(client, createDepositFlow(client), poolId, onFinished);
+  const { pendingId, recorded } = liquidityRequest;
   const recordedId = recorded?.requestId;
   const amount = input.amount.trim();
   const validAmount =
     isPositiveDecimal(amount) && isQuantized(amount, input.side === 'base' ? baseDecimals : quoteDecimals);
-  const validSlippage = /^\d+$/.test(slippage) && isLiquidityBps(Number(slippage));
-  const needsQuote = canDeposit && validAmount && validSlippage && !pendingId && !recordedId && !reviewing;
-  const canSign =
-    canDeposit && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
+  const needsQuote = canDeposit && validAmount && !pendingId && !recordedId && !reviewing;
+  const canAuthorize =
+    canDeposit && liquidityRequest.canAuthorize && (!liquidityRequest.needsKeyIndex || keyIndex !== undefined);
 
   useEffect(() => {
     if (!needsQuote) return;
     const controller = new AbortController();
-    const requested = { poolId, side: input.side, amount, slippageBps: Number(slippage) };
+    // The deposit API names the tolerance `slippageBps`.
+    const requested = { poolId, side: input.side, amount, slippageBps: toleranceBps };
     const timer = setTimeout(() => {
       void client.depositRequests
         .quoteDeposit(requested, { signal: controller.signal })
@@ -88,7 +81,7 @@ export function DepositTicket({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [client, poolId, input, amount, slippage, needsQuote]);
+  }, [client, poolId, input, amount, toleranceBps, needsQuote]);
 
   useEffect(() => {
     if (reviewing || pendingId || recordedId) focusShownElement(heading.current);
@@ -98,7 +91,7 @@ export function DepositTicket({
     setReviewing(false);
     setQuote(undefined);
     setQuoteError(undefined);
-    approval.reset();
+    liquidityRequest.reset();
   }
 
   function editAmount(name: keyof typeof amounts, value: string) {
@@ -123,7 +116,7 @@ export function DepositTicket({
         <p className="pool-caption">
           If Canton records no deposit by the settlement deadline, the request expires and you can review a new quote.
         </p>
-        <LoadingButton loading={approval.pending} onClick={() => void approval.perform()}>
+        <LoadingButton loading={liquidityRequest.pending} onClick={() => void liquidityRequest.checkStatus()}>
           Check status
         </LoadingButton>
       </>
@@ -136,7 +129,7 @@ export function DepositTicket({
           <summary className="cursor-pointer">Request reference</summary>
           <code className="break-all text-xs">{recorded.requestId}</code>
         </details>
-        {!approval.following && (
+        {!liquidityRequest.following && (
           <Button
             variant="outline"
             onClick={() => {
@@ -156,7 +149,7 @@ export function DepositTicket({
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canSign) void approval.perform(quote, Number(keyIndex));
+          if (canAuthorize) void liquidityRequest.authorize(quote, keyIndex);
         }}
       >
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 text-sm tabular-nums [&>dt]:text-muted-foreground [&>dd]:wrap-anywhere [&>dd]:text-right [&>dd]:font-medium">
@@ -168,8 +161,8 @@ export function DepositTicket({
           <dd>{quote.expectedLpAmount} LP</dd>
           <dt>Minimum LP</dt>
           <dd>{quote.minLpOut} LP</dd>
-          <dt>Maximum slippage</dt>
-          <dd>{formatSlippage(quote.input.slippageBps)}</dd>
+          <dt>Tolerance</dt>
+          <dd>{formatTolerance(quote.input.slippageBps)}</dd>
           <dt>Price range</dt>
           <dd>{`${quote.minRatio}–${quote.maxRatio} ${quoteSymbol} per ${baseSymbol}`}</dd>
           <dt>Settlement deadline</dt>
@@ -177,29 +170,16 @@ export function DepositTicket({
             <LocalTime time={quote.settlementDeadline} />
           </dd>
         </dl>
-        {approval.needsKeyIndex && (
-          <div className="grid gap-2">
-            <Label htmlFor={`${headingId}-key`}>Wallet key index</Label>
-            <Input
-              id={`${headingId}-key`}
-              type="number"
-              min={0}
-              max={MAX_KEY_INDEX}
-              value={keyIndex}
-              disabled={approval.pending}
-              onChange={(event) => {
-                setKeyIndex(event.target.value);
-              }}
-            />
-          </div>
+        {liquidityRequest.needsKeyIndex && (
+          <SnapKeyIndexField value={keyIndexText} disabled={liquidityRequest.pending} onChange={setKeyIndexText} />
         )}
-        {canDeposit && !approval.canSign && !approval.requiresQuote && (
+        {canDeposit && !liquidityRequest.canAuthorize && !liquidityRequest.requiresQuote && (
           <p className="pool-caption">Connect the wallet for your verified party to sign.</p>
         )}
-        <LoadingButton type="submit" loading={approval.pending} disabled={!canSign}>
+        <LoadingButton type="submit" loading={liquidityRequest.pending} disabled={!canAuthorize}>
           Sign deposit request
         </LoadingButton>
-        <Button type="button" variant="outline" disabled={approval.pending} onClick={onEditAmounts}>
+        <Button type="button" variant="outline" disabled={liquidityRequest.pending} onClick={onEditAmounts}>
           Edit amounts
         </Button>
       </form>
@@ -228,7 +208,7 @@ export function DepositTicket({
                   inputMode="decimal"
                   placeholder="0.00"
                   className="liquidity-amount-input"
-                  disabled={approval.pending}
+                  disabled={liquidityRequest.pending}
                   aria-invalid={invalid}
                   aria-describedby={invalid ? `${id}-error` : undefined}
                   onChange={(event) => {
@@ -249,39 +229,14 @@ export function DepositTicket({
             1 {pool.baseSymbol} = {spotPrice} {pool.quoteSymbol}
           </p>
         )}
-        <div className="grid gap-2">
-          <div className="flex items-center gap-2">
-            <Label htmlFor={`${headingId}-slippage`}>Maximum slippage (bps)</Label>
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger type="button" className="info-hint" aria-label="About basis points">
-                  i
-                </TooltipTrigger>
-                <TooltipContent className="max-w-64">
-                  A basis point (bps) is one hundredth of a percent: 100 bps is 1%. The deposit settles only while the
-                  pool price stays within this distance of the quoted price, and returns at least the expected LP less
-                  this share.
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          </div>
-          <Input
-            id={`${headingId}-slippage`}
-            value={slippage}
-            inputMode="numeric"
-            aria-invalid={!validSlippage}
-            aria-describedby={`${headingId}-slippage-hint`}
-            onChange={(event) => {
-              onEditAmounts();
-              setSlippage(event.target.value);
-            }}
-          />
-          <p id={`${headingId}-slippage-hint`} className={validSlippage ? 'pool-caption' : 'text-xs text-destructive'}>
-            {validSlippage
-              ? formatSlippage(Number(slippage))
-              : `Enter a whole number from 0 to ${String(MAX_LIQUIDITY_BPS)}.`}
-          </p>
-        </div>
+        <TolerancePicker
+          toleranceBps={toleranceBps}
+          disabled={liquidityRequest.pending}
+          onChange={(preset) => {
+            onEditAmounts();
+            setToleranceBps(preset);
+          }}
+        />
         <LoadingButton
           type="submit"
           loading={needsQuote && !quote && !quoteError}
@@ -299,8 +254,8 @@ export function DepositTicket({
         {title}
       </h2>
       {panel}
-      <ErrorBanner error={quoteError ?? approval.error} title="Deposit request failed" size="compact" />
-      <ErrorBanner error={approval.followError} title="Could not check the request" size="compact" />
+      <ErrorBanner error={quoteError ?? liquidityRequest.error} title="Deposit request failed" size="compact" />
+      <ErrorBanner error={liquidityRequest.followError} title="Could not check the request" size="compact" />
     </>
   );
 }

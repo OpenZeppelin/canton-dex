@@ -2,13 +2,12 @@ import type {
   CancelReason,
   LiquidityRequestKind,
   LiquidityRequestListQuery,
-  LiquidityRequestPage,
   LiquidityRequestResult,
   LiquidityRequestState,
   LiquidityRequestSummary,
   PoolSummary,
 } from '@canton-dex/shared';
-import { sql, type NotNull, type Selectable } from 'kysely';
+import { sql, type Insertable, type NotNull, type Selectable } from 'kysely';
 import type {
   ClosedSettlementAttempt,
   Database,
@@ -19,19 +18,23 @@ import type {
   UnsettledRequestResult,
 } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
-import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
+import { toPendingSettlement, type SettlementAttempt, type SettlementStore } from '../settlements/settlement-engine.js';
 import {
   deferSkippedRequests,
-  insertSettlement,
+  insertSettlementRow,
   isRetryDue,
   saveSettlementOffset,
-  saveSettlementResult,
+  saveSettlementRowResult,
+  SKIP_CANCEL_REASONS,
 } from '../settlements/store.js';
 import { isPoolRunning } from '../venue/store.js';
 import { getRequestDeadline } from './helpers.js';
 import type { SettlementRequest } from './settlement-ledger.js';
 
 const PAGE_SIZE = 25;
+
+/** The database time `delayMs` from now. */
+const toTimeAfter = (delayMs: number) => sql<string>`now() + ${delayMs} * interval '1 millisecond'`;
 
 /** The table of each request kind. Both have the columns a page orders and searches by, and those of settlement. */
 export const requestTables = { deposit: 'deposit_requests', withdrawal: 'withdrawal_requests' } as const;
@@ -41,11 +44,57 @@ type LiquidityRequestTable = (typeof requestTables)[LiquidityRequestKind];
 const recordedColumn = sql<boolean>`confirmation is not null`.as('recorded');
 
 /** Whose request a row is, what was prepared for it and whether Canton recorded it. */
-export const requestPreparationColumns = [
-  'trader_account_id as traderAccountId',
-  'preparation as stored',
-  recordedColumn,
-] as const;
+const selectPreparationColumns = <K extends LiquidityRequestKind>() =>
+  [
+    'trader_account_id as traderAccountId',
+    sql<StoredRequestPreparations[K]>`preparation`.as('stored'),
+    recordedColumn,
+  ] as const;
+
+export function findRequestPreparation<K extends LiquidityRequestKind>(db: Db, kind: K, requestId: string) {
+  const table: LiquidityRequestTable = requestTables[kind];
+  return db.selectFrom(table).select(selectPreparationColumns<K>()).where('id', '=', requestId).executeTakeFirst();
+}
+
+/** The columns of a kind's table that its quote fills. */
+type QuoteColumns<K extends LiquidityRequestKind> = Omit<
+  Insertable<Database[(typeof requestTables)[K]]>,
+  'id' | 'trader_account_id' | 'pool_id' | 'preparation'
+>;
+
+/**
+ * Saves the first preparation of the request ID and returns it, also to a concurrent retry of the same trader. Returns
+ * nothing when another trader holds the ID.
+ */
+export function saveRequestPreparation<K extends LiquidityRequestKind>(
+  db: Db,
+  kind: K,
+  traderAccountId: string,
+  stored: StoredRequestPreparations[K],
+  quoteColumns: QuoteColumns<K>,
+) {
+  const table: LiquidityRequestTable = requestTables[kind];
+  const { requestId, quote } = stored.preparation;
+  return db
+    .insertInto(table)
+    .values({
+      id: requestId,
+      trader_account_id: traderAccountId,
+      pool_id: quote.input.poolId,
+      preparation: JSON.stringify(stored),
+      ...quoteColumns,
+    })
+    .onConflict((conflict) =>
+      conflict
+        .column('id')
+        // Concurrent retries of the same request must receive the first transaction. The update changes nothing,
+        // so the row is returned only to the same trader; the workflow compares its quote with the reviewed one.
+        .doUpdateSet({ preparation: sql.ref(`${table}.preparation`) })
+        .where(`${table}.trader_account_id`, '=', traderAccountId),
+    )
+    .returning(selectPreparationColumns<K>())
+    .executeTakeFirst();
+}
 
 /**
  * Whether Canton recorded the request, its stored result, where the return of its funds stands and, until its retry
@@ -76,17 +125,8 @@ export const FUND_RETURN_MAX_FAILURES = 5;
 
 export const isFundReturnGivenUp = (failures: number) => failures >= FUND_RETURN_MAX_FAILURES;
 
-/** The pool's skip reasons that return funds under another reason than `Limit`, a signed limit the state missed. */
-const skipCancelReasons: Partial<Record<string, CancelReason>> = {
-  Expired: 'Deadline',
-  AccessMismatch: 'Access',
-  TermsInvalid: 'Terms',
-  AllocationMismatch: 'Terms',
-  TraderNotDistinct: 'Terms',
-};
-
 export function toCancelReason(result: UnsettledRequestResult): CancelReason {
-  if (result.outcome === 'skipped') return skipCancelReasons[result.reason] ?? 'Limit';
+  if (result.outcome === 'skipped') return SKIP_CANCEL_REASONS[result.reason];
   return result.outcome === 'allocation-archived' ? 'Terms' : 'Access';
 }
 
@@ -142,9 +182,9 @@ export async function saveRecordedRequest(
     .execute();
 }
 
-/** One page of requests, or `invalid-cursor` when the cursor names no request the search and pools show. */
-export type RequestPageResult<T extends LiquidityRequestSummary> =
-  | ({ outcome: 'page' } & Pick<LiquidityRequestPage<T>, 'items' | 'nextCursor'>)
+/** One page of requests, or `invalid-cursor` when the cursor names no request the search and scope show. */
+export type RequestPageResult<T> =
+  | { outcome: 'page'; items: T[]; nextCursor: string | null }
   | { outcome: 'invalid-cursor' };
 
 /**
@@ -203,8 +243,8 @@ export async function loadRequestPage<T extends LiquidityRequestSummary>(
 }
 
 /**
- * Takes the unrecorded requests whose check is due and postpones their next check by `retryDelayMs`, so ledger reads
- * can run outside the database lock.
+ * Takes the unrecorded requests whose check is due, with the failed checks since the last one that ran, and postpones
+ * their next check by `retryDelayMs`, so ledger reads can run outside the database lock.
  */
 export async function takeUnrecordedRequests<K extends LiquidityRequestKind>(
   db: Db,
@@ -213,7 +253,7 @@ export async function takeUnrecordedRequests<K extends LiquidityRequestKind>(
   retryDelayMs: number,
 ) {
   const table: LiquidityRequestTable = requestTables[kind];
-  const rows = await db
+  return db
     .with('due', (db) =>
       db
         .selectFrom(table)
@@ -227,11 +267,34 @@ export async function takeUnrecordedRequests<K extends LiquidityRequestKind>(
         .skipLocked(),
     )
     .updateTable(table)
-    .set({ confirm_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'` })
+    .set({ confirm_after: toTimeAfter(retryDelayMs) })
     .where('id', 'in', (eb) => eb.selectFrom('due').select('due.id'))
-    .returning(sql<StoredRequestPreparations[K]>`preparation`.as('preparation'))
+    .returning([sql<StoredRequestPreparations[K]>`preparation`.as('stored'), 'record_check_failures as failures'])
     .execute();
-  return rows.map(({ preparation }) => preparation);
+}
+
+/** Counts a failed check of the unrecorded request and postpones its next check by `retryDelayMs`. */
+export async function saveRecordCheckFailure(
+  db: Db,
+  kind: LiquidityRequestKind,
+  requestId: string,
+  retryDelayMs: number,
+) {
+  await db
+    .updateTable(requestTables[kind])
+    .set((eb) => ({
+      record_check_failures: eb('record_check_failures', '+', 1),
+      confirm_after: toTimeAfter(retryDelayMs),
+    }))
+    .where('id', '=', requestId)
+    .where('confirmation', 'is', null)
+    .where('confirm_after', 'is not', null)
+    .execute();
+}
+
+/** Resets the failed checks of the request after a check that ran. */
+export async function clearRecordCheckFailures(db: Db, kind: LiquidityRequestKind, requestId: string) {
+  await db.updateTable(requestTables[kind]).set({ record_check_failures: 0 }).where('id', '=', requestId).execute();
 }
 
 /** Stops checking an unrecorded request after the ledger proves it expired. */
@@ -332,23 +395,20 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
       .execute();
     const [first] = rows;
     if (!first) return undefined;
-    return {
-      requests: rows.map(({ preparation: { preparation, settlementId }, confirmation }) => ({
-        preparation,
-        settlementId,
-        allocations: confirmation,
-      })),
-      commandId: first.command_id,
-      operator: first.operator_party,
-      beginOffset: first.begin_offset === null ? null : Number(first.begin_offset),
-    };
+    const requests = rows.map(({ preparation: { preparation, settlementId }, confirmation }) => ({
+      preparation,
+      settlementId,
+      allocations: confirmation,
+    }));
+    const { command_id: commandId, operator_party: operator, begin_offset: beginOffset } = first;
+    return toPendingSettlement(requests, { commandId, operator, beginOffset });
   }
 
   /** Opens the attempt and links its requests, or neither when another attempt took one of them. */
   async function insertRequestSettlement(db: Db, attempt: Attempt) {
     const requestIds = attempt.requests.map(({ preparation }) => preparation.requestId);
     await db.transaction().execute(async (trx) => {
-      await insertSettlement(trx, kind, attempt);
+      await insertSettlementRow(trx, kind, attempt);
       const linked = await trx
         .updateTable(table)
         .set({ settlement_id: attempt.commandId })
@@ -372,7 +432,7 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
     { requestResults, ...result }: ClosedSettlementAttempt,
   ) {
     await db.transaction().execute(async (trx) => {
-      await saveSettlementResult(trx, attempt.commandId, result);
+      await saveSettlementRowResult(trx, attempt.commandId, result);
       for (const { preparation } of attempt.requests) {
         const requestResult: RequestSettlementResult | undefined = requestResults[preparation.requestId];
         if (!requestResult && result.outcome === 'committed')
@@ -442,7 +502,7 @@ export async function takeUnreturnedRequests<K extends LiquidityRequestKind>(
         .skipLocked(),
     )
     .updateTable(table)
-    .set({ return_funds_after: sql<string>`now() + ${leaseMs} * interval '1 millisecond'` })
+    .set({ return_funds_after: toTimeAfter(leaseMs) })
     .where('id', 'in', (eb) => eb.selectFrom('due').select('due.id'))
     .returning([
       'pool_id as poolId',
@@ -477,8 +537,7 @@ export async function saveFundReturnFailure(
     .updateTable(requestTables[kind])
     .set((eb) => ({
       fund_return_failures: eb('fund_return_failures', '+', 1),
-      return_funds_after:
-        retryDelayMs === undefined ? null : sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'`,
+      return_funds_after: retryDelayMs === undefined ? null : toTimeAfter(retryDelayMs),
     }))
     .where('id', '=', requestId)
     .execute();

@@ -97,7 +97,7 @@ it('returns the injected provider without connecting it during selection', async
   const provider = { request: vi.fn() };
   vi.stubGlobal('canton', provider);
   open.mockReturnValueOnce(null);
-  await expect(pickCip103Wallet('')).rejects.toThrow('Allow popups to choose a Canton wallet.');
+  await expect(pickCip103Wallet('')).rejects.toThrow('Allow popups to choose a CIP-0103 wallet.');
   const result = pickCip103Wallet('');
   await win.waitForPicker();
   choose(win, 'browser', 'browser');

@@ -255,15 +255,23 @@ describe('withdrawal requests', () => {
   });
 
   it.each([
-    ['LP amount', { input: { ...withdrawalQuote.input, lpAmount: '3' } }],
-    ['minimum', { minBaseOut: '9' }],
-  ])('rejects a withdrawal quote with a different %s', async (_, change) => {
+    ['a different LP amount', { input: { ...withdrawalQuote.input, lpAmount: '3' } }, 'a different withdrawal quote'],
+    ['a minimum outside its limits', { minBaseOut: '9' }, 'a withdrawal quote outside its limits'],
+  ])('rejects a withdrawal quote with %s', async (_, change, message) => {
     const { client } = createClientWith({ ...withdrawalQuote, ...change });
-    await expect(client.withdrawalRequests.quoteWithdrawal(withdrawalQuote.input)).rejects.toThrow();
+    await expect(client.withdrawalRequests.quoteWithdrawal(withdrawalQuote.input)).rejects.toMatchObject({
+      kind: 'response',
+      message: `The venue returned ${message}.`,
+    });
   });
 
-  it('rejects a withdrawal status for another request', async () => {
-    const { client } = createClientWith({ requestId: 'another-request', outcome: 'confirmed' });
+  it.each([
+    ['for another request', { requestId: 'another-request', outcome: 'pending' }],
+    ['without its result', { requestId, outcome: 'confirmed' }],
+    ['with an unknown result', { requestId, outcome: 'confirmed', result: { outcome: 'refunded' } }],
+    ['with an unknown outcome', { requestId, outcome: 'submitted' }],
+  ])('rejects a withdrawal status %s', async (_, status) => {
+    const { client } = createClientWith(status);
     await expect(client.withdrawalRequests.reconcileWithdrawal(requestId)).rejects.toMatchObject({ kind: 'response' });
   });
 });
@@ -305,13 +313,20 @@ describe('deposit requests', () => {
   });
 
   it.each([
-    ['pool', { input: { ...quote.input, poolId: 'other' } }],
-    ['budget', { baseAmount: '5' }],
-    ['slippage', { minRatio: '0.1' }],
-    ['price band', { minRatio: '4.4775', maxRatio: '4.5225' }],
-  ])('rejects a deposit quote with a different %s', async (_, change) => {
+    ['a different pool', { input: { ...quote.input, poolId: 'other' } }, 'a different deposit quote'],
+    ['a budget outside its limits', { baseAmount: '5' }, 'a deposit quote outside its limits'],
+    ['a tolerance outside its limits', { minRatio: '0.1' }, 'a deposit quote outside its limits'],
+    [
+      'a price band outside its limits',
+      { minRatio: '4.4775', maxRatio: '4.5225' },
+      'a deposit quote outside its limits',
+    ],
+  ])('rejects a deposit quote with %s', async (_, change, message) => {
     const { client } = createClientWith({ ...quote, ...change });
-    await expect(client.depositRequests.quoteDeposit(quote.input)).rejects.toThrow();
+    await expect(client.depositRequests.quoteDeposit(quote.input)).rejects.toMatchObject({
+      kind: 'response',
+      message: `The venue returned ${message}.`,
+    });
   });
 
   it('reads one page at a time and encodes the search and cursor on demand', async () => {

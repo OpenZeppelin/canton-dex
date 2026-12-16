@@ -175,7 +175,7 @@ it(
       wallet.approveTransaction({ commandId: randomUUID(), actAs, synchronizerId, disclosedContracts, commands });
     const funded = { [pool.baseSymbol]: '1', [pool.quoteSymbol]: '100' };
     const amounts = Object.entries(funded).map(([instrumentId, amount]) => ({ instrumentId, amount }));
-    const grant = await trader.client.faucet.prepareWalletGrant({ amounts });
+    const grant = await trader.client.faucet.prepareCip103Grant({ amounts });
     const claim = [createExercise(grant.grantTemplateId, grant.grantContractId, FAUCET_CLAIM_CHOICE, {})];
     await submit({ ...grant, disclosedContracts: [grant.registry] }, claim, [grant.partyId]);
     const otherSwaps = (await trader.signInAgain()).client.swaps;
@@ -225,7 +225,11 @@ it(
 
     await revokePoolAccess(operator, pool.lpAdmin, command);
     await expectProblem(() => swaps.loadSwapAuthorization(poolId), 403);
-    expect(await swaps.reconcileSwapRequest(requestId, { grantCid })).toEqual({ requestId, outcome: 'confirmed' });
+    // A CIP-0103 swap has no venue preparation, so its status needs the signed deadline.
+    expect(await swaps.reconcileSwapRequest(requestId, { grantCid, settlementDeadline })).toEqual({
+      requestId,
+      outcome: 'confirmed',
+    });
     const returnTimeoutMs = Math.max(0, Date.parse(terms.settlementDeadline) - Date.now()) + discoveryTimeoutMs;
     await expect.poll(listTraderSwaps, { timeout: returnTimeoutMs }).toMatchObject([
       {
@@ -255,8 +259,8 @@ it('settles a signed Snap swap in the other direction once after a repeated subm
   const wallet = await createWallet('SECP256K1');
   const { verifiedPartyId: partyId } = await registerParty(trader, id, wallet);
   if (!partyId) throw new Error('The registration confirmed no Snap party');
-  const funding = await faucet.prepareClaim({ amounts: [{ instrumentId: pool.quoteSymbol, amount: '100' }] });
-  await faucet.submitClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
+  const funding = await faucet.prepareSnapClaim({ amounts: [{ instrumentId: pool.quoteSymbol, amount: '100' }] });
+  await faucet.submitSnapClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
 
   const authorization = await swaps.loadSwapAuthorization(pool.poolId);
   const snapshot = await swaps.loadSwapSnapshot(pool.poolId);

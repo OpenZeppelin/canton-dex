@@ -1,8 +1,36 @@
-import { DEFERRAL_SECONDS, MAX_SETTLEMENT_DEFERRALS } from '@canton-dex/shared';
+import { DEFERRAL_SECONDS, MAX_SETTLEMENT_DEFERRALS, type CancelReason } from '@canton-dex/shared';
 import { sql } from 'kysely';
-import type { Database, Db, DeferralColumns, SettlementKind, StoredSettlementResult } from '../platform/database.js';
+import type {
+  Database,
+  Db,
+  DeferralColumns,
+  SettlementKind,
+  RecordedSkipReason,
+  StoredSettlementResult,
+} from '../platform/database.js';
 import type { DryRunSkip } from './dry-run.js';
 import type { SettlementAttempt } from './settlement-engine.js';
+
+/**
+ * The reason under which the backend returns the funds of a request the pool skipped: a deadline, access or terms the
+ * request failed, or else `Limit`, a signed limit the pool state missed. Swaps skip only for a limit, a deadline, access
+ * or terms.
+ */
+export const SKIP_CANCEL_REASONS = {
+  BelowMinOut: 'Limit',
+  BelowMinLpOut: 'Limit',
+  RatioOutOfBand: 'Limit',
+  BelowMinPayout: 'Limit',
+  OutputOffCurve: 'Limit',
+  OutputNotPositive: 'Limit',
+  ExceedsSupply: 'Limit',
+  Expired: 'Deadline',
+  AccessMismatch: 'Access',
+  TermsInvalid: 'Terms',
+  AllocationMismatch: 'Terms',
+  TraderNotDistinct: 'Terms',
+  Unknown: 'Limit',
+} as const satisfies Record<RecordedSkipReason, CancelReason>;
 
 /** The request tables, keyed by `id` and linked to their attempt by `settlement_id`, with the deferral columns. */
 type DeferrableTable = {
@@ -61,7 +89,7 @@ export async function hasSettlementTurn(
   return !row || (row.kind === 'swap') !== (kind === 'swap') || !(await hasOtherReady());
 }
 
-export async function insertSettlement(
+export async function insertSettlementRow(
   db: Db,
   kind: SettlementKind,
   attempt: SettlementAttempt<unknown>,
@@ -88,7 +116,7 @@ export async function saveSettlementOffset(db: Db, commandId: string, offset: nu
     .execute();
 }
 
-export async function saveSettlementResult(db: Db, commandId: string, result: StoredSettlementResult) {
+export async function saveSettlementRowResult(db: Db, commandId: string, result: StoredSettlementResult) {
   await db
     .updateTable('settlements')
     .set({ result: JSON.stringify(result) })

@@ -85,10 +85,34 @@ export interface RecordedLiquidityRequest {
 
 export type SettlementKind = LiquidityRequestKind | 'swap';
 
+/** Why the pool skipped a request: `SkipReason` in `app/contracts/daml/Lib/Tokens.daml`. */
+export const SKIP_REASONS = [
+  'BelowMinOut',
+  'BelowMinLpOut',
+  'RatioOutOfBand',
+  'BelowMinPayout',
+  'OutputOffCurve',
+  'OutputNotPositive',
+  'ExceedsSupply',
+  'Expired',
+  'AccessMismatch',
+  'TermsInvalid',
+  'AllocationMismatch',
+  'TraderNotDistinct',
+] as const;
+
+export type SkipReason = (typeof SKIP_REASONS)[number];
+
+/**
+ * A skip reason from a newer pool package that this backend does not know yet. The settlement still closes, and the
+ * backend returns the request's funds as it does for a missed limit.
+ */
+export type RecordedSkipReason = SkipReason | 'Unknown';
+
 /** How the pool settled one request of an attempt: its receipt and what it moved, or why it skipped the request. */
 export type PoolRequestResult =
   | (Extract<LiquidityRequestResult, { outcome: 'settled' }> & { receiptCid: string })
-  | { outcome: 'skipped'; reason: string };
+  | { outcome: 'skipped'; reason: RecordedSkipReason };
 
 /**
  * Ledger evidence that a request's grant ended or, while its deadline was far enough away that the pool had to read it,
@@ -122,7 +146,7 @@ export type ClosedSettlementAttempt =
 export type SwapSettlementResult =
   | (RequestRejection & { outcome: 'grant-archived' | 'grant-inactive' })
   | { outcome: 'settled'; updateId: string; receiptCid: string; stateCid: string; amountOut: string }
-  | { outcome: 'skipped'; updateId: string; stateCid: string; configCid: string; reason: string }
+  | { outcome: 'skipped'; updateId: string; stateCid: string; configCid: string; reason: RecordedSkipReason }
   | { outcome: 'returned'; updateId: string }
   | { outcome: 'allocation-inactive'; contractId: string; ledgerOffset: number };
 
@@ -137,7 +161,7 @@ export interface StoredRequestPreparations {
 /** The columns with which the settlement dry run defers a request of any kind. */
 export interface DeferralColumns {
   deferred_until: Nullable<string>;
-  deferral_reason: Nullable<string>;
+  deferral_reason: Nullable<SkipReason>;
   settlement_deferrals: Generated<number>;
 }
 
@@ -150,6 +174,7 @@ export interface DepositRequestsTable extends DeferralColumns {
   preparation: Json<StoredRequestPreparations['deposit']>;
   confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
+  record_check_failures: Generated<number>;
   settlement_id: Nullable<string>;
   settlement_result: NullableJson<RequestSettlementResult>;
   return_funds_after: Nullable<string>;
@@ -166,6 +191,7 @@ export interface WithdrawalRequestsTable extends DeferralColumns {
   preparation: Json<StoredRequestPreparations['withdrawal']>;
   confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
+  record_check_failures: Generated<number>;
   settlement_id: Nullable<string>;
   settlement_result: NullableJson<RequestSettlementResult>;
   return_funds_after: Nullable<string>;
@@ -248,10 +274,7 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
 }
 
-/**
- * Runs `schema.sql`. Its statements skip what already exists, so a database that an older backend created gains the
- * tables, columns and indexes it lacks.
- */
+/** Runs `schema.sql`, which skips the tables and indexes that already exist, so that each start can run it. */
 export async function ensureSchema(db: Kysely<Database>): Promise<void> {
   await sql.raw(await readFile(new URL('../../db/schema.sql', import.meta.url), 'utf8')).execute(db);
 }

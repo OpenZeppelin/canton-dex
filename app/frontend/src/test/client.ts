@@ -29,9 +29,9 @@ export function createClientForTest() {
       listClaims: vi.fn<DexClient['faucet']['listClaims']>().mockRejectedValue(unexpected),
       listInstruments: vi.fn<DexClient['faucet']['listInstruments']>().mockRejectedValue(unexpected),
       listBalances: vi.fn<DexClient['faucet']['listBalances']>().mockRejectedValue(unexpected),
-      prepareClaim: vi.fn<DexClient['faucet']['prepareClaim']>().mockRejectedValue(unexpected),
-      prepareWalletGrant: vi.fn<DexClient['faucet']['prepareWalletGrant']>().mockRejectedValue(unexpected),
-      submitClaim: vi.fn<DexClient['faucet']['submitClaim']>().mockRejectedValue(unexpected),
+      prepareSnapClaim: vi.fn<DexClient['faucet']['prepareSnapClaim']>().mockRejectedValue(unexpected),
+      prepareCip103Grant: vi.fn<DexClient['faucet']['prepareCip103Grant']>().mockRejectedValue(unexpected),
+      submitSnapClaim: vi.fn<DexClient['faucet']['submitSnapClaim']>().mockRejectedValue(unexpected),
     },
     onboarding: {
       loadOwnOnboarding: vi.fn<DexClient['onboarding']['loadOwnOnboarding']>().mockRejectedValue(unexpected),

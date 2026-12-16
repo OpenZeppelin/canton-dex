@@ -1,15 +1,12 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
-import {
-  isKeyIndex,
-  MAX_KEY_INDEX,
-  toMultiHashHex,
-  type WalletKey,
-  type SnapSession,
-} from '@canton-dex/client/wallets';
+import { toMultiHashHex, type WalletKey, type SnapSession } from '@canton-dex/client/wallets';
 import { isPreparationExpired, getPreparationTimeRemaining, getRegistrationPartyHint } from '@canton-dex/shared';
-import { Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import { LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction } from '../../app/async';
+import { parseSnapKeyIndex } from '../../app/helpers';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { useMounted } from '../../app/walletAttempt';
 
 interface PartyRegistrationProps {
   client: DexClient;
@@ -37,13 +34,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
   useLayoutEffect(() => {
     latestParty.current = party;
   }, [party]);
-  const mounted = useRef(true);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const isMounted = useMounted();
   const expiresAt = party?.expiresAt;
   useEffect(() => {
     if (!expiresAt) return;
@@ -59,17 +50,16 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
   const topology = party?.topologyTransactions;
   const incomplete =
     !!party && !(partyHint && party.partyId && party.participantId && Array.isArray(topology) && topology.length);
-  const keyIndex = Number(keyIndexText);
-  const validKeyIndex = keyIndexText !== '' && isKeyIndex(keyIndex);
+  const keyIndex = parseSnapKeyIndex(keyIndexText);
   const verifiedKey =
     walletKey?.publicKey === party?.publicKey && walletKey?.fingerprint === party?.publicKeyFingerprint
       ? walletKey
       : undefined;
   const step = !party ? 'prepare' : verifiedKey ? 'sign' : 'verify';
   // A result that arrives after this screen closed or the wallet session changed must not be used.
-  const isStillWanted = () => mounted.current && session.isCurrent();
+  const isStillWanted = () => isMounted() && session.isCurrent();
 
-  async function prepareOrVerify() {
+  async function prepareOrVerify(keyIndex: number) {
     const key = await session.wallet.loadPublicKey(keyIndex);
     if (!isStillWanted()) return;
     let prepared = party ? requireCurrentPreparation(party) : getUnexpiredPreparation(latestParty.current);
@@ -97,7 +87,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
     return latest;
   }
 
-  async function sign(prepared: NonNullable<typeof party>, key: WalletKey) {
+  async function sign(prepared: NonNullable<typeof party>, key: WalletKey, keyIndex: number) {
     const signed = await session.wallet.signTopology({ ...prepared, partyHint }, key, keyIndex);
     if (!isStillWanted()) return;
     requireCurrentPreparation(prepared);
@@ -113,10 +103,10 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
   }
 
   const register = useAction(async () => {
-    if (!isStillWanted() || !validKeyIndex || invalidHash || incomplete) return;
+    if (!isStillWanted() || keyIndex === undefined || invalidHash || incomplete) return;
     if (party && !getUnexpiredPreparation(party)) throw new Error('The registration expired. Prepare it again.');
-    if (!party || !verifiedKey) await prepareOrVerify();
-    else await sign(party, verifiedKey);
+    if (!party || !verifiedKey) await prepareOrVerify(keyIndex);
+    else await sign(party, verifiedKey, keyIndex);
   });
 
   return (
@@ -134,16 +124,11 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
       </dl>
       <details>
         <summary className="cursor-pointer text-sm">Wallet key details</summary>
-        <Label htmlFor="canton-key-index">Canton key index</Label>
-        <Input
-          id="canton-key-index"
-          type="number"
-          min={0}
-          max={MAX_KEY_INDEX}
+        <SnapKeyIndexField
           value={keyIndexText}
           disabled={register.pending}
-          onChange={(event) => {
-            setKeyIndexText(event.target.value);
+          onChange={(value) => {
+            setKeyIndexText(value);
             setWalletKey(undefined);
             register.clearError();
           }}
@@ -167,7 +152,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
       <LoadingButton
         className="workspace-primary"
         loading={register.pending}
-        disabled={register.pending || !validKeyIndex || invalidHash || incomplete}
+        disabled={register.pending || keyIndex === undefined || invalidHash || incomplete}
         onClick={() => {
           void register.perform();
         }}

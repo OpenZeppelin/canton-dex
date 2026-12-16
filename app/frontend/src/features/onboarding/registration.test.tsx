@@ -72,7 +72,7 @@ describe('preparing the party', () => {
 
   it('sends the key of the chosen index and then shows what will be signed', async () => {
     const { prepare, loadPublicKey, signTopology } = await openRegistration();
-    fireEvent.change(screen.getByLabelText('Canton key index'), { target: { value: '7' } });
+    fireEvent.change(screen.getByLabelText('Wallet key index'), { target: { value: '7' } });
     await clickButton('Prepare party');
     await screen.findByText(hashHex);
     expect(loadPublicKey).toHaveBeenCalledExactlyOnceWith(7);
@@ -85,7 +85,7 @@ describe('preparing the party', () => {
 
   it.each(['', '-1', '1001', '1.5'])('disables the action for the key index %j', async (keyIndex) => {
     const { loadPublicKey } = await openRegistration();
-    fireEvent.change(screen.getByLabelText('Canton key index'), { target: { value: keyIndex } });
+    fireEvent.change(screen.getByLabelText('Wallet key index'), { target: { value: keyIndex } });
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Prepare party' });
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
@@ -188,7 +188,7 @@ describe('preparing the party', () => {
     loadPublicKey.mockResolvedValueOnce({ publicKey: 'another-key', fingerprint: 'another-fingerprint' });
     await clickButton('Verify wallet key');
     await screen.findByText('Choose the wallet and key index used to prepare this party.');
-    fireEvent.change(screen.getByLabelText('Canton key index'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Wallet key index'), { target: { value: '3' } });
     expect(screen.queryByText('Choose the wallet and key index used to prepare this party.')).toBeNull();
     await clickButton('Verify wallet key');
     await screen.findByRole('button', { name: signButton });

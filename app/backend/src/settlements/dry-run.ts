@@ -1,5 +1,8 @@
-/** The reasons, as `SkipReason` in `app/contracts/daml/Lib/Tokens.daml`, for which the settlement dry run skips. */
-export type PoolSkipReason =
+import type { SkipReason } from '../platform/database.js';
+
+/** The pool's skip reasons that the settlement dry run checks. */
+export type PoolSkipReason = Extract<
+  SkipReason,
   | 'Expired'
   | 'BelowMinLpOut'
   | 'RatioOutOfBand'
@@ -7,7 +10,8 @@ export type PoolSkipReason =
   | 'ExceedsSupply'
   | 'BelowMinOut'
   | 'OutputOffCurve'
-  | 'OutputNotPositive';
+  | 'OutputNotPositive'
+>;
 
 /** What the pool would do with one request at a pool state: settle it and leave the next state, or skip it. */
 export type DryRunOutcome<State> =

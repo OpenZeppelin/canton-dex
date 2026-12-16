@@ -10,6 +10,9 @@ export const contractIdText = Type.String({
   pattern: String.raw`^(?=\s*\S)[^\u0000]+$`,
 });
 
+/** The scheme the participant hashes a prepared transaction with. A wallet recomputes the hash with it before signing. */
+export const PREPARED_TRANSACTION_HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V3';
+
 export interface DisclosedContract {
   templateId: string;
   contractId: string;

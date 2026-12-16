@@ -4,7 +4,9 @@ import {
   isSameWithdrawalQuoteInput,
   isSwapSnapshotFor,
   isVenueTime,
+  LiquidityRequestStatus,
   SwapRequestStatus,
+  SwapSnapshot,
   verifyDepositLimits,
   verifyWithdrawalLimits,
 } from '@canton-dex/shared';
@@ -19,7 +21,6 @@ import type {
   FaucetRequest,
   FaucetSubmission,
   LiquidityRequestListQuery,
-  LiquidityRequestStatus,
   LiquidityRequestSubmission,
   Onboarding,
   OnboardingApplication,
@@ -51,7 +52,7 @@ import type {
   WithdrawalQuoteInput,
   WithdrawalRequestPage,
 } from '@canton-dex/shared';
-import { Type, type TSchema } from '@sinclair/typebox';
+import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 
 export interface RequestOptions {
@@ -62,7 +63,10 @@ export interface RequestOptions {
 export interface DexClientConfig {
   /** An absolute URL or a root-relative prefix such as `/api`. Trailing slashes are removed. */
   baseUrl: string;
-  /** Supplies the current access token for each request. */
+  /**
+   * Supplies the current access token for each request: `null` when there is no session, and a rejection when the
+   * session stands but its token could not be refreshed.
+   */
   loadAccessToken: () => string | null | Promise<string | null>;
   fetchImpl?: typeof fetch;
 }
@@ -70,7 +74,7 @@ export interface DexClientConfig {
 /**
  * - `authentication`: no usable token, so nothing was sent.
  * - `http`: the server answered with a non-2xx status.
- * - `network`: the request failed before a response was returned.
+ * - `network`: the access token could not be refreshed, or the request failed before a response was returned.
  * - `response`: a 2xx body was unreadable or was not a JSON object or array.
  */
 export type DexClientErrorKind = 'authentication' | 'http' | 'network' | 'response';
@@ -114,6 +118,54 @@ function parseProblem(body: unknown): ReceivedProblem | undefined {
   return Object.keys(problem).length > 0 ? problem : undefined;
 }
 
+/**
+ * What a 2xx reply must be: it matches `schema`, which gives its type, and `isExpected` accepts it. Otherwise the request
+ * fails as a `response` error with `message`, and with the cause when `isExpected` throws its own check's error. An
+ * expected reply must then pass `limits.verify`, or the request fails as a `response` error with `limits.message`.
+ */
+interface ResponseCheck<S extends TSchema> {
+  schema: S;
+  isExpected?: (reply: Static<S>) => boolean;
+  message: string;
+  limits?: { verify: (reply: Static<S>) => void; message: string };
+}
+
+const swapMessage = 'The venue returned another swap response.';
+const liquidityMessage = 'The venue returned another liquidity request.';
+
+/** A reply of type `T` that repeats the fields the trader chose, such as the pool, leg or outcome. */
+const replyFor = <T>(expected: object) => Type.Unsafe<T>(Type.Const(expected));
+
+/** A reply about `requestId`. */
+function replyAbout<S extends TSchema & { static: { requestId: string } }>(
+  requestId: string,
+  schema: S,
+  message: string,
+): ResponseCheck<S> {
+  return { schema, isExpected: (reply) => reply.requestId === requestId, message };
+}
+
+const swapStatusOf = (requestId: string) =>
+  replyAbout(requestId, SwapRequestStatus, 'The venue returned an invalid swap status.');
+
+/** A swap reply of `schema` that reports the venue's clock. */
+const timedReply = <S extends TSchema & { static: { reportedAtMs: number } }>(schema: S): ResponseCheck<S> => ({
+  schema,
+  isExpected: (reply) => isVenueTime(reply.reportedAtMs),
+  message: swapMessage,
+});
+
+const toQuery = (query: Record<string, string | undefined>) =>
+  new URLSearchParams(
+    Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  ).toString();
+
+/** A page of the route's requests, newest first. */
+function toPagePath(route: string, page: Record<keyof LiquidityRequestListQuery, string | undefined>) {
+  const query = toQuery(page);
+  return query ? `${route}?${query}` : route;
+}
+
 /** `.` and `..` are rejected because URL parsing would normalize them into another route. */
 function encodePathSegment(id: string): string {
   if (id === '.' || id === '..') throw new TypeError('An identifier cannot be a dot segment');
@@ -143,7 +195,8 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     } catch (cause) {
       // An aborted signal takes precedence over every later failure.
       signal?.throwIfAborted();
-      throw new DexClientError('authentication', 'The access token provider failed', { cause });
+      // The provider gives no token once the session ended, so a failure leaves the session standing.
+      throw new DexClientError('network', 'Could not refresh the access token', { cause });
     }
     signal?.throwIfAborted();
     if (!token?.trim()) throw new DexClientError('authentication', 'No access token is available');
@@ -193,50 +246,56 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     return result as T;
   }
 
-  /** Each swap reply must refer to the pool, request or allocation the trader chose. */
-  async function verifyResponse<T>(pending: Promise<T>, expected: object, schema?: TSchema, message?: string) {
-    const result = await pending;
-    if ((schema && !Value.Check(schema, result)) || !Value.Check(Type.Const(expected), result))
-      throw new DexClientError('response', message ?? 'The venue returned another swap response.');
-    return result;
+  async function sendVerified<S extends TSchema>(
+    path: string,
+    { schema, isExpected = () => true, message, limits }: ResponseCheck<S>,
+    options?: RequestOptions,
+    request?: Parameters<typeof send>[2],
+  ): Promise<Static<S>> {
+    const reply = await send<unknown>(path, options, request);
+    let expected: boolean;
+    try {
+      expected = Value.Check(schema, reply) && isExpected(reply);
+    } catch (cause) {
+      throw new DexClientError('response', message, { cause });
+    }
+    if (!expected) throw new DexClientError('response', message);
+    if (limits)
+      try {
+        limits.verify(reply);
+      } catch (cause) {
+        throw new DexClientError('response', limits.message, { cause });
+      }
+    return reply;
   }
-  async function verifyStatus(pending: Promise<unknown>, requestId: string) {
-    const result = await pending;
-    if (!Value.Check(SwapRequestStatus, result) || result.requestId !== requestId)
-      throw new DexClientError('response', 'The venue returned an invalid swap status.');
-    return result;
+  /** Reads one page of the route's requests for the operator's delegated pools. */
+  function loadRequestPage<T>(
+    route: string,
+    { cursor, search, ...options }: LiquidityRequestListQuery & RequestOptions,
+  ) {
+    return send<T>(toPagePath(route, { cursor, search }), options);
   }
-  async function verifyVenueTime<T extends { reportedAtMs: number }>(pending: Promise<T>, expected?: object) {
-    const result = expected ? await verifyResponse(pending, expected) : await pending;
-    if (!isVenueTime(result.reportedAtMs)) throw new DexClientError('response', 'The venue did not report its clock.');
-    return result;
-  }
-  const toQuery = (query: Record<string, string | undefined>) =>
-    new URLSearchParams(
-      Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined),
-    ).toString();
-  /** Sends to one liquidity request of the route and checks that the venue answered for that request. */
-  async function sendLiquidityRequest<T extends { requestId: string }>(
+  /** Sends to one liquidity request of the route and checks that the venue answered with that request's status. */
+  async function sendLiquidityRequest(
     route: string,
     requestId: string,
     action: string,
     options?: RequestOptions,
     request?: Parameters<typeof send>[2],
-  ): Promise<T> {
-    const result = await send<T>(`${route}/${encodePathSegment(requestId)}${action}`, options, request);
-    if (result.requestId !== requestId)
-      throw new DexClientError('response', 'The venue returned another liquidity request.');
-    return result;
-  }
-  /** Reads one page of the route's requests for the operator's delegated pools, newest first. */
-  function loadRequestPage<T extends { nextCursor: string | null }>(
-    route: string,
-    { cursor, search, ...options }: LiquidityRequestListQuery & RequestOptions,
   ) {
-    const query = new URLSearchParams();
-    if (cursor !== undefined) query.set('cursor', cursor);
-    if (search !== undefined) query.set('search', search);
-    return send<T>(query.size ? `${route}?${query.toString()}` : route, options);
+    const path = `${route}/${encodePathSegment(requestId)}${action}`;
+    return sendVerified(path, replyAbout(requestId, LiquidityRequestStatus, liquidityMessage), options, request);
+  }
+  /** Prepares the reviewed quote. The venue answers with the prepared request, or its status when it prepares none. */
+  async function prepareLiquidityRequest<P extends { requestId: string }>(
+    route: string,
+    requestId: string,
+    quote: object,
+    options?: RequestOptions,
+  ) {
+    const schema = Type.Union([replyFor<P>({ outcome: 'prepared' }), LiquidityRequestStatus]);
+    const path = `${route}/${encodePathSegment(requestId)}/prepare`;
+    return sendVerified(path, replyAbout(requestId, schema, liquidityMessage), options, { method: 'PUT', body: quote });
   }
   const depositRoute = '/v1/deposit-requests';
   const swapRoute = '/v1/swap-requests';
@@ -253,24 +312,29 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       /** What the trader's verified party holds of each instrument. */
       listBalances: (options?: RequestOptions) => send<Balance[]>('/v1/balances', options),
       /** Issues a grant and prepares its claim for the Canton Snap to check and sign. */
-      prepareClaim: (request: FaucetRequest, options?: RequestOptions) =>
+      prepareSnapClaim: (request: FaucetRequest, options?: RequestOptions) =>
         send<FaucetPreparation>('/v1/faucet/claims', options, { body: request }),
       /** Executes the claim the Snap signed and returns its receipt. */
-      submitClaim: (request: FaucetSubmission, options?: RequestOptions) =>
+      submitSnapClaim: (request: FaucetSubmission, options?: RequestOptions) =>
         send<FaucetClaim>('/v1/faucet/claims/submit', options, { body: request }),
       /** Issues a grant for a CIP-0103 wallet to claim with its own transaction. */
-      prepareWalletGrant: (request: FaucetRequest, options?: RequestOptions) =>
+      prepareCip103Grant: (request: FaucetRequest, options?: RequestOptions) =>
         send<WalletFaucetGrant>('/v1/faucet/wallet-grants', options, { body: request }),
       /** The ledger receipt of a claimed grant, or null while Canton has recorded none. */
       loadClaim: (grantId: string, options?: RequestOptions) =>
         send<FaucetClaim | null>('/v1/faucet/claims/' + encodePathSegment(grantId), options, { nullable: true }),
       /** Loads the trader's recorded receipts for a page of grant IDs. */
-      listClaims: async (grantIds: readonly string[], options?: RequestOptions) => {
-        const claims = await send<unknown>('/v1/faucet/claims/status', options, { body: { grantIds } });
-        if (!Value.Check(Type.Array(FaucetClaim), claims) || claims.some(({ grantId }) => !grantIds.includes(grantId)))
-          throw new DexClientError('response', 'The venue returned an invalid claim receipt.');
-        return claims;
-      },
+      listClaims: (grantIds: readonly string[], options?: RequestOptions) =>
+        sendVerified(
+          '/v1/faucet/claims/status',
+          {
+            schema: Type.Array(FaucetClaim),
+            isExpected: (claims) => claims.every(({ grantId }) => grantIds.includes(grantId)),
+            message: 'The venue returned an invalid claim receipt.',
+          },
+          options,
+          { body: { grantIds } },
+        ),
     },
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
@@ -310,95 +374,108 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     },
     swaps: {
       prepareSnapSwap: async (id: string, input: SwapSnapPrepare, options?: RequestOptions) => {
-        const request = { method: 'PUT', body: input } as const;
-        const sent = send<SnapSwapPreparation | SwapRequestStatus>(swapPath(id, '/prepare'), options, request);
-        return (await sent).outcome === 'prepared' ? verifyResponse(sent, { requestId: id }) : verifyStatus(sent, id);
+        const schema = Type.Union([replyFor<SnapSwapPreparation>({ outcome: 'prepared' }), SwapRequestStatus]);
+        return sendVerified(swapPath(id, '/prepare'), replyAbout(id, schema, swapMessage), options, {
+          method: 'PUT',
+          body: input,
+        });
       },
       submitSnapSwap: (id: string, grantCid: string, body: LiquidityRequestSubmission, options?: RequestOptions) =>
-        verifyStatus(send(swapPath(id, `/submit?${toQuery({ grantCid })}`), options, { body }), id),
+        sendVerified(swapPath(id, `/submit?${toQuery({ grantCid })}`), swapStatusOf(id), options, { body }),
       prepareSwapRecovery: (inputAllocation: string, leg: SwapRecovery['leg'], options?: RequestOptions) => {
         const body = { inputAllocation, leg };
-        return verifyVenueTime(send<SwapRecoveryPreparation>(`${recoveryRoute}/prepare`, options, { body }), body);
+        return sendVerified(`${recoveryRoute}/prepare`, timedReply(replyFor<SwapRecoveryPreparation>(body)), options, {
+          body,
+        });
       },
       submitSwapRecovery: (
         { inputAllocation, leg, commandId }: SwapRecoveryPreparation,
         body: LiquidityRequestSubmission,
         options?: RequestOptions,
-      ) =>
-        verifyStatus(
-          send(`${recoveryRoute}/submit?${toQuery({ inputAllocation, leg })}`, options, { body }),
-          commandId,
-        ),
+      ) => {
+        const path = `${recoveryRoute}/submit?${toQuery({ inputAllocation, leg })}`;
+        return sendVerified(path, swapStatusOf(commandId), options, { body });
+      },
       loadSwapAuthorization: (poolId: string, options?: RequestOptions) =>
-        verifyResponse(send<SwapAuthorization>(`/v1/swaps/authorization?${toQuery({ poolId })}`, options), { poolId }),
-      listOwnSwapRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
-        verifyVenueTime(loadRequestPage<OwnSwapRequestPage>(`${swapRoute}/mine`, query)),
+        sendVerified(
+          `/v1/swaps/authorization?${toQuery({ poolId })}`,
+          {
+            schema: replyFor<SwapAuthorization>({ poolId }),
+            message: swapMessage,
+          },
+          options,
+        ),
+      listOwnSwapRequests: ({ cursor, search, ...options }: LiquidityRequestListQuery & RequestOptions = {}) =>
+        sendVerified(
+          toPagePath(`${swapRoute}/mine`, { cursor, search }),
+          timedReply(replyFor<OwnSwapRequestPage>({})),
+          options,
+        ),
       /** A CIP-0103 swap passes its settlement deadline, so the venue can report it expired. */
       reconcileSwapRequest: (id: string, query: SwapStatusQuery, options?: RequestOptions) =>
-        verifyStatus(send(swapPath(id, `/status?${toQuery(query)}`), options), id),
+        sendVerified(swapPath(id, `/status?${toQuery(query)}`), swapStatusOf(id), options),
       listSwapRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         loadRequestPage<OperatorSwapRequestPage>(swapRoute, query),
       loadSwapRecovery: (inputAllocation: string, leg: SwapRecovery['leg'], options?: RequestOptions) => {
         const query = { inputAllocation, leg };
-        return verifyVenueTime(send<SwapRecovery>(`${recoveryRoute}?${toQuery(query)}`, options), query);
+        return sendVerified(`${recoveryRoute}?${toQuery(query)}`, timedReply(replyFor<SwapRecovery>(query)), options);
       },
       /** Sends only the pool ID to the venue. The client prices the swap from the returned swap snapshot. */
-      loadSwapSnapshot: async (poolId: string, options?: RequestOptions) => {
-        const query = new URLSearchParams({ poolId } satisfies SwapSnapshotQuery);
-        const snapshot = await send<unknown>(`/v1/swaps/snapshot?${query.toString()}`, options);
-        if (!isSwapSnapshotFor(poolId, snapshot))
-          throw new DexClientError('response', 'The venue returned a mismatched swap snapshot.');
-        return snapshot;
-      },
+      loadSwapSnapshot: (poolId: string, options?: RequestOptions) =>
+        sendVerified(
+          `/v1/swaps/snapshot?${toQuery({ poolId } satisfies SwapSnapshotQuery)}`,
+          {
+            schema: SwapSnapshot,
+            isExpected: (snapshot) => isSwapSnapshotFor(poolId, snapshot),
+            message: 'The venue returned a mismatched swap snapshot.',
+          },
+          options,
+        ),
     },
     depositRequests: {
-      quoteDeposit: async (input: DepositQuoteInput, options?: RequestOptions) => {
-        const quote = await send<DepositQuote>(`${depositRoute}/quote`, options, { body: input });
-        if (!isSameDepositQuoteInput(input, quote.input))
-          throw new DexClientError('response', 'The venue returned a different deposit quote.');
-        verifyDepositLimits(quote);
-        return quote;
-      },
-      prepareDeposit: (requestId: string, quote: DepositQuote, options?: RequestOptions) =>
-        sendLiquidityRequest<DepositPreparation | LiquidityRequestStatus>(
-          depositRoute,
-          requestId,
-          '/prepare',
-          options,
+      quoteDeposit: (input: DepositQuoteInput, options?: RequestOptions) =>
+        sendVerified(
+          `${depositRoute}/quote`,
           {
-            method: 'PUT',
-            body: quote,
+            schema: Type.Unsafe<DepositQuote>(Type.Object({})),
+            isExpected: (quote) => isSameDepositQuoteInput(input, quote.input),
+            message: 'The venue returned a different deposit quote.',
+            limits: { verify: verifyDepositLimits, message: 'The venue returned a deposit quote outside its limits.' },
           },
+          options,
+          { body: input },
         ),
+      prepareDeposit: (requestId: string, quote: DepositQuote, options?: RequestOptions) =>
+        prepareLiquidityRequest<DepositPreparation>(depositRoute, requestId, quote, options),
       submitDeposit: (requestId: string, submission: LiquidityRequestSubmission, options?: RequestOptions) =>
-        sendLiquidityRequest<LiquidityRequestStatus>(depositRoute, requestId, '/submit', options, { body: submission }),
+        sendLiquidityRequest(depositRoute, requestId, '/submit', options, { body: submission }),
       reconcileDeposit: (requestId: string, options?: RequestOptions) =>
-        sendLiquidityRequest<LiquidityRequestStatus>(depositRoute, requestId, '', options),
+        sendLiquidityRequest(depositRoute, requestId, '', options),
       listDepositRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         loadRequestPage<DepositRequestPage>(depositRoute, query),
     },
     withdrawalRequests: {
-      quoteWithdrawal: async (input: WithdrawalQuoteInput, options?: RequestOptions) => {
-        const quote = await send<WithdrawalQuote>(`${withdrawalRoute}/quote`, options, { body: input });
-        if (!isSameWithdrawalQuoteInput(input, quote.input))
-          throw new DexClientError('response', 'The venue returned a different withdrawal quote.');
-        verifyWithdrawalLimits(quote);
-        return quote;
-      },
-      prepareWithdrawal: (requestId: string, quote: WithdrawalQuote, options?: RequestOptions) =>
-        sendLiquidityRequest<WithdrawalPreparation | LiquidityRequestStatus>(
-          withdrawalRoute,
-          requestId,
-          '/prepare',
+      quoteWithdrawal: (input: WithdrawalQuoteInput, options?: RequestOptions) =>
+        sendVerified(
+          `${withdrawalRoute}/quote`,
+          {
+            schema: Type.Unsafe<WithdrawalQuote>(Type.Object({})),
+            isExpected: (quote) => isSameWithdrawalQuoteInput(input, quote.input),
+            message: 'The venue returned a different withdrawal quote.',
+            limits: {
+              verify: verifyWithdrawalLimits,
+              message: 'The venue returned a withdrawal quote outside its limits.',
+            },
+          },
           options,
-          { method: 'PUT', body: quote },
+          { body: input },
         ),
+      prepareWithdrawal: (requestId: string, quote: WithdrawalQuote, options?: RequestOptions) =>
+        prepareLiquidityRequest<WithdrawalPreparation>(withdrawalRoute, requestId, quote, options),
       submitWithdrawal: (requestId: string, submission: LiquidityRequestSubmission, options?: RequestOptions) =>
-        sendLiquidityRequest<LiquidityRequestStatus>(withdrawalRoute, requestId, '/submit', options, {
-          body: submission,
-        }),
+        sendLiquidityRequest(withdrawalRoute, requestId, '/submit', options, { body: submission }),
       reconcileWithdrawal: (requestId: string, options?: RequestOptions) =>
-        sendLiquidityRequest<LiquidityRequestStatus>(withdrawalRoute, requestId, '', options),
+        sendLiquidityRequest(withdrawalRoute, requestId, '', options),
       listWithdrawalRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         loadRequestPage<WithdrawalRequestPage>(withdrawalRoute, query),
     },

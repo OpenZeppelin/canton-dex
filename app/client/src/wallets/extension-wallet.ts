@@ -9,7 +9,7 @@ import {
   listAllocatedAccounts,
   createLedgerReader,
   createPingCommands,
-  createPingReply,
+  createApprovalReply,
   waitForWalletReply,
   sendWalletRequest,
   walletDisconnectedMessage,
@@ -28,13 +28,13 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
     transport instanceof WindowTransport ? new DappSyncProvider({ submit: transport.submit }) : transport;
   // window.canton narrows the ledgerApi parameter type; the four wallet methods have identical signatures.
   const client = new DappClient(provider as ConstructorParameters<typeof DappClient>[0]);
-  let pendingPing:
-    | (ReturnType<typeof createPingReply> & {
-        preparationId: string;
+  let pendingApproval:
+    | (ReturnType<typeof createApprovalReply> & {
+        commandId: string;
         onLateFailure: ((reason: Error) => void) | undefined;
       })
     | undefined;
-  let executedPingId: string | undefined;
+  let executedApprovalId: string | undefined;
   let submitting = false;
   const lifetime = new AbortController();
   const notifications = new WalletNotifications(dispose);
@@ -51,7 +51,7 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
     accountsChanged: notifications.onAccountsChanged,
     statusChanged: onStatusChanged,
     disconnect: notifications.disconnect,
-    txChanged: (value) => pendingPing?.receive(value),
+    txChanged: (value) => pendingApproval?.receive(value),
   };
   let unsubscribe: () => void;
   if ('onNotification' in transport) {
@@ -77,13 +77,13 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
     };
   }
 
-  function clearPing() {
-    pendingPing = undefined;
+  function clearApproval() {
+    pendingApproval = undefined;
   }
 
   function dispose() {
     if (lifetime.signal.aborted) return;
-    clearPing();
+    clearApproval();
     notifications.status = undefined;
     unsubscribe();
     lifetime.abort(new Error(walletDisconnectedMessage));
@@ -124,30 +124,30 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
     async approveTransaction(transaction, onLateFailure) {
       lifetime.signal.throwIfAborted();
       if (submitting) throw new Error('A wallet approval is already pending.');
-      const preparationId = transaction.commandId;
-      if (executedPingId === preparationId) return;
-      if (pendingPing?.preparationId === preparationId) {
-        pendingPing.onLateFailure = onLateFailure;
+      const commandId = transaction.commandId;
+      if (executedApprovalId === commandId) return;
+      if (pendingApproval?.commandId === commandId) {
+        pendingApproval.onLateFailure = onLateFailure;
         throw new Error('Check the existing transaction approval in your wallet.');
       }
       submitting = true;
       try {
         await waitForWalletReply<undefined>(lifetime.signal, async (signal, reply) => {
-          const handler = createPingReply(
-            preparationId,
+          const handler = createApprovalReply(
+            commandId,
             signal,
             reply,
             (outcome) => {
-              if (outcome === 'executed') executedPingId = preparationId;
-              clearPing();
+              if (outcome === 'executed') executedApprovalId = commandId;
+              clearApproval();
             },
             (reason) => current.onLateFailure?.(reason),
           );
-          const current = (pendingPing = { ...handler, preparationId, onLateFailure });
+          const current = (pendingApproval = { ...handler, commandId, onLateFailure });
           try {
             await client.prepareExecute(transaction);
           } catch (cause) {
-            if (pendingPing === current && isUserRejection(cause)) current.fail(toJsonRpcError(cause));
+            if (pendingApproval === current && isUserRejection(cause)) current.fail(toJsonRpcError(cause));
             throw cause;
           }
           if (!isOfficial()) reply.resolve(undefined);

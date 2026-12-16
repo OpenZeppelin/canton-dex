@@ -1,7 +1,6 @@
 import * as api from '@canton-dex/shared';
-import type { Static, TSchema } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
-import { requireCaller, type Caller } from '../iam/authentication.js';
+import { requireCaller } from '../iam/authentication.js';
 import type { Db } from '../platform/database.js';
 import type { PoolQueries } from '../venue/workflow.js';
 
@@ -22,29 +21,22 @@ export function registerSwapRoutes(
   const body = api.LiquidityRequestSubmission;
   const querystring = api.SwapStatusQuery;
 
-  function get<S extends TSchema>(
-    path: string,
-    config: typeof owner | typeof trader,
-    querystring: S,
-    load: (caller: Caller, query: Static<S>) => Promise<unknown>,
-  ) {
-    app.get<{ Querystring: Static<S> }>(path, { config, schema: { querystring } }, (req, reply) => {
-      reply.header('Cache-Control', 'no-store');
-      return load(requireCaller(req), req.query);
-    });
-  }
-
-  get('/v1/swaps/snapshot', trader, api.SwapSnapshotQuery, async (caller, { poolId }) =>
-    (await swaps()).loadSwapSnapshot(db, caller, poolId),
+  const snapshot = { config: trader, schema: { querystring: api.SwapSnapshotQuery } };
+  app.get<{ Querystring: api.SwapSnapshotQuery }>('/v1/swaps/snapshot', snapshot, async (req) =>
+    (await swaps()).loadSwapSnapshot(db, requireCaller(req), req.query.poolId),
   );
-  get('/v1/swaps/authorization', trader, api.SwapSnapshotQuery, async (caller, { poolId }) =>
-    (await swaps()).loadSwapAuthorization(db, caller, poolId),
+  app.get<{ Querystring: api.SwapSnapshotQuery }>('/v1/swaps/authorization', snapshot, async (req) =>
+    (await swaps()).loadSwapAuthorization(db, requireCaller(req), req.query.poolId),
   );
-  get(requests + '/mine', owner, api.SwapListQuery, async (caller, query) =>
-    (await swaps()).listOwnSwapRequests(db, caller, query),
+  app.get<{ Querystring: api.SwapListQuery }>(
+    requests + '/mine',
+    { config: owner, schema: { querystring: api.SwapListQuery } },
+    async (req) => (await swaps()).listOwnSwapRequests(db, requireCaller(req), req.query),
   );
-  get(leg, owner, api.SwapRecoveryQuery, async (caller, query) =>
-    (await recovery()).loadSwapRecovery(db, caller, query),
+  app.get<{ Querystring: api.SwapRecoveryQuery }>(
+    leg,
+    { config: owner, schema: { querystring: api.SwapRecoveryQuery } },
+    async (req) => (await recovery()).loadSwapRecovery(db, requireCaller(req), req.query),
   );
 
   app.get<{ Querystring: api.SwapListQuery }>(
@@ -58,10 +50,9 @@ export function registerSwapRoutes(
     async (req) => (await swaps()).prepareSnapSwap(db, requireCaller(req), req.params.requestId, req.body),
   );
   type Status = { Params: api.LiquidityRequestPath; Querystring: api.SwapStatusQuery };
-  app.get<Status>(request + '/status', { config: owner, schema: { params, querystring } }, async (req, reply) => {
-    reply.header('Cache-Control', 'no-store');
-    return (await swaps()).reconcileSwapRequest(db, requireCaller(req), req.params.requestId, req.query);
-  });
+  app.get<Status>(request + '/status', { config: owner, schema: { params, querystring } }, async (req) =>
+    (await swaps()).reconcileSwapRequest(db, requireCaller(req), req.params.requestId, req.query),
+  );
   app.post<Status & { Body: api.LiquidityRequestSubmission }>(
     request + '/submit',
     { config: trader, schema: { params, querystring, body } },

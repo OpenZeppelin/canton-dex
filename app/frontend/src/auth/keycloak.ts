@@ -16,7 +16,11 @@ export interface AuthAdapter {
   /** Sends the visitor to the provider's own sign-up page. */
   register: () => Promise<void>;
   logout: () => Promise<void>;
-  /** Only the API client calls this, before each request. Nothing stores its result. */
+  /**
+   * Only the API client calls this, before each request. Nothing stores its result. Gives `null` while signed out,
+   * also when the refresh finds that the session ended, and rejects with the cause when a refresh fails while the
+   * session stands.
+   */
   loadAccessToken: () => Promise<string | null>;
 }
 
@@ -73,15 +77,21 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
       });
   }
 
+  /**
+   * A failed refresh keeps the session, so a network drop does not sign the trader out mid-signing. keycloak-js clears
+   * the token itself when the provider answers that the session ended. Otherwise the next request or the browser coming
+   * back online refreshes again.
+   */
+  function refreshInBackground() {
+    if (keycloak.authenticated) void keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS).catch(() => undefined);
+  }
+
   return {
     start() {
       keycloak.onAuthSuccess = publishSession;
       keycloak.onAuthLogout = publishSession;
-      keycloak.onTokenExpired = () => {
-        void keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS).catch(() => {
-          keycloak.clearToken();
-        });
-      };
+      keycloak.onTokenExpired = refreshInBackground;
+      window.addEventListener('online', refreshInBackground);
       rememberAccountActivity();
       // The app has no silent-check page, so the login iframe is off.
       keycloak.init({ onLoad: 'check-sso', pkceMethod: 'S256', checkLoginIframe: false, redirectUri }).then(
@@ -114,7 +124,11 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
       if (!keycloak.authenticated) return null;
       return keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS).then(
         () => keycloak.token ?? null,
-        () => null,
+        (cause: unknown) => {
+          // keycloak-js clears the token when the provider answers that the session ended. Any other failure is transient.
+          if (!keycloak.authenticated) return null;
+          throw cause;
+        },
       );
     },
   };
