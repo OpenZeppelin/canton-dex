@@ -9,6 +9,7 @@ import {
   PoolProposal,
   PoolProposalOptions,
   PoolProposalReview,
+  PoolSeed,
   SwapRequestStatus,
   SwapSnapshot,
   verifyDepositLimits,
@@ -45,6 +46,7 @@ import type {
   ProblemDetails,
   Profile,
   ReviewDecision,
+  SeedRecovery,
   SnapSwapPreparation,
   SwapAuthorization,
   SwapRecovery,
@@ -307,8 +309,15 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
   const depositRoute = '/v1/deposit-requests';
   const proposalRoute = '/v1/admin/pool-proposals';
   const proposalReviewsRoute = '/v1/governance/pool-proposals';
-  const sendProposalTerms =
-    (action: 'review' | 'authorization') => (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
+  type ProposalBody = {
+    review: PoolProposalTerms;
+    authorization: PoolProposalTerms;
+    recovery: SeedRecovery;
+    withdraw: undefined;
+  };
+  const sendProposalAction =
+    <A extends keyof ProposalBody>(action: A) =>
+    (requestId: string, body: ProposalBody[A], options?: RequestOptions) =>
       sendVerified(
         `${proposalRoute}/${encodePathSegment(requestId)}/${action}`,
         {
@@ -316,7 +325,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
           message: 'The venue returned another pool proposal.',
         },
         options,
-        { method: action === 'authorization' ? 'PUT' : 'POST', body: terms },
+        { method: action === 'authorization' ? 'PUT' : 'POST', body },
       );
   const hasValidDeadline = ({ settlementDeadline }: Pick<PoolProposalTerms, 'settlementDeadline'>) =>
     Number.isFinite(Date.parse(settlementDeadline));
@@ -535,8 +544,21 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
           },
           options,
         ),
-      reviewPoolProposal: sendProposalTerms('review'),
-      authorizePoolProposal: sendProposalTerms('authorization'),
+      reviewPoolProposal: sendProposalAction('review'),
+      authorizePoolProposal: sendProposalAction('authorization'),
+      recoverPoolSeed: sendProposalAction('recovery'),
+      withdrawPoolProposal: (requestId: string, options?: RequestOptions) =>
+        sendProposalAction('withdraw')(requestId, undefined, options),
+      listPoolSeeds: (options?: RequestOptions) =>
+        sendVerified(
+          `${proposalRoute}/seeds`,
+          {
+            schema: Type.Array(PoolSeed),
+            isExpected: (rows) => rows.every(hasValidDeadline),
+            message: 'The venue returned invalid pool seeds.',
+          },
+          options,
+        ),
       listPoolProposals: (options?: RequestOptions) =>
         sendVerified(
           proposalRoute,

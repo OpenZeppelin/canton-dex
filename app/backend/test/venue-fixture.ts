@@ -11,6 +11,7 @@ export const venueTemplates = {
   pool: { id: 'dex:Pool:Pool', query: '#dex:Pool:Pool' },
   config: { id: 'dex:Pool:PoolConfig', query: '#dex:Pool:PoolConfig' },
   state: { id: 'dex:Pool:PoolState', query: '#dex:Pool:PoolState' },
+  receipt: { id: 'dex:Pool:LiquidityReceipt', query: '#dex:Pool:LiquidityReceipt' },
   access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
 };
 

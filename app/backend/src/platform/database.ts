@@ -287,6 +287,8 @@ export interface Database {
     proposal_cid: Nullable<string>;
     acceptance_command: NullableJson<PoolAcceptanceCommand>;
     creation: NullableJson<PoolCreation>;
+    base_recovery_update_id: Nullable<string>;
+    quote_recovery_update_id: Nullable<string>;
     status: Nullable<PoolProposal['status']>;
   };
 }

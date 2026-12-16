@@ -3,6 +3,7 @@ import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
 import { loadOperatorPools, listTraderPools } from './venue/pools.js';
+import { startProposalReconciliation } from './venue/proposal-reconciliation.js';
 import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, requirePort } from './platform/config.js';
 import { createDatabase, ensureSchema } from './platform/database.js';
 import { createApp } from './platform/server.js';
@@ -36,6 +37,7 @@ const services = { db, settlementDb, log: app.log };
 const stopPolling = [
   startSettlementPolling(services, [depositPolling, withdrawalPolling, swapPolling]),
   startSwapDiscovery(services),
+  startProposalReconciliation(services),
 ];
 app.addHook('preClose', async () => {
   await Promise.all(stopPolling.map((stop) => stop()));

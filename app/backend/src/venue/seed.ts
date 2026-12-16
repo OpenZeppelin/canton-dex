@@ -1,10 +1,14 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
+  ALLOCATION_CANCEL_CHOICE,
+  ALLOCATION_WITHDRAW_CHOICE,
+  createSwapRecoveryExercise,
   EMPTY_EXTRA_ARGS,
   findHolding,
   isSameAmount,
   toSettlementId,
   type PoolProposalTerms,
+  type SeedRecovery,
 } from '@canton-dex/shared';
 import { EventFilterBySetup } from '@canton-network/core-ledger-client-types';
 import { TokenStandardService } from '@canton-network/core-token-standard-service';
@@ -22,12 +26,14 @@ import { operatorLedger } from './pools.js';
 import type { DvvSnapshot } from './proposal-ledger.js';
 
 const { AllocationFactory } = AllocationInstructionV2;
-const allocationFactory = {
+export const allocationFactory = {
   id: AllocationFactory.templateIdWithPackageId.replace(/^#/, ''),
   query: AllocationFactory.templateId,
 };
 const allocate = AllocationFactory.AllocationFactory_Allocate;
+const allocationId = AllocationV2.Allocation.templateIdWithPackageId.replace(/^#/, '');
 const proposeChoice = 'PoolFactory_ProposePool';
+export const withdrawChoice = 'PoolProposal_Withdraw';
 type SeedAllocations = { baseAllocation: string; quoteAllocation: string };
 
 export function createSeedSettlement(
@@ -112,6 +118,23 @@ export async function verifySeedAllocations(
   snapshot?: DvvSnapshot,
 ) {
   if (baseAllocation === quoteAllocation) throw new HttpError(409, 'The seed needs two distinct allocations');
+  await verifySeedFunding(
+    requestId,
+    terms,
+    [
+      [baseAllocation, terms.base],
+      [quoteAllocation, terms.quote],
+    ],
+    snapshot,
+  );
+}
+
+async function verifySeedFunding(
+  requestId: string,
+  terms: PoolProposalTerms,
+  allocations: readonly [string, PoolProposalTerms['base']][],
+  snapshot?: DvvSnapshot,
+) {
   const filter = EventFilterBySetup({
     partyId: snapshot ? terms.dvv : terms.operator,
     interfaceIds: [AllocationV2.Allocation.templateId],
@@ -123,10 +146,7 @@ export async function verifySeedAllocations(
     filter,
   );
   const settlement = createSeedSettlement(requestId, terms);
-  for (const [cid, token] of [
-    [baseAllocation, terms.base],
-    [quoteAllocation, terms.quote],
-  ] as const) {
+  for (const [cid, token] of allocations) {
     const event = active.find(({ contractId }) => contractId === cid);
     const view = event?.interfaceViews?.[0];
     if (
@@ -154,6 +174,36 @@ export async function verifySeedAllocations(
     )
       throw new HttpError(409, 'Seed allocation does not match the reviewed terms');
   }
+}
+
+export async function prepareProposalWithdrawal(cid: string) {
+  return createExerciseCommand((await loadPackages()).proposal, cid, withdrawChoice, {});
+}
+
+export async function prepareSeedRecovery(
+  requestId: string,
+  terms: PoolProposalTerms,
+  side: SeedRecovery['side'],
+  cid: string,
+) {
+  await verifySeedFunding(requestId, terms, [[cid, terms[side]]]);
+  return createSwapRecoveryExercise(allocationId, cid, terms.operator);
+}
+
+export function hasSeedRecovery(tx: Transaction, { operator, dvv }: PoolProposalTerms, cid: string) {
+  return tx.events.some((event) => {
+    if (!('ExercisedEvent' in event)) return false;
+    const exercise = event.ExercisedEvent;
+    if (exercise.contractId !== cid || exercise.interfaceId !== allocationId) return false;
+    const cancelled = exercise.choice === ALLOCATION_CANCEL_CHOICE;
+    if (!cancelled && exercise.choice !== ALLOCATION_WITHDRAW_CHOICE) return false;
+    if (!isDeepStrictEqual(exercise.actingParties, [cancelled ? dvv : operator])) return false;
+    const result = AllocationV2.AllocationResult.decoder.run(exercise.exerciseResult);
+    return (
+      result.ok &&
+      result.result.output.tag === (cancelled ? 'AllocationResult_Cancelled' : 'AllocationResult_Withdrawn')
+    );
+  });
 }
 
 export async function prepareProposal(

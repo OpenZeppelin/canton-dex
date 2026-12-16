@@ -4,6 +4,8 @@ import {
   type PoolAcceptance,
   type PoolProposalDecision,
   type PoolProposalTerms,
+  type PoolSeed,
+  type SeedRecovery,
 } from '@canton-dex/shared';
 import { toLedgerRejection } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
@@ -15,8 +17,10 @@ import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import { isSameProposal, minDeadlineMs } from './helpers.js';
 import type { OperatorPools, OperatorPoolsResult, TraderPools } from './pools.js';
 import {
+  findOwnSeed,
   findSeedReservation,
   listOperatorProposals,
+  listOperatorSeeds,
   listVenueProposals,
   saveAcceptance,
   savePoolCreation,
@@ -49,6 +53,15 @@ export async function listPoolProposals(db: Db, caller: Caller) {
   const { operator, dvv, ledger } = await requireProposalOperator(db, caller);
   await ledger.loadDelegatedContracts(operator, dvv);
   return listOperatorProposals(db, caller.account.id, operator, dvv);
+}
+
+export async function listPoolSeeds(db: Db, caller: Caller): Promise<PoolSeed[]> {
+  const { requireOperatorParty } = await import('./pools.js');
+  const { loadSeedAvailability } = await import('./proposal-reconciliation.js');
+  const seeds = await listOperatorSeeds(db, caller.account.id, await requireOperatorParty(db, caller));
+  return Promise.all(
+    seeds.map(async (seed) => ({ ...seed, ...(await loadSeedAvailability(seed.settlementDeadline)) })),
+  );
 }
 
 export async function reviewPoolProposal(db: Db, caller: Caller, requestId: string, terms: PoolProposalTerms) {
@@ -87,8 +100,8 @@ const createPendingError = (cause?: unknown) =>
 const createRejection = (cause?: unknown) =>
   new HttpError(409, 'The pool proposal request was rejected', undefined, { cause });
 
-async function loadProposalCommand(ledger: Ledger) {
-  return { commandId: randomUUID(), beginOffset: await ledger.loadLedgerEnd() };
+async function loadProposalCommand(ledger: Ledger, commandId: string = randomUUID()) {
+  return { commandId, beginOffset: await ledger.loadLedgerEnd() };
 }
 
 async function loadProposalTransaction(
@@ -172,6 +185,59 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
   if (!cid) throw createPendingError();
   await saveProposalProgress(db, id, { proposal_cid: cid, status: 'PENDING' });
   return { requestId: id };
+}
+
+export function recoverPoolSeed(db: Db, caller: Caller, requestId: string, { side }: SeedRecovery) {
+  return submitPoolRecovery(db, caller, requestId.toLowerCase(), side);
+}
+
+export function withdrawPoolProposal(db: Db, caller: Caller, requestId: string) {
+  return submitPoolRecovery(db, caller, requestId.toLowerCase());
+}
+
+/** The original provider can still withdraw after a handover. No current delegation or factory is required. */
+async function submitPoolRecovery(db: Db, caller: Caller, requestId: string, side?: SeedRecovery['side']) {
+  const { operatorLedger, requireOperatorParty } = await import('./pools.js');
+  const operator = await requireOperatorParty(db, caller);
+  const row = await findOwnSeed(db, caller.account.id, operator, requestId);
+  if (!row || row.ledger_user_id !== operatorLedger.identity.userId) throw new NotFound();
+  if (side ? row[`${side}_recovery_update_id`] : row.status === 'WITHDRAWN') return { requestId };
+  const { loadSeedAvailability, findProposalClosure } = await import('./proposal-reconciliation.js');
+  const cid = side ? row[`${side}_allocation_cid`] : row.proposal_cid;
+  if (
+    !cid ||
+    row.status === 'CREATED' ||
+    (!side && row.status !== 'EXPIRED') ||
+    !(await loadSeedAvailability(row.terms.settlementDeadline)).canRecover
+  )
+    throw new HttpError(409, 'This withdrawal is not available');
+
+  const { listServiceUserRights } = await import('../canton/ledger.js');
+  const rights = await listServiceUserRights(operatorLedger);
+  const [actor, other] = rights.filter(({ kind }) => kind && ('CanActAs' in kind || 'CanActAsAnyParty' in kind));
+  if (other || !actor?.kind || !('CanActAs' in actor.kind) || actor.kind.CanActAs.value.party !== operator)
+    throw new AccessDenied();
+  const { prepareProposalWithdrawal, prepareSeedRecovery, hasSeedRecovery } = await import('./seed.js');
+  const exercise = side
+    ? await prepareSeedRecovery(requestId, row.terms, side, cid)
+    : await prepareProposalWithdrawal(cid);
+  const command = await loadProposalCommand(operatorLedger, `pool-recovery-${requestId}-${side ?? 'withdraw'}`);
+  const submitted = await operatorLedger
+    .submit([operator], [], [exercise], { commandId: command.commandId })
+    .catch((cause: unknown) => {
+      if (!toLedgerRejection(cause)) throw createPendingError(cause);
+      throw createRejection(cause);
+    });
+  const tx = await loadProposalTransaction(operatorLedger, operator, command, submitted);
+  if (side) {
+    if (!hasSeedRecovery(tx, row.terms, cid)) throw createPendingError();
+    await saveProposalProgress(db, requestId, { [`${side}_recovery_update_id`]: tx.updateId });
+  } else {
+    const closure = await findProposalClosure(tx, row, cid);
+    if (closure?.status !== 'WITHDRAWN') throw createPendingError();
+    await saveProposalProgress(db, requestId, closure);
+  }
+  return { requestId };
 }
 
 async function requireVenueDvv(db: Db, caller: Caller) {

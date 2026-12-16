@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
+  createSwapRecoveryExercise,
   EMPTY_EXTRA_ARGS,
   type PoolProposal,
   type PoolProposalOptions,
   type PoolProposalReview,
   type PoolProposalTerms,
+  type PoolSeed,
 } from '@canton-dex/shared';
+import { AllocationV2 } from '@canton-network/core-token-standard-v2';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requireObject } from '../../../src/canton/helpers.js';
@@ -21,6 +24,7 @@ import * as authority from '../../../src/venue/pool-authority.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { minDeadlineMs, toLpSymbol, toPoolAccountId, toPoolPairKey } from '../../../src/venue/helpers.js';
 import { loadProposalVenue, verifyPoolAvailable } from '../../../src/venue/proposal-ledger.js';
+import { reconcilePoolProposals } from '../../../src/venue/proposal-reconciliation.js';
 import { registerVenueRoutes } from '../../../src/venue/route.js';
 import * as seed from '../../../src/venue/seed.js';
 import * as venueStore from '../../../src/venue/store.js';
@@ -858,6 +862,171 @@ describe('pool proposals', () => {
       expect(await listProposals()).toEqual([]);
     });
 
+    const offsets = new Map<string, number>();
+    async function reconcile() {
+      const onError = vi.fn();
+      await reconcilePoolProposals(app.db, onError, offsets);
+      expect(onError).not.toHaveBeenCalled();
+      return loadProposal();
+    }
+
+    async function expireSeed() {
+      const expired = { ...terms, settlementDeadline: new Date(0).toISOString() };
+      await app.db
+        .updateTable('pool_proposals')
+        .set({ terms: JSON.stringify(expired) })
+        .execute();
+      vi.spyOn(catalogue, 'loadSynchronizerId').mockResolvedValue('sync');
+      return vi.spyOn(canton, 'isRecordTimePast').mockResolvedValue(true);
+    }
+
+    const interfaceId = AllocationV2.Allocation.templateIdWithPackageId.replace(/^#/, '');
+    function seedReturn(contractId: string, cancelled = false, changes = {}) {
+      const output = { tag: cancelled ? 'AllocationResult_Cancelled' : 'AllocationResult_Withdrawn', value: {} };
+      const exerciseResult = { output, authorizerHoldingCids: {}, meta: EMPTY_EXTRA_ARGS.meta };
+      const choice = cancelled ? 'Allocation_Cancel' : 'Allocation_Withdraw';
+      const actingParties = [cancelled ? terms.dvv : terms.operator];
+      return {
+        ExercisedEvent: {
+          contractId,
+          interfaceId,
+          choice,
+          actingParties,
+          exerciseResult,
+          consuming: false,
+          ...changes,
+        },
+      };
+    }
+
+    it('recovers an unpublished seed after a lost response without releasing a funded pair early', async () => {
+      const id = randomUUID();
+      const submit = mockSeed().mockRejectedValueOnce(new Error('Lost response'));
+      expect((await authorizeProposal(id)).statusCode).toBe(503);
+      const { seed_command } = await loadProposal();
+      mockSeedTransaction({ commandId: seed_command.commandId, deduplicationOffset: seed_command.beginOffset });
+      const checkpoint = await expireSeed();
+      pruneHistory();
+      expect((await reconcile()).command_rejected).toBe(false);
+      vi.mocked(catalogue.operatorLedger.api.get).mockResolvedValue({ participantPrunedUpToInclusive: 0 });
+      checkpoint.mockResolvedValue(false);
+      expect(await reconcile()).toMatchObject({
+        base_allocation_cid: 'base',
+        quote_allocation_cid: 'quote',
+        command_rejected: false,
+      });
+      const listSeeds = async () => (await app.request('operator', 'GET', route + '/seeds')).json<PoolSeed[]>();
+      expect(await listSeeds()).toMatchObject([{ canRecover: false }]);
+      checkpoint.mockResolvedValue(true);
+      expect(await reconcile()).toMatchObject({ command_rejected: true, status: null });
+      expect(submit).toHaveBeenCalledOnce();
+      const recover = (side: string) => app.request('operator', 'POST', `${route}/${id}/recovery`, { side });
+      vi.spyOn(catalogue.operatorLedger, 'listContracts').mockResolvedValue([]);
+      vi.spyOn(catalogue.operatorLedger, 'loadPrimaryParty').mockResolvedValueOnce('successor');
+      expect((await recover('base')).statusCode).toBe(403);
+      vi.mocked(canton.listServiceUserRights).mockResolvedValueOnce([...operatorRights, createActAs('dvv')]);
+      expect((await recover('base')).statusCode).toBe(403);
+      vi.mocked(canton.listServiceUserRights).mockResolvedValueOnce([
+        ...operatorRights,
+        { kind: { CanActAsAnyParty: { value: {} } } },
+      ]);
+      expect((await recover('base')).statusCode).toBe(403);
+      vi.mocked(canton.listServiceUserRights).mockResolvedValue([createActAs('operator')]);
+      expect(await listSeeds()).toMatchObject([{ requestId: id, canRecover: true, canWithdrawProposal: false }]);
+      vi.spyOn(canton, 'listActiveEvents').mockResolvedValue([]);
+      expect((await recover('base')).statusCode).toBe(409);
+      vi.spyOn(seed, 'prepareSeedRecovery').mockImplementation((_id, terms, _side, cid) =>
+        Promise.resolve(createSwapRecoveryExercise(interfaceId, cid, terms.operator)),
+      );
+      await reconcile();
+      submit.mockRejectedValue(new Error('Lost response'));
+      expect((await recover('base')).statusCode).toBe(503);
+      expect((await recover('base')).statusCode).toBe(503);
+      const commandId = submit.mock.calls[1]?.[3]?.commandId;
+      if (!commandId) throw new Error('Expected a recovery command');
+      expect(submit.mock.calls[2]?.[3]?.commandId).toBe(commandId);
+      const recovered = mockSeedTransaction({ commandId, deduplicationOffset: 20 }, [seedReturn('base')]);
+      expect(await reconcile()).toMatchObject({
+        base_recovery_update_id: recovered.updateId,
+        quote_recovery_update_id: null,
+      });
+      expect((await recover('base')).statusCode).toBe(200);
+      expect(submit).toHaveBeenCalledTimes(3);
+      mockProposalVenue();
+      vi.mocked(canton.listServiceUserRights).mockResolvedValue(operatorRights);
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(409);
+      submit.mockImplementationOnce((_actors, _readers, _commands, options) =>
+        Promise.resolve(
+          mockSeedTransaction({ ...options, deduplicationOffset: recovered.offset }, [seedReturn('quote')]),
+        ),
+      );
+      expect((await recover('quote')).statusCode).toBe(200);
+      expect(submit.mock.calls[3]?.[3]?.commandId).not.toBe(commandId);
+      expect(await listSeeds()).toEqual([]);
+      expect((await loadProposal()).base_allocation_cid).toBe('base');
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(503);
+    });
+
+    const closure = (choice: string, actor: string) => ({
+      ExercisedEvent: {
+        contractId: 'published',
+        templateId: proposal.id,
+        consuming: true,
+        choice,
+        actingParties: [actor],
+      },
+    });
+
+    it('finds a publication and a later rejection without reissuing either command', async () => {
+      const submit = mockSeed((attempt) => {
+        if (attempt === 2) loseResponse();
+      });
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(503);
+      const command = (await loadProposal()).proposal_command;
+      if (!command) throw new Error('Expected a recorded proposal command');
+      vi.spyOn(seed, 'findProposalCid').mockResolvedValue('published');
+      mockSeedTransaction({ commandId: command.commandId, deduplicationOffset: command.beginOffset });
+      expect((await reconcile()).status).toBe('PENDING');
+      await reconcile();
+      const rejected = mockSeedTransaction({ deduplicationOffset: 30 }, [
+        closure('PoolProposal_Reject', 'dvv'),
+        seedReturn('quote', true),
+        seedReturn('base', false, { actingParties: ['dvv'] }),
+        seedReturn('base', false, { exerciseResult: {} }),
+      ]);
+      expect(await reconcile()).toMatchObject({
+        status: 'REJECTED',
+        base_recovery_update_id: null,
+        quote_recovery_update_id: rejected.updateId,
+      });
+      expect(submit).toHaveBeenCalledTimes(2);
+    });
+
+    it('withdraws only an expired proposal and records a lost response independently of both funds', async () => {
+      const id = randomUUID();
+      const withdraw = () => app.request('operator', 'POST', `${route}/${id}/withdraw`);
+      const submit = mockSeed();
+      vi.spyOn(seed, 'findProposalCid').mockResolvedValueOnce('published');
+      expect((await authorizeProposal(id)).statusCode).toBe(200);
+      expect((await withdraw()).statusCode).toBe(409);
+      expect((await app.request('operator', 'POST', `${route}/${id}/recovery`, { side: 'base' })).statusCode).toBe(409);
+      const [prior] = await venueStore.listUnresolvedProposals(app.db, catalogue.operatorLedger.identity.userId);
+      await expireSeed();
+      expect((await reconcile()).status).toBe('EXPIRED');
+      await reconcile();
+      submit.mockRejectedValueOnce(new Error('Lost response'));
+      expect((await withdraw()).statusCode).toBe(503);
+      mockSeedTransaction({ deduplicationOffset: 30 }, [closure('PoolProposal_Withdraw', 'operator')]);
+      expect(await reconcile()).toMatchObject({
+        status: 'WITHDRAWN',
+        base_recovery_update_id: null,
+        quote_recovery_update_id: null,
+      });
+      await venueStore.saveProposalProgress(app.db, id, { status: 'EXPIRED' }, prior?.revision);
+      expect((await withdraw()).statusCode).toBe(200);
+      expect(submit).toHaveBeenCalledTimes(3);
+    });
+
     describe('DVV acceptance', () => {
       const governance = '/v1/governance/pool-proposals';
       const proposalCid = 'a'.repeat(138);
@@ -1109,6 +1278,22 @@ describe('pool proposals', () => {
         expect(creation).toMatchObject({ ...cids, nodeId: 0, offset: 40 });
         expect(creation?.updateId).toBeTypeOf('string');
         expect(await listProposals()).toEqual([{ ...terms, requestId: evidence.review.requestId, status: 'CREATED' }]);
+      });
+
+      it('records the original creation after a lost write without another DVV signature', async () => {
+        const evidence = await mockAcceptance();
+        expect((await reconcile()).status).toBe('PENDING');
+        mockCreation(evidence);
+        vi.spyOn(venueStore, 'savePoolCreation').mockRejectedValueOnce(new Error('Lost write'));
+        expect((await acceptProposal()).statusCode).toBe(500);
+        vi.spyOn(catalogue.operatorLedger, 'loadLedgerEnd').mockResolvedValue(40);
+        const page = requireObject(await vi.mocked(ledger.api.post).mock.results.at(-1)?.value);
+        vi.mocked(catalogue.operatorLedger.api.post).mockResolvedValue({ ...page, lowestPageOffsetExclusive: 20 });
+        vi.mocked(canton.listActiveContracts).mockResolvedValue([]);
+        expect(await reconcile()).toMatchObject({ status: 'CREATED', creation: { ...cids, offset: 40 } });
+        expect((await acceptProposal()).json()).toEqual({ proposalCid, poolId: cids.poolCid });
+        expect((await app.request('operator', 'GET', route + '/seeds')).json()).toEqual([]);
+        expect(evidence.submit).toHaveBeenCalledOnce();
       });
 
       it('does not submit if the review expires while saving the decision', async () => {

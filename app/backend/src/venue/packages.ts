@@ -21,6 +21,7 @@ async function loadPackagesUncached() {
     pool: dex.getTemplate(POOL_TEMPLATES.pool),
     config: dex.getTemplate(POOL_TEMPLATES.config),
     state: dex.getTemplate(POOL_STATE_TEMPLATE),
+    receipt: dex.getTemplate(POOL_TEMPLATES.receipt),
     access: dex.getTemplate(POOL_TEMPLATES.access),
   };
 }
