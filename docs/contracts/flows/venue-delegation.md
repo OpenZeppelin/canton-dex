@@ -12,7 +12,7 @@ Carries `dvv`'s authority to the current venue operator. `dvv` creates one per v
 | **`VenueDelegation_GrantPoolAccess`** (nonconsuming) | `venueOperator` | Creates a `PoolAccess` for a trader and the configuration's pool. |
 | **`VenueDelegation_RevokePoolAccess`** (nonconsuming) | `venueOperator` | Archives a grant of the configuration's pool, whoever issued it. |
 | **`VenueDelegation_SettleSwaps`**, **`_SettleDeposits`**, **`_SettleWithdrawals`** (nonconsuming) | `venueOperator` | Exercise the matching `Pool` choice with this delegation's operator; the operator named in the batch is replaced. |
-| **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator` | Exercises `Pool_CancelRequest` with this delegation's operator; refuses the reason `rejected`. |
+| **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator` | Exercises `Pool_CancelRequest` with this delegation's operator. |
 | **`VenueDelegation_Revoke`** | `dvv` | Archives the delegation. Pools, states and pending allocations are untouched; nothing settles until `dvv` creates a new delegation. |
 | **`VenueDelegation_Handover`** | `dvv` | In one transaction replaces the delegation, the factory and each listed pool's configuration and state with identical successors naming the new operator. Returns their contract ids. |
 | **`VenueDelegation_AdoptPools`** (nonconsuming) | `dvv` | Replaces the configuration and state of pools naming another operator with successors naming this delegation's operator: the repair for a pool left out of a handover. |

@@ -601,7 +601,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Category:** Runtime — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** A delegation choice (INV-2), submitted by the current operator and carrying `dvv`'s authority, cancels all remaining allocations of one request in a single transaction through CIP-0112 `Allocation_Cancel` with `actors = [dvv]`, attaching under the key `dex.reference.openzeppelin.com/cancel-reason` in `extraArgs.meta` exactly one of the codes below (decided 2026-11-19). It cites no `PoolState`, moves no reserve and changes no LP supply; the registry returns locked funds to the allocation's authorizer and releases receipt permissions. It needs no trader signature but may fail if the trader's participant does not confirm; then deadline withdrawal (INV-32) is the fallback. The venue applies no slippage threshold of its own: a request skipped for a transient cause is requeued (INV-64) and cancelled only after the retry cap (OFF-35) or for a non-transient cause (review M-02). `PoolProposal_Reject` uses the same key with `rejected` for the seed (INV-24). There is no catch-all code; a cancel with any other value fails.
+**Statement:** A delegation choice (INV-2), submitted by the current operator and carrying `dvv`'s authority, cancels all remaining allocations of one request in a single transaction through CIP-0112 `Allocation_Cancel` with `actors = [dvv]`, attaching under the key `dex.reference.openzeppelin.com/cancel-reason` in `extraArgs.meta` exactly one of the codes below (decided 2026-11-19). It cites no `PoolState`, moves no reserve and changes no LP supply; the registry returns locked funds to the allocation's authorizer and releases receipt permissions. It needs no trader signature but may fail if the trader's participant does not confirm; then deadline withdrawal (INV-32) is the fallback. The venue applies no slippage threshold of its own: a request skipped for a transient cause is requeued (INV-64) and cancelled only after the retry cap (OFF-35) or for a non-transient cause (review M-02). There is no catch-all code; a cancel with any other value fails.
 
 | Code | Cause | Decided by | Trigger |
 |---|---|---|---|
@@ -611,13 +611,12 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 | `terms` | the batch item or an allocation is inconsistent with the signed terms, or the terms are malformed | backend (OFF-17) | skip `TermsInvalid` or `AllocationMismatch` |
 | `deadline` | the request expired at settlement or is too near its deadline to be included | backend (OFF-8, OFF-34) | skip `Expired`, or the pre-flight margin |
 | `retired` | the pool is withdrawn from service: delisting, maintenance window, incompatible-upgrade drain | backend under venue governance | a governance decision |
-| `rejected` | the pool proposal was rejected; the seed returns | `PoolProposal_Reject` (INV-24) | `dvv`'s decision |
 
 **Applies to:** the cancel choice on the delegation (target), `PoolProposal_Reject`, `Allocation_Cancel`.
 
 **Enforcement mechanism:**
 - Ledger model: the delegation's signatory and controller (INV-2); the registry's cancel returns funds only to the authorizer.
-- Runtime check: all cited allocations share the request's settlement id (so one request cannot cancel another's funds) and are signed by one of the pool's token admins (INV-67, r10); the reason code is one of the seven.
+- Runtime check: all cited allocations share the request's settlement id (so one request cannot cancel another's funds) and are signed by one of the pool's token admins (INV-67, r10); the reason code is one of the six.
 - Test: cancel after rejection returns both deposits and releases the LP receipt; reserves unchanged; cancel of a settled allocation fails; cancel with another request's allocation fails on the id check; cancel with a foreign implementation fails on the admin pin (`test_cancel_refuses_foreign_allocation`); an unknown code is not expressible, because `CancelReason` is a closed type (tests stage, 2026-11-23).
 
 **Violation scenario:** an operator cancels a competitor's request to free the pool for its own; the reason code makes this visible to an auditor but not impossible, so cancel is a documented operator power.

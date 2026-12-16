@@ -129,8 +129,6 @@ test_swap_cancelled_or_recovered = script do
   other <- prepareSwap f alice accessCid "other" BaseToQuote 1.0 0.0
   disclosures <- rulesDisclosures f
   let cancel = cancelCmd f
-  submitFailsWith eCancelReasonReserved (settlementOptions f disclosures) $
-    cancel (swapId screened.terms) (swapAllocations screened) Rejected
   submitFailsWith eAllocationSettlementMismatch (settlementOptions f disclosures) $
     cancel (swapId other.terms) (swapAllocations screened) Screening
   submitFailsWith eCancelNeedsAllocations (settlementOptions f disclosures) $
