@@ -63,6 +63,14 @@ export const operatorCredentials = {
   clientId: requireEnv('DEX_OPERATOR_CLIENT_ID'),
   clientSecret: requireEnv('DEX_OPERATOR_CLIENT_SECRET'),
 };
+const dvvClientId = process.env.DEX_DVV_CLIENT_ID;
+const dvvSecret = process.env.DEX_DVV_CLIENT_SECRET;
+export const dvvCredentials =
+  dvvClientId && dvvSecret
+    ? { configUrl: operatorCredentials.configUrl, clientId: dvvClientId, clientSecret: dvvSecret }
+    : undefined;
+if (dvvCredentials && (dvvClientId === operatorCredentials.clientId || dvvSecret === operatorCredentials.clientSecret))
+  throw new Error('The DVV requires its own Keycloak client and secret');
 /** The logical ID of this network's Global Synchronizer. Unset, the venue uses the one its participant is connected to. */
 export const configuredSynchronizerId = process.env.DEX_SYNCHRONIZER_ID || undefined;
 export const contractDarPath = fileURLToPath(new URL(requireEnv('DEX_CONTRACT_DAR'), appDirectory));

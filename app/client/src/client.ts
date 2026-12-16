@@ -5,8 +5,10 @@ import {
   isSwapSnapshotFor,
   isVenueTime,
   LiquidityRequestStatus,
+  PoolAcceptance,
   PoolProposal,
   PoolProposalOptions,
+  PoolProposalReview,
   SwapRequestStatus,
   SwapSnapshot,
   verifyDepositLimits,
@@ -35,6 +37,7 @@ import type {
   PartyKey,
   PartySubmission,
   PoolPause,
+  PoolProposalDecision,
   PoolProposalTerms,
   PoolSummary,
   Position,
@@ -303,6 +306,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
   }
   const depositRoute = '/v1/deposit-requests';
   const proposalRoute = '/v1/admin/pool-proposals';
+  const proposalReviewsRoute = '/v1/governance/pool-proposals';
   const sendProposalTerms =
     (action: 'review' | 'authorization') => (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
       sendVerified(
@@ -496,6 +500,29 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         sendLiquidityRequest(withdrawalRoute, requestId, '', options),
       listWithdrawalRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         loadRequestPage<WithdrawalRequestPage>(withdrawalRoute, query),
+    },
+    governance: {
+      listPoolProposalReviews: (options?: RequestOptions) =>
+        sendVerified(
+          proposalReviewsRoute,
+          {
+            schema: Type.Array(PoolProposalReview),
+            isExpected: (reviews) => reviews.every(hasValidDeadline),
+            message: 'The venue returned invalid pool proposal reviews.',
+          },
+          options,
+        ),
+      acceptPoolProposal: ({ proposalCid, reviewId }: PoolProposalDecision, options?: RequestOptions) =>
+        sendVerified(
+          `${proposalReviewsRoute}/accept`,
+          {
+            schema: PoolAcceptance,
+            isExpected: (reply) => reply.proposalCid === proposalCid,
+            message: 'The venue returned an invalid pool acceptance.',
+          },
+          options,
+          { body: { proposalCid, reviewId } },
+        ),
     },
     admin: {
       loadPoolProposalOptions: (options?: RequestOptions) =>

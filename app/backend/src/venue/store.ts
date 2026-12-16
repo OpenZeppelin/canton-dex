@@ -1,6 +1,6 @@
 import type { PoolPause, PoolProposal, PoolProposalTerms } from '@canton-dex/shared';
 import { sql, type NotNull, type Transaction, type Updateable } from 'kysely';
-import type { Database, Db, PoolProposalCommand } from '../platform/database.js';
+import type { Database, Db, PoolAcceptanceCommand, PoolCreation, PoolProposalCommand } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import { toPoolPairKey } from './helpers.js';
 
@@ -59,6 +59,38 @@ export async function listOperatorProposals(
     .$narrowType<{ status: NotNull }>()
     .execute();
   return rows.map(({ request_id, terms, status }) => ({ ...terms, requestId: request_id, status }));
+}
+
+export function listVenueProposals(db: Db, dvv: string, proposalCid?: string) {
+  return db
+    .selectFrom('pool_proposals')
+    .selectAll()
+    .where(sql<boolean>`terms->>'dvv' = ${dvv}`)
+    .where((eb) => (proposalCid ? eb('proposal_cid', '=', proposalCid) : eb('status', '=', 'PENDING')))
+    .execute();
+}
+
+/** Claim the decision before submission. An uncertain result keeps the claim until reconciliation. */
+export async function saveAcceptance(db: Db, proposalCid: string, command: PoolAcceptanceCommand) {
+  const claimed = await db
+    .updateTable('pool_proposals')
+    .set({ acceptance_command: JSON.stringify(command) })
+    .where('proposal_cid', '=', proposalCid)
+    .where('status', '=', 'PENDING')
+    .where('acceptance_command', 'is', null)
+    .returning('request_id')
+    .executeTakeFirst();
+  if (!claimed) throw new HttpError(409, 'This proposal is already being processed');
+}
+
+export async function savePoolCreation(db: Db, proposalCid: string, creation: PoolCreation) {
+  await db
+    .updateTable('pool_proposals')
+    .set({ creation: JSON.stringify(creation), status: 'CREATED' })
+    .where('proposal_cid', '=', proposalCid)
+    .where('status', '=', 'PENDING')
+    .returning('request_id')
+    .executeTakeFirstOrThrow();
 }
 
 /** Saves the pool's pause and returns it. */

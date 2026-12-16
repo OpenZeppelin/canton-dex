@@ -12,6 +12,7 @@ import {
 import {
   dexAudience,
   dexIdentityProviderId,
+  dvvCredentials,
   keycloakInternalUrl,
   keycloakIssuer,
   keycloakJwksUrl,
@@ -230,14 +231,20 @@ export async function ensureDemoLogin(
   await admin(dexIdentityProviderId, `users/${encodeURIComponent(login.id)}/reset-password`, credential, 'PUT');
 }
 
+type ServiceCredentials = Parameters<typeof createServiceTokens>[0];
+
+async function loadServiceApi(client: Awaited<ReturnType<typeof machineClient>>, credentials: ServiceCredentials) {
+  const token = await createServiceTokens(credentials).getAccessToken();
+  await verifyServiceToken(client, token, keycloakIssuer, dexAudience);
+  return createLedgerForCaller(ledgerApiUrl, token);
+}
+
 /** Checks that the realm's declared operator client is the configured service identity, and returns its Ledger API access. */
 async function operatorService(admin: KeycloakAdmin): Promise<LedgerApi> {
   const client = await machineClient(admin, dexIdentityProviderId, operatorCredentials.clientId);
   if (client.userId !== operatorCredentials.userId)
     throw new Error('The operator client has a different service account than DEX_OPERATOR_USER_ID');
-  const token = await createServiceTokens(operatorCredentials).getAccessToken();
-  await verifyServiceToken(client, token, keycloakIssuer, dexAudience);
-  return createLedgerForCaller(ledgerApiUrl, token);
+  return loadServiceApi(client, operatorCredentials);
 }
 
 export function walletProvisionerCredentials() {
@@ -250,18 +257,21 @@ export function walletProvisionerCredentials() {
   return { configUrl: operatorCredentials.configUrl, clientId, clientSecret, clientSecretEnv };
 }
 
-async function ensureWalletProvisioner(administrator: Ledger, admin: KeycloakAdmin, reservedUsers: readonly string[]) {
-  const credentials = walletProvisionerCredentials();
-  const client = await machineClient(admin, dexIdentityProviderId, credentials.clientId, {
+function ensureDemoClient(admin: KeycloakAdmin, credentials: ServiceCredentials) {
+  return machineClient(admin, dexIdentityProviderId, credentials.clientId, {
     defaultClientScopes: ['basic'],
     secret: credentials.clientSecret,
     protocolMappers: [ledgerAudienceMapper],
   });
+}
+
+async function ensureWalletProvisioner(administrator: Ledger, admin: KeycloakAdmin, reservedUsers: readonly string[]) {
+  const credentials = walletProvisionerCredentials();
+  const client = await ensureDemoClient(admin, credentials);
   if (reservedUsers.includes(client.userId)) throw new Error('The wallet provisioner must have its own Ledger user');
-  const token = await createServiceTokens(credentials).getAccessToken();
-  await verifyServiceToken(client, token, keycloakIssuer, dexAudience);
+  const api = await loadServiceApi(client, credentials);
   const rights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
-  await ensureServiceUserRights(administrator, createLedgerForCaller(ledgerApiUrl, token), client.userId, rights);
+  await ensureServiceUserRights(administrator, api, client.userId, rights);
 }
 
 /** Authenticates the seeder so bootstrap can revoke any rights left by an interrupted run. */
@@ -343,6 +353,42 @@ export async function provisionIdentities(
     .returning('id')
     .executeTakeFirst();
   if (!account) throw new Error('The operator login is already bound to a different party');
+  if (!dvvCredentials) return;
+
+  const id = requireEnv('DEX_DEMO_DVV_SUBJECT');
+  const password = requireEnv('DEX_DEMO_DVV_PASSWORD');
+  if (
+    dvvCredentials.clientId === process.env.WALLET_CLIENT_ID ||
+    dvvCredentials.clientId === process.env.DEX_PROVISIONER_CLIENT_ID ||
+    dvvCredentials.clientSecret === process.env.DEX_PROVISIONER_CLIENT_SECRET ||
+    dvvCredentials.clientSecret === password
+  )
+    throw new Error('The DVV service requires its own Keycloak client and secret');
+  const client = await ensureDemoClient(admin, dvvCredentials);
+  if (principals.includes(id) || principals.includes(client.userId) || id === client.userId)
+    throw new Error('The DVV requires separate browser and service identities');
+  if ((await listBrowserRights(operatorApi, id)).length) throw new Error('The DVV login must have no Ledger rights');
+  const api = await loadServiceApi(client, dvvCredentials);
+  await db.transaction().execute(async (tx) => {
+    const dvvRow = { issuer: keycloakIssuer, subject: id, role: 'DVV', party_id: dvv, party_is_remote: false } as const;
+    await tx
+      .insertInto('accounts')
+      .values({ id: randomUUID(), display_name: 'dvv', ...dvvRow })
+      .onConflict((conflict) => conflict.doNothing())
+      .execute();
+    await tx
+      .selectFrom('accounts')
+      .select('id')
+      .where((eb) => eb.and(dvvRow))
+      .executeTakeFirstOrThrow(() => new Error('The DVV login does not match its local venue account'));
+    await ensureDemoLogin(
+      admin,
+      { id, username: 'dvv', email: 'dvv@example.com', firstName: 'Venue', lastName: 'DVV' },
+      password,
+    );
+    const rights = [{ kind: { CanActAs: { value: { party: dvv } } } }];
+    await ensureServiceUserRights(administrator, api, client.userId, rights, dvv);
+  });
 }
 
 /** Revokes the seeder's rights to act as the venue parties. Unexpected rights stop bootstrap for inspection. */
@@ -359,12 +405,16 @@ async function clearSeederRights(administrator: Ledger, userId: string, parties:
   await revokeRights(administrator, administrator.api, '', userId, rights);
 }
 
-/** Removes any Ledger API rights held by the demo operator's browser login. A missing ledger user needs no cleanup. */
-async function clearBrowserRights(administrator: Ledger, scoped: LedgerApi, subject: string): Promise<void> {
-  const rights = await listUserRights(scoped, subject).catch((error: unknown) => {
+function listBrowserRights(scoped: LedgerApi, subject: string) {
+  return listUserRights(scoped, subject).catch((error: unknown) => {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'USER_NOT_FOUND') return [];
     throw error;
   });
+}
+
+/** Removes any Ledger API rights held by the demo operator's browser login. A missing ledger user needs no cleanup. */
+async function clearBrowserRights(administrator: Ledger, scoped: LedgerApi, subject: string): Promise<void> {
+  const rights = await listBrowserRights(scoped, subject);
   await revokeRights(administrator, scoped, dexIdentityProviderId, subject, rights);
 }
 

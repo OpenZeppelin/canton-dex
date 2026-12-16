@@ -123,6 +123,38 @@ describe('pool proposals', () => {
     await expect(client.admin.reviewPoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
     await expect(client.admin.authorizePoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
   });
+
+  const reviewId = 'review';
+  const decision = { proposalCid: id, reviewId };
+  const proposal = { ...terms, requestId, proposalCid: id, provider: operator, reviewUntilMs: 1, reviewId };
+
+  it('lists proposals for the DVV and sends only the proposal CID and review ID to accept', async () => {
+    const reviews = [proposal, { ...proposal, proposalCid: 'external', reviewId: null }];
+    const accepted = { proposalCid: id, poolId: 'pool' };
+    const { client, calls } = createClientAnswering(({ method }) =>
+      createJsonResponse(200, method === 'GET' ? reviews : accepted),
+    );
+    await expect(client.governance.listPoolProposalReviews()).resolves.toEqual(reviews);
+    await expect(client.governance.acceptPoolProposal(decision)).resolves.toEqual(accepted);
+    const path = 'https://venue.example.com/v1/governance/pool-proposals';
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', path, undefined],
+      ['POST', `${path}/accept`, JSON.stringify(decision)],
+    ]);
+  });
+
+  it('rejects a proposal review with an invalid deadline', async () => {
+    const { client } = createClientWith([{ ...proposal, settlementDeadline: 'invalid' }]);
+    await expect(client.governance.listPoolProposalReviews()).rejects.toMatchObject({ kind: 'response' });
+  });
+
+  it.each([
+    ['another proposal', { proposalCid: 'other', poolId: 'pool' }, 200, 'response'],
+    ['an outdated review', { detail: 'Review changed' }, 409, 'http'],
+  ] as const)('rejects acceptance with %s', async (_label, body, status, kind) => {
+    const { client } = createClientWith(body, status);
+    await expect(client.governance.acceptPoolProposal(decision)).rejects.toMatchObject({ kind });
+  });
 });
 
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {

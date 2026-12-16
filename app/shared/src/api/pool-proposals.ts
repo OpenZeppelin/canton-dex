@@ -45,6 +45,25 @@ export const PoolProposal = Type.Object({
 });
 export type PoolProposal = Static<typeof PoolProposal>;
 
+export const PoolProposalReview = Type.Object({
+  ...terms,
+  proposalCid: contractIdText,
+  requestId: contractIdText,
+  provider: contractIdText,
+  reviewUntilMs: Type.Integer(),
+  reviewId: Type.Union([contractIdText, Type.Null()]),
+});
+export type PoolProposalReview = Static<typeof PoolProposalReview>;
+
+export const PoolProposalDecision = Type.Object(
+  { proposalCid: contractIdText, reviewId: contractIdText },
+  { additionalProperties: false },
+);
+export type PoolProposalDecision = Static<typeof PoolProposalDecision>;
+
+export const PoolAcceptance = Type.Object({ proposalCid: contractIdText, poolId: contractIdText });
+export type PoolAcceptance = Static<typeof PoolAcceptance>;
+
 export function getPoolProposalError(terms: PoolProposalTerms, options: PoolProposalOptions) {
   const { base, quote, feeBps } = terms;
   if (base.id === quote.id && base.admin === quote.admin) return 'Choose two different tokens.';

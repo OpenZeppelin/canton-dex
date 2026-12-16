@@ -259,6 +259,15 @@ export async function requireOperatorParty(db: Db, caller: Caller) {
   return party;
 }
 
+export async function listDvvPools(db: Db, dvv: string) {
+  const { pool, state } = await loadPackages();
+  const [contracts, paused] = await Promise.all([listVenueContracts(dvv, [pool, state]), loadPausedPoolIds(db)]);
+  const states = groupPoolStates(contracts, state.id);
+  return contracts
+    .filter(({ templateId }) => templateId === pool.id)
+    .map(({ contractId, value }) => toPoolSummary(contractId, value, false, states.get(contractId), paused));
+}
+
 export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
 
 /**

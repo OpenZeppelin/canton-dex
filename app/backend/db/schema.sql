@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     issuer TEXT NOT NULL,
     subject TEXT NOT NULL,
     display_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('TRADER', 'OPERATOR')),
+    role TEXT NOT NULL CHECK (role IN ('TRADER', 'OPERATOR', 'DVV')),
     party_id TEXT UNIQUE,
     party_is_remote BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT party_is_remote OR party_id IS NOT NULL),
     UNIQUE (issuer, subject)
@@ -168,6 +168,8 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
     proposal_command JSONB,
     command_rejected BOOLEAN NOT NULL DEFAULT FALSE,
     proposal_cid TEXT UNIQUE,
+    acceptance_command JSONB,
+    creation JSONB,
     status TEXT CHECK (status IN ('PENDING', 'CREATED', 'REJECTED', 'WITHDRAWN', 'EXPIRED')),
     CHECK ((status IS NULL) = (proposal_cid IS NULL))
 );
