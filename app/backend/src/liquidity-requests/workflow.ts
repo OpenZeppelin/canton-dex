@@ -267,7 +267,8 @@ async function recordLiquidityRequest<Q extends RequestQuote, P extends Prepared
 
 const RECORD_CHECK_LIMIT = 8;
 const RECORD_CHECK_RETRY_MS = 5_000;
-const RECORD_CHECK_MAX_RETRY_MS = 300_000;
+/** A request has minutes to settle, so a check that keeps failing still runs within this of the service's return. */
+const RECORD_CHECK_MAX_RETRY_MS = 30_000;
 
 /**
  * Records the requests whose allocations Canton holds, even if the trader disconnects before the DEX hears from
