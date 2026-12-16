@@ -64,6 +64,63 @@ it('looks up a page of faucet receipts with one request', async () => {
   ]);
 });
 
+describe('pool proposals', () => {
+  const route = 'https://venue.example.com/v1/admin/pool-proposals';
+  const terms = {
+    operator: 'operator',
+    dvv: 'dvv',
+    factoryCid: 'factory',
+    registryCid: 'rules',
+    base: { admin: 'dvv', id: 'dCBTC', decimals: 6, amount: '0.1' },
+    quote: { admin: 'dvv', id: 'deXAU', decimals: 6, amount: '2.5' },
+    feeBps: 30,
+    settlementDeadline: '2026-12-15T12:00:00.000Z',
+  };
+
+  const { operator, dvv, factoryCid, registryCid, settlementDeadline } = terms;
+  const options = { operator, dvv, factoryCid, registryCid, settlementDeadline, tokens: [], reviewUntilMs: 1 };
+
+  it.each([
+    [
+      'token precision',
+      'loadPoolProposalOptions',
+      { ...options, tokens: [{ admin: dvv, id: 'silver', decimals: 11 }] },
+    ],
+    ['proposal list', 'listPoolProposals', {}],
+    [
+      'proposal deadline',
+      'listPoolProposals',
+      [{ ...terms, requestId, status: 'PENDING', settlementDeadline: 'invalid' }],
+    ],
+  ] as const)('rejects an invalid %s', async (_, method, body) => {
+    const { client } = createClientWith(body);
+    await expect(client.admin[method]()).rejects.toMatchObject({ kind: 'response' });
+  });
+
+  it('loads options, reviews terms and lists pending proposals', async () => {
+    const proposals = [{ ...terms, requestId, status: 'PENDING' }];
+    const { client, calls } = createClientAnswering(({ url }) =>
+      createJsonResponse(200, url === route ? proposals : url.endsWith('/options') ? options : { requestId }),
+    );
+    await expect(client.admin.loadPoolProposalOptions()).resolves.toEqual(options);
+    await expect(client.admin.reviewPoolProposal(requestId.toUpperCase(), terms)).resolves.toEqual({ requestId });
+    await expect(client.admin.listPoolProposals()).resolves.toEqual(proposals);
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', route + '/options', undefined],
+      ['POST', route + '/' + requestId.toUpperCase() + '/review', JSON.stringify(terms)],
+      ['GET', route, undefined],
+    ]);
+  });
+
+  it.each([
+    ['another request', { requestId: id }, 200, 'response'],
+    ['a pair conflict', { detail: 'Pair unavailable' }, 409, 'http'],
+  ] as const)('rejects %s', async (_label, body, status, kind) => {
+    const { client } = createClientWith(body, status);
+    await expect(client.admin.reviewPoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
+  });
+});
+
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {
   const pools: PoolSummary[] = [
     {

@@ -22,6 +22,7 @@ import {
 import type { Caller } from '../iam/authentication.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
+import { parsePoolInstrument } from '../venue/helpers.js';
 import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 
@@ -55,11 +56,10 @@ async function findRequestPool(partyId: string, poolId: string) {
   const reserves = findUniqueContract(state.id);
   if (!selected || !configuration || !reserves || configuration.value.venueOperator !== reserves.value.venueOperator)
     throw new HttpError(409, 'The venue cannot identify the current pool configuration and reserves');
-  const parsePoolToken = (value: unknown) => {
-    const { instrument, decimals } = requireObject(value);
-    const { admin, id } = requireObject(instrument);
-    return { admin: requireText(admin), id: requireText(id), decimals: Number(requireText(decimals)) };
-  };
+  const parsePoolToken = (value: unknown) => ({
+    ...parsePoolInstrument(value),
+    decimals: Number(requireText(requireObject(value).decimals)),
+  });
   const base = parsePoolToken(selected.value.baseToken);
   const quote = parsePoolToken(selected.value.quoteToken);
   const lp = parsePoolToken(selected.value.lpToken);

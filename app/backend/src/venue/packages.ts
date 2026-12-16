@@ -8,6 +8,7 @@ import { createCachedLoader, requireObject, requireText } from '../canton/helper
 
 /** The DVV's template through which the operator proposes a pool. */
 const POOL_FACTORY_TEMPLATE = 'PoolFactory:PoolFactory';
+const POOL_PROPOSAL_TEMPLATE = 'PoolFactory:PoolProposal';
 
 async function loadPackagesUncached() {
   const manifest = await loadDarManifest(contractDarPath);
@@ -16,6 +17,7 @@ async function loadPackagesUncached() {
     dexId: dex.id,
     delegation: dex.getTemplate('VenueDelegation:VenueDelegation'),
     factory: dex.getTemplate(POOL_FACTORY_TEMPLATE),
+    proposal: dex.getTemplate(POOL_PROPOSAL_TEMPLATE),
     pool: dex.getTemplate(POOL_TEMPLATES.pool),
     config: dex.getTemplate(POOL_TEMPLATES.config),
     state: dex.getTemplate(POOL_STATE_TEMPLATE),

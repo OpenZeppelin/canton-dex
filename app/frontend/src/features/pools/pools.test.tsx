@@ -1,5 +1,7 @@
 import {
   DexClientError,
+  type PoolProposalOptions,
+  type PoolProposalTerms,
   type Position,
   type SwapAuthorization,
   type SwapSnapshot,
@@ -8,7 +10,7 @@ import {
 } from '@canton-dex/client';
 import { createWalletConnection, WalletError, type approveCip103Swap } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
 import { createClientForTest, createPoolForTest } from '../../test/client';
 import { clickButton, createOnboardingIn, selectTab, signer } from '../../test/onboarding';
@@ -33,6 +35,7 @@ import {
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
 } from './helpers';
+import { OperatorPools } from './OperatorPools';
 import { RequestResult } from './RequestResult';
 import { TraderPools } from './TraderPools';
 
@@ -1701,4 +1704,95 @@ it('offers a new review once the venue reports that the swap expired without a r
   await clickButton('New swap');
   expect(screen.getByRole('heading', { name: 'Swap' })).toBe(document.activeElement);
   expect(screen.getByRole('form', { name: 'Swap' })).toBeDefined();
+});
+
+describe('pool proposals', () => {
+  const venue = {
+    operator: 'operator::venue',
+    dvv: 'dvv::venue',
+    factoryCid: 'factory',
+    registryCid: 'registry',
+    settlementDeadline: new Date(Date.now() + 900_000).toISOString(),
+  };
+  const base = { admin: venue.dvv, id: 'dCBTC', decimals: 6 };
+  const quote = { admin: venue.dvv, id: 'deXAU', decimals: 6 };
+  const options: PoolProposalOptions = {
+    ...venue,
+    reviewUntilMs: Date.now() + 795_000,
+    tokens: [base, quote],
+  };
+  const terms: PoolProposalTerms = {
+    ...venue,
+    base: { ...base, amount: '0.1' },
+    quote: { ...quote, amount: '2.5' },
+    feeBps: 30,
+  };
+
+  async function reviewPair() {
+    const client = createClientForTest();
+    client.pools.listPools.mockResolvedValue([]);
+    client.admin.loadPoolProposalOptions.mockResolvedValue(options);
+    client.admin.reviewPoolProposal.mockResolvedValue({ requestId: 'review' });
+    const view = render(<OperatorPools client={client} />);
+    await clickButton('New pool');
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Base token' }), { target: { value: base.id } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Quote token' }), { target: { value: quote.id } });
+    fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: terms.base.amount } });
+    fireEvent.change(screen.getByLabelText('Quote amount'), { target: { value: terms.quote.amount } });
+    await clickButton('Review terms');
+    return { client, view };
+  }
+
+  it('reviews the seed without saving a proposal', async () => {
+    const { client } = await reviewPair();
+    expect(client.admin.reviewPoolProposal).toHaveBeenCalledExactlyOnceWith(expect.any(String), terms);
+    await screen.findByText('25 deXAU per dCBTC');
+    expect(screen.getByText(/locked permanently.*no LP tokens/)).toBeDefined();
+    expect(screen.queryByRole('button', { name: /fund|sign|submit|propose/i })).toBeNull();
+    expect(screen.getByText(venue.operator)).toBeDefined();
+    expect(screen.getByText('30 bps (0.3%)')).toBeDefined();
+    expect(document.querySelector('time')?.dateTime).toBe(venue.settlementDeadline);
+    await clickButton('Cancel');
+    expect(screen.queryByText('25 deXAU per dCBTC')).toBeNull();
+  });
+
+  it('requires another review after editing and rejects amounts beyond the token precision', async () => {
+    const { client } = await reviewPair();
+    await clickButton('Edit terms');
+    client.admin.loadPoolProposalOptions.mockClear();
+    fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: '0.0000001' } });
+    await clickButton('Review terms');
+    expect(screen.getByRole('alert').textContent).toContain('6 decimal places');
+    expect(client.admin.reviewPoolProposal).toHaveBeenCalledOnce();
+    expect(client.admin.loadPoolProposalOptions).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: '100000000000' } });
+    await clickButton('Review terms');
+    await screen.findByText('<0.0000000001 deXAU per dCBTC');
+  });
+
+  it('keeps the form editable when the pair is taken', async () => {
+    const { client } = await reviewPair();
+    await clickButton('Edit terms');
+    client.admin.reviewPoolProposal.mockRejectedValue(new Error('Pair unavailable'));
+    await clickButton('Review terms');
+    await screen.findByText(/Pair unavailable/);
+    expect(screen.getByLabelText<HTMLInputElement>('Base amount').value).toBe('0.1');
+  });
+
+  it('closes the review window before settlement', async () => {
+    const { client, view } = await reviewPair();
+    vi.useFakeTimers({ toFake: ['Date'], now: options.reviewUntilMs });
+    view.rerender(<OperatorPools client={client} />);
+    expect(screen.getByText(/review window has closed/)).toBeDefined();
+  });
+
+  it('shows the recorded status even after the settlement deadline', async () => {
+    const client = createClientForTest();
+    client.pools.listPools.mockResolvedValue([]);
+    client.admin.listPoolProposals.mockResolvedValue([
+      { ...terms, requestId: 'proposal', status: 'EXPIRED', settlementDeadline: '2000-01-01T00:00:00.000Z' },
+    ]);
+    render(<OperatorPools client={client} />);
+    await screen.findByText('dCBTC/deXAU · EXPIRED');
+  });
 });

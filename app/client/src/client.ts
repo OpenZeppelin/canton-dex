@@ -4,6 +4,8 @@ import {
   isSameWithdrawalQuoteInput,
   isSwapSnapshotFor,
   isVenueTime,
+  PoolProposal,
+  PoolProposalOptions,
   SwapRequestStatus,
   verifyDepositLimits,
   verifyWithdrawalLimits,
@@ -19,6 +21,7 @@ import type {
   FaucetRequest,
   FaucetSubmission,
   LiquidityRequestListQuery,
+  LiquidityRequestPath,
   LiquidityRequestStatus,
   LiquidityRequestSubmission,
   Onboarding,
@@ -31,6 +34,7 @@ import type {
   PartyKey,
   PartySubmission,
   PoolPause,
+  PoolProposalTerms,
   PoolSummary,
   Position,
   ProblemCode,
@@ -239,6 +243,9 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     return send<T>(query.size ? `${route}?${query.toString()}` : route, options);
   }
   const depositRoute = '/v1/deposit-requests';
+  const proposalRoute = '/v1/admin/pool-proposals';
+  const hasValidDeadline = ({ settlementDeadline }: Pick<PoolProposalTerms, 'settlementDeadline'>) =>
+    Number.isFinite(Date.parse(settlementDeadline));
   const swapRoute = '/v1/swap-requests';
   const swapPath = (id: string, action: string) => `${swapRoute}/${encodePathSegment(id)}${action}`;
   const recoveryRoute = `${swapRoute}/recovery`;
@@ -403,6 +410,27 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         loadRequestPage<WithdrawalRequestPage>(withdrawalRoute, query),
     },
     admin: {
+      loadPoolProposalOptions: async (options?: RequestOptions) => {
+        const result = await send<unknown>(`${proposalRoute}/options`, options);
+        if (!Value.Check(PoolProposalOptions, result) || !hasValidDeadline(result))
+          throw new DexClientError('response', 'The venue returned invalid pool settings.');
+        return result;
+      },
+      reviewPoolProposal: (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
+        verifyResponse(
+          send<LiquidityRequestPath>(`${proposalRoute}/${encodePathSegment(requestId)}/review`, options, {
+            body: terms,
+          }),
+          { requestId: requestId.toLowerCase() },
+          undefined,
+          'The venue returned another pool proposal.',
+        ),
+      listPoolProposals: async (options?: RequestOptions) => {
+        const result = await send<unknown>(proposalRoute, options);
+        if (!Value.Check(Type.Array(PoolProposal), result) || !result.every(hasValidDeadline))
+          throw new DexClientError('response', 'The venue returned invalid pool proposals.');
+        return result;
+      },
       /** All applications, oldest first. */
       listOnboardings: async (options?: RequestOptions) => send<Onboarding[]>('/v1/admin/onboardings', options),
       /** An identical repeat by the same operator returns the saved review; a different one fails with HTTP 409. */

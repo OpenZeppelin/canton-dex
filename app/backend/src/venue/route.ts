@@ -1,12 +1,31 @@
-import { PoolReference } from '@canton-dex/shared';
+import { LiquidityRequestPath, PoolProposalTerms, PoolReference } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
-import { listPools, pausePool, resumePool, type VenueServices } from './workflow.js';
+import {
+  listPoolProposals,
+  listPools,
+  loadPoolProposalOptions,
+  pausePool,
+  resumePool,
+  reviewPoolProposal,
+  type VenueServices,
+} from './workflow.js';
 
 const operator = { access: 'OPERATOR' } as const;
 
 /** Serves the signed-in caller's pool list at /v1/pools, and the operator's pause and resume of a pool. */
 export function registerVenueRoutes(app: FastifyInstance, services: VenueServices): void {
+  const proposals = '/v1/admin/pool-proposals';
+  app.get(`${proposals}/options`, { config: operator }, (request) =>
+    loadPoolProposalOptions(services.db, requireCaller(request)),
+  );
+  app.get(proposals, { config: operator }, (request) => listPoolProposals(services.db, requireCaller(request)));
+  app.post<{ Params: LiquidityRequestPath; Body: PoolProposalTerms }>(
+    `${proposals}/:requestId/review`,
+    { config: operator, schema: { params: LiquidityRequestPath, body: PoolProposalTerms } },
+    (request) => reviewPoolProposal(services.db, requireCaller(request), request.params.requestId, request.body),
+  );
+
   app.get('/v1/pools', { config: { access: 'authenticated' } }, (request) =>
     listPools(services, requireCaller(request)),
   );

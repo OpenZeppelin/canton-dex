@@ -8,6 +8,7 @@ import {
   poolRunningLabel,
   poolsLoadingMessage,
 } from './helpers';
+import { PoolProposals } from './PoolProposals';
 import './pools.css';
 
 /**
@@ -59,6 +60,7 @@ export function OperatorPools({ client }: { client: DexClient }) {
           })}
         </div>
       )}
+      <PoolProposals admin={client.admin} />
     </section>
   );
 }

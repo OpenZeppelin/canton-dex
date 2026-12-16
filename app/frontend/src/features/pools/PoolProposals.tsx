@@ -1,0 +1,177 @@
+import type { DexClient, PoolProposalOptions, PoolProposalTerms } from '@canton-dex/client';
+import {
+  calculateLiquidityRatio,
+  DAML_DECIMAL_PLACES,
+  getPoolProposalError,
+  isSameAmount,
+  unitsToDecimal,
+} from '@canton-dex/shared';
+import { Button, Card, Input, LoadingButton } from '@openzeppelin/ui-components';
+import { useState, type SubmitEvent } from 'react';
+import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import { DefinitionList } from './DefinitionList';
+import { formatTolerance } from './helpers';
+import { LocalTime } from './LocalTime';
+import { useTimeReached } from './useTimeReached';
+
+type Admin = DexClient['admin'];
+
+function ProposalTerms({ terms }: { terms: PoolProposalTerms }) {
+  const { base, quote, operator, feeBps, settlementDeadline } = terms;
+  const price = calculateLiquidityRatio(DAML_DECIMAL_PLACES, 'down', '1', quote.amount, base.amount);
+  const shownPrice = isSameAmount(price, '0') ? `<${unitsToDecimal(1n)}` : price;
+  return (
+    <DefinitionList
+      rows={[
+        ['Base', `${base.amount} ${base.id}`],
+        ['Base admin', base.admin],
+        ['Quote', `${quote.amount} ${quote.id}`],
+        ['Quote admin', quote.admin],
+        ['Price (rounded down)', `${shownPrice} ${quote.id} per ${base.id}`],
+        ['Fee', `${String(feeBps)} bps (${formatTolerance(feeBps)})`],
+        ['Operator (provider)', operator],
+        ['Settlement deadline', <LocalTime time={settlementDeadline} />],
+      ]}
+    />
+  );
+}
+
+function NewPool({ admin, onClose }: { admin: Admin; onClose: () => void }) {
+  const [review, setReview] = useState<PoolProposalTerms>();
+  const check = useAction((terms: PoolProposalTerms, settings: PoolProposalOptions) => {
+    const message = getPoolProposalError(terms, settings);
+    if (message) throw new Error(message);
+    return admin.reviewPoolProposal(crypto.randomUUID(), terms).then(() => {
+      setReview(terms);
+    });
+  });
+  const options = useAsync((signal) => admin.loadPoolProposalOptions({ signal }), {
+    enabled: !review && !check.pending,
+  });
+  const expired = useTimeReached(options.data?.reviewUntilMs);
+
+  function onReview(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!options.data || review) return;
+    const { tokens, reviewUntilMs, ...venue } = options.data;
+    if (Date.now() >= reviewUntilMs) return;
+    const fields = new FormData(event.currentTarget);
+    function findSeedToken(side: string) {
+      const token = tokens.find(({ id }) => id === fields.get(side));
+      const amount = fields.get(`${side}Amount`);
+      if (!token || typeof amount !== 'string') return;
+      return { ...token, amount: amount.trim() };
+    }
+    const base = findSeedToken('Base');
+    const quote = findSeedToken('Quote');
+    if (!base || !quote) return;
+    const terms = { ...venue, base, quote, feeBps: Number(fields.get('feeBps')) };
+    void check.perform(terms, options.data);
+  }
+
+  function onEditTerms() {
+    setReview(undefined);
+  }
+
+  return (
+    <Card className="pool-catalogue-card">
+      <div className="flex items-center justify-between">
+        <h3>{review ? 'Review pool' : 'New pool'}</h3>
+        <Button variant="ghost" disabled={check.pending} onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+      <ErrorBanner error={options.error} title="Could not load pool settings" onRetry={options.reload} />
+      {!options.data && !options.error && <p role="status">Loading pool settings…</p>}
+      {options.data && !options.error && (
+        <form hidden={!!review} onChange={check.clearError} onSubmit={onReview}>
+          <fieldset disabled={check.pending} className="grid gap-4 sm:grid-cols-2">
+            {['Base', 'Quote'].map((side) => (
+              <div key={side} className="liquidity-amount-panel">
+                <label className="grid gap-2 text-sm">
+                  {side} token
+                  <select name={side} className="h-10 rounded-md border bg-background px-3" required defaultValue="">
+                    <option value="" disabled>
+                      Choose a token
+                    </option>
+                    {options.data?.tokens.map(({ id }) => (
+                      <option key={id} value={id}>
+                        {id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-2 text-sm">
+                  {side} amount
+                  <Input name={`${side}Amount`} required inputMode="decimal" placeholder="0.00" />
+                </label>
+              </div>
+            ))}
+            <label className="grid gap-2 text-sm">
+              Fee (bps)
+              <Input name="feeBps" type="number" required defaultValue="30" />
+            </label>
+            <LoadingButton type="submit" className="self-end" loading={check.pending} disabled={expired}>
+              Review terms
+            </LoadingButton>
+          </fieldset>
+          <ErrorBanner error={check.error} title="Could not review the pool" />
+        </form>
+      )}
+      {review && (
+        <>
+          <ProposalTerms terms={review} />
+          <p className="text-sm">
+            If the DVV accepts, both amounts stay locked permanently. The operator receives no LP tokens.
+          </p>
+          <Button variant="outline" onClick={onEditTerms}>
+            Edit terms
+          </Button>
+        </>
+      )}
+      {expired && (
+        <p role="status">
+          The review window has closed.{' '}
+          {review ? (
+            'Edit the terms to refresh it.'
+          ) : (
+            <Button variant="link" onClick={options.reload}>
+              Refresh deadline
+            </Button>
+          )}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+export function PoolProposals({ admin }: { admin: Admin }) {
+  const [creating, setCreating] = useState(false);
+  const proposals = useAsync((signal) => admin.listPoolProposals({ signal }));
+
+  function onNewPool() {
+    setCreating(true);
+  }
+
+  function onClose() {
+    setCreating(false);
+  }
+
+  return (
+    <section className="grid gap-4">
+      <div className="flex items-center justify-between">
+        <h2>Pool proposals</h2>
+        {!creating && <Button onClick={onNewPool}>New pool</Button>}
+      </div>
+      {creating && <NewPool admin={admin} onClose={onClose} />}
+      <ErrorBanner error={proposals.error} title="Could not load pool proposals" onRetry={proposals.reload} />
+      {!proposals.error &&
+        proposals.data?.map((proposal) => (
+          <Card key={proposal.requestId} className="pool-catalogue-card">
+            <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposal.status}`}</h3>
+            <ProposalTerms terms={proposal} />
+          </Card>
+        ))}
+    </section>
+  );
+}

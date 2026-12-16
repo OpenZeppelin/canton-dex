@@ -78,6 +78,9 @@ export function createClientForTest() {
         .mockRejectedValue(unexpected),
     },
     admin: {
+      loadPoolProposalOptions: vi.fn<DexClient['admin']['loadPoolProposalOptions']>().mockRejectedValue(unexpected),
+      reviewPoolProposal: vi.fn<DexClient['admin']['reviewPoolProposal']>().mockRejectedValue(unexpected),
+      listPoolProposals: vi.fn<DexClient['admin']['listPoolProposals']>().mockResolvedValue([]),
       listOnboardings: vi.fn<DexClient['admin']['listOnboardings']>().mockRejectedValue(unexpected),
       reviewOnboarding: vi.fn<DexClient['admin']['reviewOnboarding']>().mockRejectedValue(unexpected),
       pausePool: vi.fn<DexClient['admin']['pausePool']>().mockRejectedValue(unexpected),
