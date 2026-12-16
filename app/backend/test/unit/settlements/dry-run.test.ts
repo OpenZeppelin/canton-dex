@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
+import { SKIP_REASONS } from '../../../src/platform/database.js';
 import { createSettlementDryRun, type DryRunOutcome } from '../../../src/settlements/dry-run.js';
 import { createLaterDeadline, createPastDeadline } from '../../settlement-fixture.js';
 
@@ -27,4 +29,15 @@ it('continues from the state the requests of the previous call left', () => {
 it('skips a request past its deadline before its own checks, so the next one keeps the state', () => {
   const requests = [toRequest(3, createPastDeadline()), toRequest(4)];
   expect(createDryRun(5)(requests)).toEqual([{ request: requests[0], reason: 'Expired' }]);
+});
+
+it('knows every skip reason of the pool contract', async () => {
+  const tokens = await readFile(new URL('../../../../contracts/daml/Lib/Tokens.daml', import.meta.url), 'utf8');
+  const [, constructors = ''] = /data SkipReason\s*=([^]*?)deriving/.exec(tokens) ?? [];
+  expect(
+    constructors
+      .split(/[\s|]+/)
+      .filter(Boolean)
+      .toSorted(),
+  ).toEqual(SKIP_REASONS.toSorted());
 });

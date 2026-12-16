@@ -2,10 +2,9 @@ import { EMPTY_EXTRA_ARGS, toSwapSettlementId } from '@canton-dex/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as canton from '../../../src/canton/ledger.js';
 import type { Transaction } from '../../../src/canton/ledger.js';
+import { CANCEL_REQUEST_CHOICE, findGrantRejection } from '../../../src/settlements/settlement-ledger.js';
 import {
-  CANCEL_REQUEST_CHOICE,
   SETTLE_SWAPS_CHOICE,
-  findSwapGrantRejection,
   swapSettlementLedger,
   type SwapSettlementRequest,
 } from '../../../src/swaps/settlement-ledger.js';
@@ -60,11 +59,12 @@ const cancellation = { ...attempt, requests: [{ ...request, cancelReason: 'Acces
 
 afterEach(() => vi.restoreAllMocks());
 
-function mockLedger(archived?: string) {
+function mockLedger(archived?: string, grantLookupError?: Error) {
   const { lookup } = mockDepositVenue();
   const { api } = createFakeLedger({
     'POST /v2/events/events-by-contract-id': ({ body }: { body: { contractId: string } }) => {
       const { contractId } = body;
+      if (grantLookupError && contractId === request.grantCid) throw grantLookupError;
       return contractId === archived
         ? { archived: { archivedEvent: { contractId, offset: 12 } } }
         : { created: { createdEvent: createContract('registry:Rules:Rules', contractId, {}) } };
@@ -133,12 +133,21 @@ it('reports ledger evidence when an owner withdrew one leg before cancellation',
   });
 });
 
+it('keeps the submit error and the lookup error when the grant lookup fails too', async () => {
+  const lookupError = new Error('Lookup failed');
+  const submitError = new Error('Submit failed');
+  mockLedger(undefined, lookupError).mockRejectedValue(submitError);
+  await expect(swapSettlementLedger.submitSettlement(attempt)).rejects.toMatchObject({
+    errors: [submitError, lookupError],
+  });
+});
+
 it('checks grant absence at a snapshot that covers the settlement checkpoint', async () => {
   mockDepositReader();
   vi.spyOn(operatorLedger.api, 'post').mockRejectedValue(createCantonError({ code: 'CONTRACT_EVENTS_NOT_FOUND' }));
   const end = vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValueOnce(attempt.beginOffset - 1);
   const absent = vi.spyOn(canton, 'isContractAbsentAtOffset').mockResolvedValue(true);
-  const check = () => findSwapGrantRejection('dvv', attempt.beginOffset, request.grantCid);
+  const check = () => findGrantRejection('dvv', attempt.beginOffset, request.grantCid);
 
   await expect(check()).resolves.toBeUndefined();
   expect(absent).not.toHaveBeenCalled();
@@ -200,6 +209,17 @@ it.each([
     end: 11,
     result: { ...expected, updateId: 'update' },
   });
+});
+
+it('records a skip reason from a newer pool package as Unknown and logs it, so the attempt still closes', async () => {
+  using log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const result = { stateCid, outcomes: [{ tag: 'Skipped', value: { reason: 'Later' } }] };
+  mockHistory(SETTLE_SWAPS_CHOICE, { poolCid: depositPoolId, batch }, result);
+  await expect(swapSettlementLedger.findSettlement(attempt)).resolves.toMatchObject({
+    outcome: 'found',
+    result: { outcome: 'skipped', reason: 'Unknown' },
+  });
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('Unknown skip reason in settlement: Later'));
 });
 
 it('requires the recorded pair before reporting a cancellation', async () => {

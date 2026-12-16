@@ -5,6 +5,7 @@
  */
 export type { Role, Profile } from './api/account.js';
 export type { DisclosedContract } from './api/helpers.js';
+export { PREPARED_TRANSACTION_HASHING_SCHEME } from './api/helpers.js';
 export {
   DocumentCategory,
   OnboardingDocument,
@@ -23,6 +24,8 @@ export {
   PartyChallengeRequest,
   PartyConfirmation,
   createPingArguments,
+  PING_PACKAGE_ID,
+  PING_TEMPLATE_ID,
   PartySubmission,
   PARTY_REGISTRATION_BLOCKS,
   isPartyRegistrationBlock,
@@ -51,13 +54,13 @@ export {
 export {
   isGrantable,
   FaucetRequest,
-  PREPARED_TRANSACTION_HASHING_SCHEME,
   FAUCET_GRANT_MODULE,
   FAUCET_GRANT_TEMPLATE,
   FAUCET_CLAIM_CHOICE,
   FaucetSubmission,
   FaucetClaim,
   FaucetClaimLookup,
+  FaucetClaimPath,
 } from './api/faucet.js';
 export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';

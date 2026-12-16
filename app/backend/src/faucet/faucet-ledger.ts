@@ -5,23 +5,21 @@ import {
   type FaucetInstrument,
   type PartyTopology,
 } from '@canton-dex/shared';
-import { loadHoldingTotals, sumHoldings, type HoldingRecord } from '../canton/holdings.js';
+import { listHoldingTotals, sumHoldings, type HoldingRecord } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
-import {
-  listActiveContracts,
-  createExerciseCommand,
-  createLedgerForCaller,
-  createSdkForCaller,
-  type Contract,
-} from '../canton/ledger.js';
+import { listActiveContracts, createExerciseCommand, createLedgerForCaller, type Contract } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
+import { findPartyReader } from '../iam/ledger-user.js';
 import { ledgerApiUrl } from '../platform/config.js';
-import { operatorLedger, loadSynchronizerId, loadVenueDvv } from '../venue/pools.js';
+import { operatorLedger, loadSynchronizerId, loadVenueDvv, parseTokenDecimals } from '../venue/pools.js';
 import { loadFaucetPackages, type FaucetPackages } from './packages.js';
 import { requireList, requireObject, requireText, parseDecimal } from '../canton/helpers.js';
 
 const WITHDRAW_CHOICE = 'TestTokenGrant_Withdraw';
 const ISSUE_GRANT_CHOICE = 'TestTokenFaucet_IssueGrant';
+
+/** A registered party with the key of the Snap wallet that signs for it. */
+type SnapParty = Pick<PartyTopology, 'partyId' | 'publicKey'>;
 
 /** An unclaimed grant or the receipt of a claimed one. */
 type Grant = FaucetClaim & Pick<Contract, 'contractId'>;
@@ -64,13 +62,17 @@ export const faucetLedger = {
     const rules = approved.find((c) => c.contractId === faucet?.value.rulesCid);
     if (!faucet || !rules) return null;
     let issued: Contract[] = [];
-    if (recipient?.isWalletLinked) {
-      // The operator observes each grant and receipt. The DEX login can differ from the wallet login.
-      issued = await operatorLedger.listContracts(operator, [templates.grant, templates.receipt]);
-    } else if (recipient) {
-      const api = createLedgerForCaller(ledgerApiUrl, recipient.trader.accessToken);
-      const { offset = 0 } = await api.get('/v2/state/ledger-end', { query: {} });
-      issued = await listActiveContracts(api, recipient.party, [templates.grant, templates.receipt], offset);
+    if (recipient) {
+      const api = recipient.isWalletLinked
+        ? await findPartyReader(recipient.trader, recipient.party)
+        : createLedgerForCaller(ledgerApiUrl, recipient.trader.accessToken);
+      if (api) {
+        const { offset = 0 } = await api.get('/v2/state/ledger-end', { query: {} });
+        issued = await listActiveContracts(api, recipient.party, [templates.grant, templates.receipt], offset);
+      } else {
+        // The DEX login is not the wallet's user. The operator observes every recipient's grants and receipts.
+        issued = await operatorLedger.listContracts(operator, [templates.grant, templates.receipt]);
+      }
     }
     const getIssuedToRecipient = (templateId: string): Grant[] =>
       issued
@@ -89,10 +91,10 @@ export const faucetLedger = {
       contractId: faucet.contractId,
       rules,
       instruments: requireList(faucet.value.instruments).map((entry): FaucetInstrument => {
-        const { instrumentId, decimals, defaultAmount, maxAmount } = requireObject(entry);
+        const { instrumentId, defaultAmount, maxAmount } = requireObject(entry);
         return {
           instrumentId: requireText(instrumentId),
-          decimals: Number(requireText(decimals)),
+          decimals: parseTokenDecimals(entry),
           defaultAmount: parseDecimal(defaultAmount),
           maxAmount: parseDecimal(maxAmount),
         };
@@ -136,7 +138,7 @@ export const faucetLedger = {
    * disclosed, since the trader is not one of its stakeholders. Returns the transaction and the
    * base64 hash the wallet signs. The participant refuses the transaction after `expiresAt`.
    */
-  async prepareClaim(trader: Caller, party: PartyTopology, faucet: Faucet, grantCid: string, expiresAt: string) {
+  async prepareClaim(trader: Caller, party: SnapParty, faucet: Faucet, grantCid: string, expiresAt: string) {
     const claim = createExerciseCommand(faucet.templates.grant, grantCid, FAUCET_CLAIM_CHOICE, {});
     return prepareSubmission(
       createLedgerForCaller(ledgerApiUrl, trader.accessToken),
@@ -149,7 +151,7 @@ export const faucetLedger = {
   },
 
   /** Executes a prepared claim with the wallet's signature and waits for Canton to commit it. */
-  executeClaim(trader: Caller, party: PartyTopology, preparedTransaction: string, signature: string) {
+  executeClaim(trader: Caller, party: SnapParty, preparedTransaction: string, signature: string) {
     return executeSubmission(
       createLedgerForCaller(ledgerApiUrl, trader.accessToken),
       party,
@@ -160,19 +162,21 @@ export const faucetLedger = {
 
   /** Totals the holdings the party owns, of any CIP-0112 registry, read with the trader's own rights. */
   async listBalances(trader: Caller, party: string): Promise<Balance[]> {
-    return loadHoldingTotals(await createSdkForCaller(ledgerApiUrl, trader.accessToken), party);
+    return listHoldingTotals(createLedgerForCaller(ledgerApiUrl, trader.accessToken), party);
   },
 
   /**
-   * Totals what a wallet-linked party holds of the faucet registry's instruments. The DEX login can
-   * differ from the wallet login and then has no rights for the party, so the operator service reads
-   * the registry's holdings as the DVV, which signs each of them, and keeps this party's. Holdings of
-   * other registries are not included. Null when the venue has no faucet.
+   * Totals what a wallet-linked party holds. When the DEX login is also the wallet's user, the trader's
+   * own rights read the party's holdings of any registry. Otherwise the login has no rights for the
+   * party, so the operator service reads the faucet registry's holdings as the DVV, which signs each of
+   * them, and keeps this party's; holdings of other registries are then not included, and the result is
+   * null when the venue has no faucet.
    *
-   * The SDK's holding list is not used for this read: for a reader that is not the owner it stops at
-   * the participant's list limit without saying so, and its paged variant returns only the reader's own.
+   * Neither read uses the SDK's holding list: it asks for the whole snapshot in one response, which the
+   * participant caps, and its paged variant returns only the reader's own holdings.
    */
-  async listLinkedBalances(party: string): Promise<Balance[] | null> {
+  async listLinkedBalances(trader: Caller, party: string): Promise<Balance[] | null> {
+    if (await findPartyReader(trader, party)) return faucetLedger.listBalances(trader, party);
     const templates = await loadFaucetPackages();
     const dvv = templates && (await loadVenueDvv(await operatorLedger.loadPrimaryParty()));
     if (!templates || !dvv) return null;

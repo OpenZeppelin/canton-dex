@@ -22,7 +22,7 @@ async function openApplication(name = applied.application.legalName) {
 describe('the list of applications', () => {
   it('shows a loading line and then an empty list', async () => {
     setup([]);
-    expect(screen.getByRole('status').textContent).toBe('Loading requests…');
+    expect(screen.getByRole('status').textContent).toBe('Loading onboardings…');
     await screen.findByText('No applications yet.');
     expect(screen.queryByRole('status')).toBeNull();
   });
@@ -65,8 +65,8 @@ describe('the list of applications', () => {
     expect(screen.getByRole('heading', { name: 'Andes Capital' })).toBeDefined();
     expect(screen.queryByRole('button', { name: applied.application.legalName })).toBeNull();
     expect(screen.getByText('passport.pdf')).toBeDefined();
-    await clickButton('All requests');
-    expect(screen.getByRole('heading', { name: 'Onboarding requests' })).toBeDefined();
+    await clickButton('All onboardings');
+    expect(screen.getByRole('heading', { name: 'Onboardings' })).toBeDefined();
     expect(screen.getByRole('button', { name: applied.application.legalName })).toBeDefined();
   });
 

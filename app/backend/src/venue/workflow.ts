@@ -8,7 +8,7 @@ import type { Caller } from '../iam/authentication.js';
 import type { Db, PoolProposalCommand } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import { minDeadlineMs } from './helpers.js';
-import type { OperatorPools, TraderPools } from './pools.js';
+import type { OperatorPools, OperatorPoolsResult, TraderPools } from './pools.js';
 import {
   findSeedReservation,
   listOperatorProposals,
@@ -162,11 +162,13 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
   return { requestId: id };
 }
 
+/** The operator's delegated pools, none without a delegation. */
+export const getDelegatedPools = (result: OperatorPoolsResult) => (result.outcome === 'delegated' ? result.pools : []);
+
 /** Lists the trader's venue catalogue or the operator's delegated pools. */
 export async function listPools({ loadOperatorPools, listTraderPools }: PoolQueries, caller: Caller) {
   if (caller.account.role === 'TRADER') return listTraderPools(caller);
-  const result = await loadOperatorPools(caller);
-  return result.outcome === 'delegated' ? result.pools : [];
+  return getDelegatedPools(await loadOperatorPools(caller));
 }
 
 /** Pauses a pool of the operator's delegation. A settlement pass that already runs finishes. */

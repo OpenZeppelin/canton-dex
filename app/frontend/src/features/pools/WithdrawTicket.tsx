@@ -1,13 +1,15 @@
 import type { DexClient, PoolSummary, WithdrawalPreparation, WithdrawalQuote } from '@canton-dex/client';
-import { approveCip103Withdrawal, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import { approveCip103LiquidityRequest } from '@canton-dex/client/wallets';
 import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isQuantized } from '@canton-dex/shared';
 import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
+import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner } from '../../app/async';
-import { toError } from '../../app/helpers';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
 import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatTolerance, type PositionRead } from './helpers';
-import { LocalTime } from './LocalTime';
+import { LocalTime } from '../../app/LocalTime';
 import { RequestResult } from './RequestResult';
 import { TolerancePicker } from './TolerancePicker';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
@@ -22,7 +24,8 @@ function createWithdrawalFlow({
     prepare: withdrawalRequests.prepareWithdrawal,
     signSnap: (wallet, ...signing) => wallet.signWithdrawal(...signing),
     submit: withdrawalRequests.submitWithdrawal,
-    approveCip103: (...approval) => approveCip103Withdrawal(...approval),
+    approveCip103: (wallet, preparation, reviewed, ...liquidityRequest) =>
+      approveCip103LiquidityRequest(wallet, { kind: 'withdrawal', preparation, reviewed }, ...liquidityRequest),
     reconcile: withdrawalRequests.reconcileWithdrawal,
     requoteCodes: ['WITHDRAWAL_REJECTED', 'WITHDRAWAL_QUOTE_CHANGED'],
   };
@@ -56,9 +59,10 @@ export function WithdrawTicket({
   const [quote, setQuote] = useState<WithdrawalQuote>();
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
-  const [keyIndex, setKeyIndex] = useState('0');
-  const approval = useLiquidityRequest(client, createWithdrawalFlow(client), poolId, onFinished);
-  const { pendingId, recorded } = approval;
+  const [keyIndexText, setKeyIndexText] = useState('0');
+  const keyIndex = parseSnapKeyIndex(keyIndexText);
+  const liquidityRequest = useLiquidityRequest(client, createWithdrawalFlow(client), poolId, onFinished);
+  const { pendingId, recorded } = liquidityRequest;
   const recordedId = recorded?.requestId;
   const position = positionRead.outcome === 'current' ? positionRead.position : undefined;
   // Known only while the last read is current, so neither Max nor the limit uses a stale position.
@@ -72,8 +76,8 @@ export function WithdrawTicket({
   // A request needs a known balance: an amount checked only for its form could exceed it.
   const valid = isWellFormed && lpAvailable !== undefined && !exceedsAvailable;
   const needsQuote = canWithdraw && valid && !pendingId && !recordedId && !reviewing;
-  const canSign =
-    canWithdraw && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
+  const canAuthorize =
+    canWithdraw && liquidityRequest.canAuthorize && (!liquidityRequest.needsKeyIndex || keyIndex !== undefined);
 
   useEffect(() => {
     if (!needsQuote) return;
@@ -103,7 +107,7 @@ export function WithdrawTicket({
     setReviewing(false);
     setQuote(undefined);
     setQuoteError(undefined);
-    approval.reset();
+    liquidityRequest.reset();
   }
 
   const payouts =
@@ -122,7 +126,7 @@ export function WithdrawTicket({
           If Canton records no withdrawal by the settlement deadline, the request expires and you can review a new
           quote.
         </p>
-        <LoadingButton loading={approval.pending} onClick={() => void approval.perform()}>
+        <LoadingButton loading={liquidityRequest.pending} onClick={() => void liquidityRequest.checkStatus()}>
           Check status
         </LoadingButton>
       </>
@@ -135,7 +139,7 @@ export function WithdrawTicket({
           <summary className="cursor-pointer">Request reference</summary>
           <code className="break-all text-xs">{recorded.requestId}</code>
         </details>
-        {!approval.following && (
+        {!liquidityRequest.following && (
           <Button
             variant="outline"
             onClick={() => {
@@ -157,7 +161,7 @@ export function WithdrawTicket({
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canSign) void approval.perform(quote, Number(keyIndex));
+          if (canAuthorize) void liquidityRequest.authorize(quote, keyIndex);
         }}
       >
         <DefinitionList
@@ -169,32 +173,19 @@ export function WithdrawTicket({
             ['Settlement deadline', <LocalTime key="deadline" time={quote.settlementDeadline} />],
           ]}
         />
-        {approval.needsKeyIndex && (
-          <div className="grid gap-2">
-            <Label htmlFor={`${headingId}-key`}>Wallet key index</Label>
-            <Input
-              id={`${headingId}-key`}
-              type="number"
-              min={0}
-              max={MAX_KEY_INDEX}
-              value={keyIndex}
-              disabled={approval.pending}
-              onChange={(event) => {
-                setKeyIndex(event.target.value);
-              }}
-            />
-          </div>
+        {liquidityRequest.needsKeyIndex && (
+          <SnapKeyIndexField value={keyIndexText} disabled={liquidityRequest.pending} onChange={setKeyIndexText} />
         )}
-        {canWithdraw && !approval.canSign && !approval.requiresQuote && (
-          <p className="pool-caption">Connect the wallet for your verified party to sign.</p>
+        {canWithdraw && !liquidityRequest.canAuthorize && !liquidityRequest.requiresQuote && (
+          <ActionNotice>Connect the wallet for your verified party to sign.</ActionNotice>
         )}
-        <LoadingButton type="submit" loading={approval.pending} disabled={!canSign}>
+        <LoadingButton type="submit" loading={liquidityRequest.pending} disabled={!canAuthorize}>
           Sign withdrawal request
         </LoadingButton>
         <Button
           type="button"
           variant="outline"
-          disabled={approval.pending}
+          disabled={liquidityRequest.pending}
           onClick={() => {
             editTerms(() => undefined);
           }}
@@ -220,7 +211,7 @@ export function WithdrawTicket({
               type="button"
               variant="ghost"
               size="sm"
-              disabled={!position || approval.pending}
+              disabled={!position || liquidityRequest.pending}
               onClick={() => {
                 editTerms(() => {
                   if (position) setLpAmount(position.lpAvailable);
@@ -236,7 +227,7 @@ export function WithdrawTicket({
             inputMode="decimal"
             placeholder="0.00"
             className="liquidity-amount-input"
-            disabled={approval.pending}
+            disabled={liquidityRequest.pending}
             aria-invalid={invalid}
             aria-describedby={invalid ? `${inputId}-error` : undefined}
             onChange={(event) => {
@@ -256,7 +247,7 @@ export function WithdrawTicket({
         </div>
         <TolerancePicker
           toleranceBps={toleranceBps}
-          disabled={approval.pending}
+          disabled={liquidityRequest.pending}
           onChange={(preset) => {
             editTerms(() => {
               setToleranceBps(preset);
@@ -281,8 +272,8 @@ export function WithdrawTicket({
         {title}
       </h2>
       {panel}
-      <ErrorBanner error={quoteError ?? approval.error} title="Withdrawal request failed" size="compact" />
-      <ErrorBanner error={approval.followError} title="Could not check the request" size="compact" />
+      <ErrorBanner error={quoteError ?? liquidityRequest.error} title="Withdrawal request failed" size="compact" />
+      <ErrorBanner error={liquidityRequest.followError} title="Could not check the request" size="compact" />
     </>
   );
 }

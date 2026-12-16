@@ -11,7 +11,7 @@ type Wizard = ReturnType<typeof createPartySetupWizard>;
 type WizardState = ReturnType<Wizard['getSnapshot']>;
 
 export const snapOption = { id: 'snap', label: 'MetaMask + Canton Snap' } as const;
-export const cip103Option = { id: 'cip103', label: 'Canton wallet (CIP-0103)' } as const;
+export const cip103Option = { id: 'cip103', label: 'CIP-0103 wallet' } as const;
 
 export const createUserRejection = () =>
   Object.assign(new Error('You rejected the request in your wallet.'), { code: 4001 });

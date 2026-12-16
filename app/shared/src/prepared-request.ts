@@ -5,7 +5,7 @@
  */
 import type { Identifier, Value } from '@canton-network/core-ledger-proto';
 import { toTimestampMicros } from './api/helpers.js';
-import { DECIMAL, isPositiveDecimal, isSameAmount, type TokenAmount } from './api/amounts.js';
+import { DECIMAL, isPositiveDecimal, isSameAmount } from './api/amounts.js';
 import {
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   toDepositTerms,
@@ -25,6 +25,7 @@ import {
   ALLOCATION_WITHDRAW_CHOICE,
   POOL_TEMPLATES,
   verifyLiquidityCommand,
+  type LiquidityPreparation,
   type LiquidityRequestKind,
   type LiquidityWalletCommand,
   type SnapPreparation,
@@ -37,6 +38,7 @@ import {
   getScalar,
   isOnlyParty,
   verifyPreparedExercise,
+  type VerifiedAmounts,
 } from './prepared-claim.js';
 
 function isEmptyAllocationArgs(value: Value | undefined): boolean {
@@ -188,37 +190,50 @@ function verifyPreparedAmounts<T extends Record<keyof T, string>>(
   }
 }
 
+/**
+ * Checks a deposit or withdrawal that the venue prepared for the Snap wallet: what every request kind shares, the
+ * reviewed `limits` in the terms and the precision of each of the pool's `tokens`. Only the kind's `holdingFields` may
+ * be consumed: any other holding the venue adds must not widen what may be consumed. Returns the hash to sign and the
+ * instrument ID of each token.
+ */
+async function verifyPreparedLiquidityQuote<F extends string, T extends Record<keyof T, string>, K extends PoolToken>(
+  preparation: LiquidityPreparation<unknown, object, Record<F, string>>,
+  reviewed: TokenPrecisions & { input: { poolId: string }; settlementDeadline: string },
+  partyId: string,
+  check: {
+    kind: LiquidityRequestKind;
+    choice: string;
+    holdingFields: readonly F[];
+    expected: T;
+    limits: readonly (keyof T & string)[];
+    tokens: readonly K[];
+  },
+) {
+  const { kind, holdingFields } = check;
+  verifyPreparedValue(preparation.wallet === 'snap', `The venue did not prepare a ${kind} for the Snap wallet`);
+  const { poolId } = reviewed.input;
+  const holdings = Object.fromEntries(holdingFields.map((field) => [field, preparation.holdings[field]]));
+  const request = { kind, choice: check.choice, poolId, settlementDeadline: reviewed.settlementDeadline, holdings };
+  const { pool, terms, hash } = await verifyPreparedLiquidityRequest(preparation, request, partyId);
+  verifyPreparedAmounts(kind, terms, check.expected, check.limits);
+  return { hash, instruments: requirePoolInstruments(pool, check.tokens, reviewed) };
+}
+
 /** Checks the prepared deposit against the reviewed quote. Returns the hash to sign and the budgets of both tokens. */
 export async function verifyPreparedDeposit(preparation: DepositPreparation, reviewed: DepositQuote, partyId: string) {
   verifyDepositCommand(preparation, reviewed, partyId);
-  verifyPreparedValue(preparation.wallet === 'snap', 'The venue did not prepare a deposit for the Snap wallet');
-  const { pool, terms, hash } = await verifyPreparedLiquidityRequest(
-    preparation,
-    {
-      kind: 'deposit',
-      choice: REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
-      poolId: reviewed.input.poolId,
-      settlementDeadline: reviewed.settlementDeadline,
-      // Only the deposit's two holding fields: any other key the venue adds must not widen what may be consumed.
-      holdings: {
-        baseHoldingCid: preparation.holdings.baseHoldingCid,
-        quoteHoldingCid: preparation.holdings.quoteHoldingCid,
-      },
-    },
-    partyId,
-  );
   const expected = toDepositTerms(preparation.requestId, reviewed);
-  verifyPreparedAmounts('deposit', terms, expected, [
-    'maxBaseAmount',
-    'maxQuoteAmount',
-    'minLpOut',
-    'minRatio',
-    'maxRatio',
-  ]);
-  const { base, quote } = requirePoolInstruments(pool, ['base', 'quote'], reviewed);
+  const { hash, instruments } = await verifyPreparedLiquidityQuote(preparation, reviewed, partyId, {
+    kind: 'deposit',
+    choice: REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
+    holdingFields: ['baseHoldingCid', 'quoteHoldingCid'],
+    expected,
+    limits: ['maxBaseAmount', 'maxQuoteAmount', 'minLpOut', 'minRatio', 'maxRatio'],
+    tokens: ['base', 'quote'],
+  });
   const amounts = [
-    { instrumentId: base, amount: expected.maxBaseAmount },
-    { instrumentId: quote, amount: expected.maxQuoteAmount },
+    { instrumentId: instruments.base, amount: expected.maxBaseAmount },
+    { instrumentId: instruments.quote, amount: expected.maxQuoteAmount },
   ];
   return { hash, amounts };
 }
@@ -233,28 +248,21 @@ export async function verifyPreparedWithdrawal(
   partyId: string,
 ) {
   verifyWithdrawalCommand(preparation, reviewed, partyId);
-  verifyPreparedValue(preparation.wallet === 'snap', 'The venue did not prepare a withdrawal for the Snap wallet');
-  const { pool, terms, hash } = await verifyPreparedLiquidityRequest(
-    preparation,
-    {
-      kind: 'withdrawal',
-      choice: REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
-      poolId: reviewed.input.poolId,
-      settlementDeadline: reviewed.settlementDeadline,
-      // Only the withdrawal's LP holding: any other key the venue adds must not widen what may be consumed.
-      holdings: { lpHoldingCid: preparation.holdings.lpHoldingCid },
-    },
-    partyId,
-  );
   const expected = toWithdrawalTerms(preparation.requestId, reviewed);
-  verifyPreparedAmounts('withdrawal', terms, expected, ['lpAmount', 'minBaseOut', 'minQuoteOut']);
-  const { base, quote, lp } = requirePoolInstruments(pool, ['base', 'quote', 'lp'], reviewed);
+  const { hash, instruments } = await verifyPreparedLiquidityQuote(preparation, reviewed, partyId, {
+    kind: 'withdrawal',
+    choice: REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
+    holdingFields: ['lpHoldingCid'],
+    expected,
+    limits: ['lpAmount', 'minBaseOut', 'minQuoteOut'],
+    tokens: ['base', 'quote', 'lp'],
+  });
   return {
     hash,
-    amounts: [{ instrumentId: lp, amount: expected.lpAmount }],
+    amounts: [{ instrumentId: instruments.lp, amount: expected.lpAmount }],
     minimums: [
-      { instrumentId: base, amount: expected.minBaseOut },
-      { instrumentId: quote, amount: expected.minQuoteOut },
+      { instrumentId: instruments.base, amount: expected.minBaseOut },
+      { instrumentId: instruments.quote, amount: expected.minQuoteOut },
     ],
   };
 }
@@ -304,7 +312,7 @@ export async function verifyPreparedSwapRecovery(
   reviewed: swaps.SwapRequest,
   leg: swaps.SwapRecovery['leg'],
   partyId: string,
-): Promise<{ hash: Uint8Array<ArrayBuffer>; amounts: TokenAmount[] }> {
+): Promise<VerifiedAmounts> {
   const getVenueTimeMs = swaps.createVenueClock(preparation.reportedAtMs);
   const contractId = swaps.verifySwapRecovery(preparation, reviewed, leg, partyId, getVenueTimeMs());
   const { snap, commandId, synchronizerId, allocationInterfaceId, disclosedContract } = preparation;

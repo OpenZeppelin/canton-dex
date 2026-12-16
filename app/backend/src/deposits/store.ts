@@ -1,17 +1,16 @@
 import {
   decimalToUnits,
   unitsToDecimal,
-  type DepositPreparation,
   type DepositRequest,
   type LiquidityRequestListQuery,
   type PoolSummary,
 } from '@canton-dex/shared';
-import { sql, type Selectable } from 'kysely';
-import type { Db, DepositRequestsTable, StoredRequestPreparation } from '../platform/database.js';
+import type { Selectable } from 'kysely';
+import type { Db, DepositRequestsTable, StoredRequestPreparations } from '../platform/database.js';
 import {
   createSettlementStore,
   loadRequestPage,
-  requestPreparationColumns,
+  saveRequestPreparation,
   requestStateColumns,
   toRequestState,
   type RequestStateRow,
@@ -34,41 +33,11 @@ function toDepositRequest(row: DepositRow & RequestStateRow): DepositRequest {
   };
 }
 
-export function findDepositPreparation(db: Db, requestId: string) {
-  return db
-    .selectFrom('deposit_requests')
-    .select(requestPreparationColumns)
-    .where('id', '=', requestId)
-    .executeTakeFirst();
-}
-
-export function saveDepositPreparation(
-  db: Db,
-  traderAccountId: string,
-  preparation: StoredRequestPreparation<DepositPreparation, 'deposit'>,
-) {
-  const { requestId, quote } = preparation.preparation;
-  return db
-    .insertInto('deposit_requests')
-    .values({
-      id: requestId,
-      trader_account_id: traderAccountId,
-      pool_id: quote.input.poolId,
-      base_amount: quote.baseAmount,
-      quote_amount: quote.quoteAmount,
-      preparation: JSON.stringify(preparation),
-    })
-    .onConflict((conflict) =>
-      conflict
-        .column('id')
-        // Concurrent retries of the same request must receive the first transaction. The update changes nothing,
-        // so the row is returned only to the same trader; the workflow compares its quote with the reviewed one.
-        .doUpdateSet({ preparation: sql`deposit_requests.preparation` })
-        .where('deposit_requests.trader_account_id', '=', traderAccountId),
-    )
-    .returning(requestPreparationColumns)
-    .executeTakeFirst();
-}
+export const saveDepositPreparation = (db: Db, traderAccountId: string, stored: StoredRequestPreparations['deposit']) =>
+  saveRequestPreparation(db, 'deposit', traderAccountId, stored, {
+    base_amount: stored.preparation.quote.baseAmount,
+    quote_amount: stored.preparation.quote.quoteAmount,
+  });
 
 /** Reads the requests of the operator's pools a page at a time, newest first. */
 export function loadDepositRequestPage(db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) {

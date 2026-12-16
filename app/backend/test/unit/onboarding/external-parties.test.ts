@@ -84,7 +84,7 @@ describe('enabling a trader', () => {
     const failure = createCantonError({ ...fields, cause: trader.accessToken });
     connect({}, { 'POST /v2/users': () => Promise.reject(failure) });
     const db = createUnusedDatabase();
-    vi.spyOn(onboardingStore, 'requirePartyCreationApproval').mockResolvedValue(undefined);
+    vi.spyOn(onboardingStore, 'verifyPartyCreationApproval').mockResolvedValue(undefined);
     const log = { warn: vi.fn() };
     await expect(ensureWalletUser({ db, parties: externalParties, log }, trader)).rejects.toMatchObject({
       status: 503,

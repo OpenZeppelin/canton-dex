@@ -50,7 +50,13 @@ export async function parseSnapPublicKey(answer: Record<string, unknown>): Promi
   return { publicKey: bytesToBase64(spki), fingerprint };
 }
 
-export function parseSnapSignature(answer: Record<string, unknown>): { signature: string; fingerprint: string } {
+/** A Snap signature, base64 DER, and the fingerprint of the key that made it. */
+export interface SnapSignature {
+  signature: string;
+  fingerprint: string;
+}
+
+export function parseSnapSignature(answer: Record<string, unknown>): SnapSignature {
   const der = parseSnapHex(answer.derSignature, /^30(?:[0-9a-f]{2}){7,71}$/i, 'signature');
   if (
     der[1] !== der.length - 2 ||

@@ -9,9 +9,9 @@ import {
 import { Button, Card, Input, LoadingButton } from '@openzeppelin/ui-components';
 import { useState, type SubmitEvent } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import { LocalTime } from '../../app/LocalTime';
 import { DefinitionList } from './DefinitionList';
 import { formatTolerance } from './helpers';
-import { LocalTime } from './LocalTime';
 import { useTimeReached } from './useTimeReached';
 
 type Admin = DexClient['admin'];

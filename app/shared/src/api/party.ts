@@ -44,6 +44,11 @@ export interface PartyChallenge {
   expiresAt: string;
 }
 
+// UPGRADE(Canton 3.7.3): its built-in Ping requires the initiator's authorization.
+export const PING_PACKAGE_ID = 'de2cc2f90eb523414ff54e899951dadd8789a4c07e0f71f6d6c9eaf57d412a54';
+/** The only Ping template the venue confirms, so a wallet creates no other contract for a challenge. */
+export const PING_TEMPLATE_ID = `${PING_PACKAGE_ID}:Canton.Internal.Ping:Ping`;
+
 /** The Ping arguments that the wallet submits and the venue verifies for this challenge. */
 export function createPingArguments(partyId: string, operator: string, challenge: string) {
   return { initiator: partyId, responder: operator, id: challenge };

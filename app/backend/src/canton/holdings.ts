@@ -16,16 +16,15 @@ export interface HoldingRecord {
   readonly signatories: readonly string[];
 }
 
-/** Lists holdings visible to this authorized reader, preserving contract IDs for allocation. */
-export async function listHoldingContracts(api: LedgerApi, reader: string, signedBy?: string) {
+/** Lists holdings visible to this authorized reader page by page, preserving contract IDs for allocation. */
+export async function listHoldingContracts(api: LedgerApi, reader: string) {
   const eventFormat = EventFilterBySetup({ partyId: reader, interfaceIds: [HOLDING_INTERFACE_ID_V2], verbose: true });
   const events = await listActiveEvents(api, await api.loadLedgerEnd(), eventFormat);
-  return events.flatMap(({ contractId, createdAt, interfaceViews, signatories }) => {
-    if (signedBy && !signatories.includes(signedBy)) return [];
+  return events.flatMap(({ contractId, createdAt, signatories, interfaceViews }) => {
     const [view] = interfaceViews ?? [];
     if (!view?.viewValue || view.viewStatus.code !== 0) return [];
     const holding = HoldingV2.HoldingView.decoder.run(view.viewValue);
-    return holding.ok ? [{ contractId, createdAt, view: holding.result }] : [];
+    return holding.ok ? [{ contractId, createdAt, signatories, view: holding.result }] : [];
   });
 }
 
@@ -56,15 +55,10 @@ export function sumHoldings(holdings: readonly HoldingRecord[], owner: string): 
   }));
 }
 
-/** Totals the holdings the party owns at the ledger end, per instrument of any CIP-0112 registry, read as that party. */
-export async function loadHoldingTotals(sdk: CallerSdk, party: string): Promise<Balance[]> {
-  const holdings = await sdk.token.v2.utxos.list({ partyId: party, includeLocked: true });
-  return sumHoldings(
-    holdings.map(({ interfaceViewValue, activeContract }) => ({
-      view: interfaceViewValue,
-      createdAt: activeContract.createdEvent.createdAt,
-      signatories: activeContract.createdEvent.signatories,
-    })),
-    party,
-  );
+/**
+ * Totals the holdings the party owns at the ledger end, per instrument of any CIP-0112 registry, read as that party.
+ * The read is paged: the participant caps a list it answers in one response, so a party with many holdings would fail.
+ */
+export async function listHoldingTotals(api: LedgerApi, party: string): Promise<Balance[]> {
+  return sumHoldings(await listHoldingContracts(api, party), party);
 }

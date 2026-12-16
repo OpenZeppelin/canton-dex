@@ -1,5 +1,5 @@
 import type { WithdrawalPreparation, WithdrawalQuote } from '@canton-dex/shared';
-import { ClaimMismatch, getRecordFields } from '@canton-dex/shared/prepared-claim';
+import { getRecordFields } from '@canton-dex/shared/prepared-claim';
 import { verifyPreparedWithdrawal } from '@canton-dex/shared/prepared-request';
 import type { Exercise } from '@canton-network/core-ledger-proto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -52,7 +52,6 @@ it.each<[string, (value: typeof preparation) => void, RegExp]>([
   change(changed);
   const failure = verifyPreparedWithdrawal(changed, changed.quote, traderPartyId);
   await expect(failure).rejects.toThrow(message);
-  await expect(failure).rejects.not.toBeInstanceOf(ClaimMismatch);
 });
 
 function changeTerm(field: string, numeric: string) {

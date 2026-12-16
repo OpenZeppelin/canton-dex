@@ -13,12 +13,18 @@ import {
   type ReviewDecision,
   type WalletUser,
 } from '@canton-dex/shared';
-import type { Account, Caller } from '../iam/authentication.js';
+import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound, REQUEST_FAILED_MESSAGE } from '../platform/errors.js';
 import type { OperatorPools } from '../venue/pools.js';
-import { APPROVAL_REQUIRED_MESSAGE, createOperatorUnavailableError, createStalePreparationError } from './errors.js';
+import {
+  createApprovalRequiredError,
+  createOperatorUnavailableError,
+  createPartyRequiredError,
+  createReviewAuthorityChangedError,
+  createStalePreparationError,
+} from './errors.js';
 import type { Issuance, OnboardingLedger } from './onboarding-ledger.js';
 import type { ExternalParties } from './external-parties.js';
 import { verifySignedHash } from './party-topology.js';
@@ -36,17 +42,42 @@ export interface OnboardingServices {
 type IssuanceServices = Pick<OnboardingServices, 'db' | 'ledger' | 'log'>;
 
 export function requireApproval(row: store.OnboardingRow) {
-  if (row.review_decision !== 'APPROVED' || !row.reviewed_by) throw new HttpError(409, APPROVAL_REQUIRED_MESSAGE);
+  if (row.review_decision !== 'APPROVED' || !row.reviewed_by) throw createApprovalRequiredError();
   return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
 }
 
-export async function ensureWalletUser(
-  { db, parties, log }: Pick<OnboardingServices, 'db' | 'parties' | 'log'>,
+/** The account's verified party and how it signs: with the registered Snap key, or through its CIP-0103 wallet. */
+export type VerifiedParty = Pick<PartyTopology, 'partyId'> &
+  ({ wallet: 'snap'; publicKey: string } | { wallet: 'cip103' });
+
+/** The trader's verified party while the venue's approval stands: a cleared or rejected review closes trading. */
+export async function requireVerifiedParty(db: Db, trader: Caller): Promise<VerifiedParty> {
+  const row = await store.selectOwnOnboarding(db, trader.account.id).executeTakeFirst();
+  if (!row) throw createPartyRequiredError();
+  requireApproval(row);
+  const partyId = store.getVerifiedPartyId(row);
+  const path = store.getPartyPath(row);
+  if (partyId && path === 'registered' && row.topology)
+    return { wallet: 'snap', partyId, publicKey: row.topology.publicKey };
+  if (partyId && path === 'linked') return { wallet: 'cip103', partyId };
+  throw createPartyRequiredError();
+}
+
+/** The account's party without the approval check, so a trader still sees and recovers their swaps after a review ends. */
+export async function requireAccountParty(db: Db, trader: Caller) {
+  const partyId = await loadAccountParty(db, trader.account.id);
+  if (!partyId) throw createPartyRequiredError();
+  return partyId;
+}
+
+/** Enables the trader's Ledger API user. A participant failure answers 503, which the trader can retry. */
+async function enableWalletUser(
+  { parties, log }: Pick<OnboardingServices, 'parties' | 'log'>,
   trader: Caller,
-): Promise<WalletUser> {
-  await store.requirePartyCreationApproval(db, trader.account.id);
+  options?: { preservePrimaryParty: true },
+) {
   try {
-    await parties.enableUser(trader, { preservePrimaryParty: true });
+    await parties.enableUser(trader, options);
   } catch (error) {
     if (error instanceof HttpError) throw error;
     log.warn(
@@ -57,6 +88,14 @@ export async function ensureWalletUser(
       cause: error,
     });
   }
+}
+
+export async function ensureWalletUser(
+  services: Pick<OnboardingServices, 'db' | 'parties' | 'log'>,
+  trader: Caller,
+): Promise<WalletUser> {
+  await store.verifyPartyCreationApproval(services.db, trader.account.id);
+  await enableWalletUser(services, trader, { preservePrimaryParty: true });
   return { userId: trader.account.subject };
 }
 
@@ -116,8 +155,8 @@ async function admitOrReopenReview(
 
 export async function challengeParty(
   services: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   { partyId }: PartyChallengeRequest,
 ): Promise<PartyChallenge> {
   const { db, ledger } = services;
@@ -136,17 +175,15 @@ export async function challengeParty(
   const context = await ledger.loadPingContext();
   const reviewer = await loadAccountParty(db, review.reviewedBy);
   if (reviewer !== context.operator) {
-    if (
-      !reviewer ||
-      !(await ledger.isReviewTransferred(reviewer, context.operator, review.approvedPoolIds).catch(() => false))
-    )
-      throw createOperatorUnavailableError();
+    if (!reviewer) throw createOperatorUnavailableError();
+    const transferred = await ledger
+      .isReviewTransferred(reviewer, context.operator, review.approvedPoolIds)
+      .catch((cause: unknown) => {
+        throw createOperatorUnavailableError({ cause });
+      });
+    if (!transferred) throw createOperatorUnavailableError();
     if (!(await store.reopenUnprovenReview(db, row))) throw createReplacedChallengeError();
-    throw new HttpError(
-      409,
-      'The current venue operator must review the approved pools again',
-      'REVIEW_AUTHORITY_CHANGED',
-    );
+    throw createReviewAuthorityChangedError();
   }
   const proof = { ...context, partyId };
   await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
@@ -159,8 +196,8 @@ export async function challengeParty(
 
 export async function confirmPartyChallenge(
   services: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   preparationId: string,
 ): Promise<Onboarding> {
   const { db, ledger } = services;
@@ -193,8 +230,8 @@ export async function confirmPartyChallenge(
 
 export async function discardPartyChallenge(
   { db, ledger }: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   preparationId: string,
 ): Promise<Onboarding> {
   const accountId = trader.account.id;
@@ -207,8 +244,8 @@ export async function discardPartyChallenge(
 
 export async function retryIssuance(
   services: IssuanceServices,
-  id: string,
   trader: Pick<Caller, 'account'>,
+  id: string,
 ): Promise<Onboarding> {
   const { reload, row } = await requireApprovedOnboarding(services.db, trader.account.id, id);
   if (row.party_status !== 'CONFIRMED')
@@ -235,7 +272,7 @@ function warnUnresolved(log: OnboardingServices['log'], onboardingId: string, op
 /** Saves one application for a trader without a verified party. A second application conflicts. */
 export async function submitApplication(
   { db }: OnboardingServices,
-  trader: Account,
+  { account: trader }: Caller,
   application: OnboardingApplication,
 ): Promise<Onboarding> {
   if (new Set(application.documents.map((document) => document.id)).size !== application.documents.length) {
@@ -260,8 +297,8 @@ export async function listOnboardings(services: OnboardingServices, operator: Ca
  */
 export async function reviewOnboarding(
   services: OnboardingServices,
-  id: string,
   caller: Caller,
+  id: string,
   decision: ReviewDecision,
 ): Promise<Onboarding> {
   const { db } = services;
@@ -306,8 +343,8 @@ export async function reviewOnboarding(
 /** Creates the topology for the approved name and wallet key. An unsigned preparation expires in ten minutes. */
 export async function prepareParty(
   services: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   publicKey: string,
 ): Promise<Onboarding> {
   const { db, parties, log } = services;
@@ -320,9 +357,9 @@ export async function prepareParty(
     return onboarding;
   }
   await requireReplaceableProof(db, row);
+  await enableWalletUser(services, trader);
   let topology: PartyTopology;
   try {
-    await parties.enableUser(trader);
     topology = await parties.prepare(trader, getRegistrationPartyHint(onboarding), publicKey);
   } catch (error) {
     if (error instanceof HttpError) throw error;
@@ -354,8 +391,8 @@ function requireApprovedPreparation(row: store.OnboardingRow, submission: PartyS
 /** Saves the wallet's signature and resumes registration and pool issuance. A retry may reuse the saved signature. */
 export async function submitParty(
   services: OnboardingServices,
-  id: string,
   trader: Caller,
+  id: string,
   submission: PartySubmission,
 ): Promise<Onboarding> {
   const { db } = services;

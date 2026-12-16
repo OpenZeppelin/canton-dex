@@ -55,12 +55,14 @@ function createSeedAllocation(operator: string, settlementDeadline: string, toke
 
 export async function prepareSeed(requestId: string, terms: PoolProposalTerms) {
   const { operator, dvv, registryCid } = terms;
-  const holdings = await listHoldingContracts(operatorLedger.api, operator, dvv);
-  const candidates = holdings.map(({ contractId, createdAt, view }) => ({
-    ...view,
-    contractId,
-    locked: TokenStandardService.checkLock(view.lock, createdAt),
-  }));
+  const holdings = await listHoldingContracts(operatorLedger.api, operator);
+  const candidates = holdings
+    .filter(({ signatories }) => signatories.includes(dvv))
+    .map(({ contractId, createdAt, view }) => ({
+      ...view,
+      contractId,
+      locked: TokenStandardService.checkLock(view.lock, createdAt),
+    }));
   const settlement = createSeedSettlement(requestId, terms);
   const requestedAt = new Date().toISOString();
   return [terms.base, terms.quote].map((token) => {

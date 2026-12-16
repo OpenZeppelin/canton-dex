@@ -79,7 +79,13 @@ export function toSettlementId<K extends LiquidityRequestKind | 'seed'>(
 }
 
 /** The documented reasons, as `CancelReason` in `app/contracts/daml/Lib/Tokens.daml`, that a request did not settle. */
-export type CancelReason = 'Access' | 'Deadline' | 'Limit' | 'Terms';
+export const CancelReason = Type.Union([
+  Type.Literal('Access'),
+  Type.Literal('Deadline'),
+  Type.Literal('Limit'),
+  Type.Literal('Terms'),
+]);
+export type CancelReason = Static<typeof CancelReason>;
 
 /**
  * How many times the settlement dry run defers one request. After that the pool settles the request or skips it, and the
@@ -95,19 +101,39 @@ export const DEFERRAL_SECONDS = 10;
  * the pool's skip reason or rejection as `cause`, and where its funds stand. Funds whose return the backend gave up stay
  * locked until the trader withdraws them after the deadline.
  */
-export type LiquidityRequestResult =
-  | { outcome: 'queued' }
-  | { outcome: 'deferred'; cause: string; deferrals: number; retryAt: string }
-  | { outcome: 'settled'; baseAmount: string; quoteAmount: string; lpAmount: string; settledAt: string }
-  | { outcome: 'not-settled'; reason: CancelReason; cause: string; funds: 'returning' | 'returned' | 'locked' };
+export const LiquidityRequestResult = Type.Union([
+  Type.Object({ outcome: Type.Literal('queued') }),
+  Type.Object({
+    outcome: Type.Literal('deferred'),
+    cause: Type.String(),
+    deferrals: Type.Integer(),
+    retryAt: Type.String(),
+  }),
+  Type.Object({
+    outcome: Type.Literal('settled'),
+    baseAmount: Type.String(),
+    quoteAmount: Type.String(),
+    lpAmount: Type.String(),
+    settledAt: Type.String(),
+  }),
+  Type.Object({
+    outcome: Type.Literal('not-settled'),
+    reason: CancelReason,
+    cause: Type.String(),
+    funds: Type.Union([Type.Literal('returning'), Type.Literal('returned'), Type.Literal('locked')]),
+  }),
+]);
+export type LiquidityRequestResult = Static<typeof LiquidityRequestResult>;
 
 /**
  * Where a prepared liquidity request stands: locked by Canton with its result, still open, or past the time it could
  * commit.
  */
-export type LiquidityRequestStatus =
-  | { outcome: 'confirmed'; requestId: string; result: LiquidityRequestResult }
-  | { outcome: 'pending' | 'expired'; requestId: string };
+export const LiquidityRequestStatus = Type.Union([
+  Type.Object({ outcome: Type.Literal('confirmed'), requestId: Type.String(), result: LiquidityRequestResult }),
+  Type.Object({ outcome: Type.Union([Type.Literal('pending'), Type.Literal('expired')]), requestId: Type.String() }),
+]);
+export type LiquidityRequestStatus = Static<typeof LiquidityRequestStatus>;
 
 /** Whether Canton recorded a listed request and, once it did, its result. */
 export type LiquidityRequestState = { status: 'pending' } | { status: 'confirmed'; result: LiquidityRequestResult };

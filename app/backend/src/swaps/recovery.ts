@@ -5,25 +5,38 @@ import { requestLedger } from '../liquidity-requests/request-ledger.js';
 import type { Db } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import { loadSynchronizerId } from '../venue/pools.js';
-import { reconcileSwapRequests } from './discovery.js';
+import { syncSwapHistory, type SwapHistory } from './discovery.js';
 import { findOwnSwapLeg, saveRecoveryPreparation } from './store.js';
 import * as ledger from './swap-ledger.js';
-import { isPastSwapDeadline, requireOwnerParty } from './workflow.js';
+import { requireAccountParty } from '../onboarding/workflow.js';
+import { isPastSwapDeadline } from './workflow.js';
+
+/** How the leg was read: without a scan once its withdrawal is known, or after a scan that ran or failed. */
+type SwapHistoryCheck =
+  | { outcome: 'withdrawn' }
+  | ({ outcome: 'scanned' } & SwapHistory)
+  | { outcome: 'scan-failed'; cause: unknown };
 
 /** The owner's leg, read again after a scan unless its withdrawal is known. Recovery needs no grant or onboarding. */
 async function requireOwnSwapLeg(db: Db, trader: Caller, query: api.SwapRecoveryQuery, fresh = false) {
-  const partyId = await requireOwnerParty(db, trader);
+  const partyId = await requireAccountParty(db, trader);
   const recorded = await findOwnSwapLeg(db, partyId, query);
   if (recorded?.settlementResult?.outcome === 'settled') throw new HttpError(409, 'This swap has already settled');
-  if (recorded?.withdrawalUpdateId) return { ...recorded, history: undefined };
-  const history = await reconcileSwapRequests(db, fresh).catch((cause: unknown) => ({ cause }));
+  if (recorded?.withdrawalUpdateId) return { ...recorded, history: { outcome: 'withdrawn' } as const };
+  const history: SwapHistoryCheck = await syncSwapHistory(db, fresh).then(
+    (scan) => ({ outcome: 'scanned', ...scan }) as const,
+    (cause: unknown) => ({ outcome: 'scan-failed', cause }) as const,
+  );
   const row = await findOwnSwapLeg(db, partyId, query);
   if (row?.settlementResult?.outcome === 'settled') throw new HttpError(409, 'This swap has already settled');
-  if (row) return { ...row, history: 'cause' in history ? undefined : history };
-  if ('cause' in history)
+  if (row) return { ...row, history };
+  if (history.outcome === 'scan-failed')
     throw new HttpError(503, 'Swap history unavailable. Cannot verify this allocation.', undefined, history);
   throw new HttpError(404, 'Swap allocation not found for this account');
 }
+
+/** The DVV a scan of the leg's history read as, if one ran. */
+const getScannedDvv = (history: SwapHistoryCheck) => (history.outcome === 'scanned' ? history.dvv : undefined);
 
 const createAllocationWithdrawnError = () => new HttpError(409, 'This allocation has already been withdrawn');
 
@@ -36,7 +49,7 @@ async function loadRecoveryAllocation(
   if (row.withdrawalUpdateId) throw createAllocationWithdrawnError();
   const [allocation, event] = await Promise.all([
     ledger.loadSwapAllocationInterface(),
-    ledger.findRecoveryAllocation(row.cid, true, row.history?.dvv),
+    ledger.findRecoveryAllocation(row.cid, true, getScannedDvv(row.history)),
   ]);
   if (!event?.createdEventBlob) throw new HttpError(409, 'The allocation changed. Refresh swap activity.');
   return {
@@ -112,10 +125,11 @@ export async function submitSwapRecovery(
   if (latest.withdrawalUpdateId) return { requestId, outcome: 'confirmed' };
   if (rejection)
     throw new HttpError(409, 'Canton rejected this withdrawal. Refresh swap activity.', undefined, rejection);
+  const { history } = latest;
   const expiryConfirmed =
     expired &&
-    latest.history !== undefined &&
+    history.outcome === 'scanned' &&
     latest.preparation?.hash === preparation.hash &&
-    (await ledger.findRecoveryAllocation(cid, false, latest.history.dvv).then(Boolean, () => false));
+    (await ledger.findRecoveryAllocation(cid, false, history.dvv).then(Boolean, () => false));
   return { requestId, outcome: expiryConfirmed ? 'expired' : 'pending' };
 }

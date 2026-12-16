@@ -130,11 +130,11 @@ export function calculateLiquidityRatio(
 /** The basis points in one whole: a tolerance of `BASIS_POINTS` would accept nothing back. */
 export const BASIS_POINTS = 10_000;
 
-/** The highest deposit slippage, or withdrawal or swap tolerance, a trader may sign: half the estimate. */
+/** The highest tolerance a trader may sign for a deposit, withdrawal or swap: half the estimate. */
 export const MAX_LIQUIDITY_BPS = 5_000;
 
 /**
- * Whether a deposit slippage, or a withdrawal or swap tolerance, is a whole number of basis points up to
+ * Whether a tolerance of a deposit, withdrawal or swap is a whole number of basis points up to
  * `MAX_LIQUIDITY_BPS`.
  */
 export function isLiquidityBps(bps: number): boolean {

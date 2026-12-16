@@ -313,6 +313,7 @@ describe.concurrent('Request to provide and withdraw liquidity', () => {
       await expectProblem(
         () => depositRequests.prepareDeposit(requestId, { ...quote, minLpOut: settled.lpAmount }),
         409,
+        'REQUEST_ID_IN_USE',
       );
       const otherPool = (await operator.client.pools.listPools()).find(({ poolId }) => poolId !== pool.poolId);
       if (!otherPool) throw new Error('The venue lists no other pool');

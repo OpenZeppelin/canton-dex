@@ -28,7 +28,11 @@ export type ProblemCode =
   | 'DEPOSIT_QUOTE_CHANGED'
   | 'DEPOSIT_REJECTED'
   | 'WITHDRAWAL_QUOTE_CHANGED'
-  | 'WITHDRAWAL_REJECTED';
+  | 'WITHDRAWAL_REJECTED'
+  | 'REQUEST_ID_IN_USE'
+  | 'POOL_PAUSED'
+  | 'SWAP_REVIEW_CHANGED'
+  | 'SWAP_REJECTED';
 
 /** The `application/problem+json` body of an error response. Clients may receive codes from a newer server. */
 export interface ProblemDetails<Code extends string = ProblemCode> {

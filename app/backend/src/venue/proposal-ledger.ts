@@ -2,7 +2,6 @@ import type { PoolInstrument, PoolProposalOptions, PoolProposalTerms } from '@ca
 import { ledgerTimeToleranceMs, requireObject, requireText, type JsonObject } from '../canton/helpers.js';
 import type { Contract, Template } from '../canton/ledger.js';
 import { loadFaucetPackages } from '../faucet/packages.js';
-import { getFactoryCids } from '../liquidity-requests/request-ledger.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import {
   minDeadlineMs,
@@ -13,7 +12,7 @@ import {
   toPoolPairKey,
 } from './helpers.js';
 import { loadPackages } from './packages.js';
-import { operatorLedger, parseTokenDecimals } from './pools.js';
+import { getFactoryCids, operatorLedger, parseTokenDecimals } from './pools.js';
 
 const reviewWindowMs = 15 * 60_000;
 

@@ -7,46 +7,56 @@ import {
 } from '@canton-dex/client';
 import { approveCip103SwapRecovery, isUserRejection } from '@canton-dex/client/wallets';
 import { createVenueClock, SwapListQuery } from '@canton-dex/shared';
-import { Badge, Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import { Badge, Card, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
+import { useWalletAttempt } from '../../app/walletAttempt';
 import { DefinitionList } from './DefinitionList';
 import {
   focusShownElement,
   formatShortId,
   getSwapLegs,
   getSwapSettlement,
+  isAccessRefused,
   isRejectedSignature,
-  parseSnapKeyIndex,
   poolLoadErrorMessage,
   type SwapLeg,
   type SwapSettlementState,
   verifySnapFingerprint,
 } from './helpers';
 import { useRequestPages } from './useRequestPages';
-import { SnapKeyIndexField } from './SnapKeyIndexField';
+import { LocalTime } from '../../app/LocalTime';
+import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { formatCount, parseSnapKeyIndex, toError } from '../../app/helpers';
+import { LoadMoreButton, RequestListToolbar } from './RequestListToolbar';
 import { useTimeReached } from './useTimeReached';
 import './pools.css';
 
 const RECOVERY_CHECK_INTERVAL_MS = 2_000;
 const RECOVERY_CHECK_TIMEOUT_MS = 30_000;
 const PARTY_CHECK_INTERVAL_MS = 5_000;
+const SETTLEMENT_CHECK_FIRST_MS = 2_000;
+const SETTLEMENT_CHECK_MAX_MS = 30_000;
+/** The settlement states that the venue can still change without the trader. */
+const unsettledStates = new Set<SwapSettlementState>(['queued', 'settling', 'deferred', 'returning']);
 
 /**
  * The CIP-0103 wallet received the request, the venue received the Snap signature, or the answer never came back.
  */
-type Submission = 'wallet' | 'venue' | 'unknown';
+type RecoveryDestination = 'wallet' | 'venue' | 'unknown';
 
-const submissionNotes: Record<Submission, string> = {
+const destinationNotes: Record<RecoveryDestination, string> = {
   wallet: 'Your wallet was asked to withdraw the allocation.',
   venue: 'The venue received your signed withdrawal.',
   unknown: 'Your signed withdrawal may have reached Canton.',
 };
 
-type RecoveryProgress = { attempt: symbol } & (
-  | { outcome: 'signing' | 'confirmed' | 'unconfirmed'; error?: never }
-  | { outcome: 'pending'; source: Submission; error?: Error }
+type RecoveryProgress = { token: symbol } & (
+  | { outcome: 'signing' | 'confirmed'; error?: never }
+  | { outcome: 'unconfirmed'; error?: Error }
+  | { outcome: 'pending'; destination: RecoveryDestination; error?: Error }
   | { outcome: 'rejected'; error: Error }
 );
 type Recoveries = Partial<Record<SwapLeg, RecoveryProgress>>;
@@ -97,21 +107,27 @@ function useRecoveryEvidence(
   const search = getSwapSearch(swap);
   useEffect(() => {
     if (progress?.outcome !== 'pending') return;
-    const { attempt } = progress;
+    const { token } = progress;
     const controller = new AbortController();
     let nextCheck: ReturnType<typeof setTimeout>;
     const timeout = setTimeout(() => {
       finish('unconfirmed');
     }, RECOVERY_CHECK_TIMEOUT_MS);
 
-    function finish(outcome: 'confirmed' | 'unconfirmed') {
+    function finish(outcome: 'confirmed' | 'unconfirmed', error?: Error) {
       if (controller.signal.aborted) return;
       controller.abort();
-      setRecoveries((current) => (current[leg] === progress ? { ...current, [leg]: { attempt, outcome } } : current));
+      const next = { token, outcome, ...(error && { error }) };
+      setRecoveries((current) => (current[leg] === progress ? { ...current, [leg]: next } : current));
     }
 
     async function checkRecovery() {
-      const page = await client.swaps.listOwnSwapRequests({ search, signal: controller.signal }).catch(() => undefined);
+      // A failed read is tried again, unless the venue refused the session or access.
+      const page = await client.swaps
+        .listOwnSwapRequests({ search, signal: controller.signal })
+        .catch((cause: unknown) => {
+          if (isAccessRefused(cause)) finish('unconfirmed', toError(cause));
+        });
       if (controller.signal.aborted) return;
       const listed = page?.items.find((item) => item.inputAllocation === inputAllocation);
       if (listed && (leg === 'input' ? listed.inputReturned : listed.outputReleased)) finish('confirmed');
@@ -144,7 +160,7 @@ function SwapActivityItem({
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const { connection, snapSession, cip103Wallet } = useWalletConnection();
+  const { session, wallet, verify, withReservation } = useWalletAttempt();
   // The allocations open strictly after the deadline.
   const deadlinePassed = useTimeReached(Date.parse(swap.terms.settlementDeadline) + 1, getVenueTimeMs);
   const [recoveries, setRecoveries] = useState<Recoveries>({});
@@ -165,41 +181,37 @@ function SwapActivityItem({
   const settlementNote = settlementNotes[settlement.state];
   const hasOpenLeg = legs.some(({ done }) => !done);
   const isLegDone = (leg: SwapLeg) => legs.some((item) => item.leg === leg && item.done);
-  const canRecover = Boolean(cip103Wallet || (snapSession && keyIndex !== undefined));
+  const canRecover = Boolean(wallet || (session && keyIndex !== undefined));
   useRecoveryEvidence(client, swap, 'input', isLegDone('input') ? undefined : recoveries.input, setRecoveries);
   useRecoveryEvidence(client, swap, 'output', isLegDone('output') ? undefined : recoveries.output, setRecoveries);
 
   // The venue lists only the swaps of the account's verified party. The recovery endpoints use the owner of the listed
   // swap, so the recovery needs no pool grant or onboarding.
   const recovery = useAction(async (leg: SwapLeg) => {
-    const session = snapSession;
-    const wallet = cip103Wallet;
     if (!session && !wallet) return;
-    const attempt = Symbol();
+    const token = Symbol();
     function updateRecovery(progress: RecoveryProgress) {
       setRecoveries((current) => {
         const previous = current[leg];
         if (
-          previous?.attempt !== attempt ||
+          previous?.token !== token ||
           previous.outcome === 'confirmed' ||
           previous.outcome === 'rejected' ||
-          (progress.outcome === 'pending' && progress.source === 'wallet' && previous.outcome !== 'signing')
+          (progress.outcome === 'pending' && progress.destination === 'wallet' && previous.outcome !== 'signing')
         )
           return current;
         return { ...current, [leg]: progress };
       });
     }
-    function markPending(source: Submission, error?: Error) {
-      updateRecovery({ attempt, outcome: 'pending', source, ...(error && { error }) });
+    function markPending(destination: RecoveryDestination, error?: Error) {
+      updateRecovery({ token, outcome: 'pending', destination, ...(error && { error }) });
       focusShownElement(heading.current);
     }
     const verifyCurrentWallet = () => {
-      const current = connection.getSnapshot();
-      if (current.snapSession !== session || current.cip103Wallet !== wallet)
-        throw new Error('The wallet connection changed. Try the withdrawal again.');
+      verify('The wallet connection changed. Try the withdrawal again.');
     };
     setRecovering(leg);
-    setRecoveries((current) => ({ ...current, [leg]: { attempt, outcome: 'signing' } }));
+    setRecoveries((current) => ({ ...current, [leg]: { token, outcome: 'signing' } }));
     if (session) {
       if (keyIndex === undefined) return;
       const preparation = await client.swaps.prepareSwapRecovery(swap.inputAllocation, leg);
@@ -215,23 +227,20 @@ function SwapActivityItem({
       if (result.outcome === 'expired')
         throw new Error('The withdrawal expired before Canton recorded it. Withdraw the allocation again.');
       if (result.outcome === 'confirmed') {
-        updateRecovery({ attempt, outcome: 'confirmed' });
+        updateRecovery({ token, outcome: 'confirmed' });
         focusShownElement(heading.current);
       } else markPending('venue');
       return;
     }
     if (!wallet) return;
-    wallet.reserve?.();
-    try {
+    await withReservation(async () => {
       const allocation = await client.swaps.loadSwapRecovery(swap.inputAllocation, leg);
       verifyCurrentWallet();
       await approveCip103SwapRecovery(wallet, allocation, shown, leg, shown.partyId, (error) => {
-        if (isUserRejection(error)) updateRecovery({ attempt, outcome: 'rejected', error });
+        if (isUserRejection(error)) updateRecovery({ token, outcome: 'rejected', error });
         else markPending('unknown', error);
       });
-    } finally {
-      wallet.release?.();
-    }
+    });
     markPending('wallet');
   });
 
@@ -242,8 +251,7 @@ function SwapActivityItem({
           {amountIn} for at least {minOut}
         </h3>
         <span className="pool-caption">
-          {pool?.name ?? formatShortId(swap.poolId)} · Created{' '}
-          <time dateTime={swap.createdAt}>{new Date(swap.createdAt).toLocaleString()}</time>
+          {pool?.name ?? formatShortId(swap.poolId)} · Created <LocalTime time={swap.createdAt} />
         </span>
       </div>
       <DefinitionList
@@ -275,12 +283,7 @@ function SwapActivityItem({
                 ],
               ] as const)
             : []),
-          [
-            'Settlement deadline',
-            <time key="deadline" dateTime={swap.terms.settlementDeadline}>
-              {new Date(swap.terms.settlementDeadline).toLocaleString()}
-            </time>,
-          ],
+          ['Settlement deadline', <LocalTime key="deadline" time={swap.terms.settlementDeadline} />],
           [
             'Request reference',
             <code key="request" title={swap.terms.requestId} className="text-xs">
@@ -318,7 +321,7 @@ function SwapActivityItem({
               </span>
               {!done && progress?.outcome === 'pending' && (
                 <p className="pool-caption basis-full">
-                  {submissionNotes[progress.source]} This list shows the change when Canton records it.
+                  {destinationNotes[progress.destination]} This list shows the change when Canton records it.
                 </p>
               )}
               {!done && progress?.outcome === 'unconfirmed' && (
@@ -336,24 +339,26 @@ function SwapActivityItem({
       {hasOpenLeg && !deadlinePassed && (
         <p className="pool-caption">You can withdraw the open allocations after the settlement deadline.</p>
       )}
-      {hasOpenLeg && deadlinePassed && !snapSession && !cip103Wallet && (
-        <p className="pool-caption">Connect the wallet for your verified party to withdraw.</p>
+      {hasOpenLeg && deadlinePassed && !session && !wallet && (
+        <ActionNotice>Connect the wallet for your verified party to withdraw.</ActionNotice>
       )}
       <ErrorBanner error={recovery.error} title="Could not withdraw the allocation" size="compact" />
     </Card>
   );
 }
 
+/** The venue pages swaps by their input allocation. */
+const getSwapKey = (swap: SwapRequest) => swap.inputAllocation;
+
 /**
  * The trader's swap requests, newest first. Recovery needs only the trader's verified party, so it works after the
  * pool access or the onboarding approval ends.
  */
 export function SwapActivity({ client }: { client: DexClient }) {
-  const searchId = useId();
-  const [searchInput, setSearchInput] = useState('');
   const [keyIndexText, setKeyIndexText] = useState('0');
   const { snapSession } = useWalletConnection();
-  const { results, search, pending, failure, loadPage } = useRequestPages(client.swaps.listOwnSwapRequests);
+  const pages = useRequestPages(client.swaps.listOwnSwapRequests, getSwapKey);
+  const { results, search, pending, failure, refresh, rereadLoaded } = pages;
   const pools = useAsync((signal) => client.pools.listPools({ signal }));
   const poolsById = new Map(pools.data?.map((pool) => [pool.poolId, pool]));
   const reportedAtMs = results?.reportedAtMs;
@@ -364,11 +369,48 @@ export function SwapActivity({ client }: { client: DexClient }) {
   const requiresParty = failure?.error instanceof DexClientError && failure.error.hasCode('PARTY_REQUIRED');
   useEffect(() => {
     if (!requiresParty) return;
-    const timer = setInterval(() => void loadPage(search), PARTY_CHECK_INTERVAL_MS);
+    const timer = setInterval(() => void refresh(), PARTY_CHECK_INTERVAL_MS);
     return () => {
       clearInterval(timer);
     };
-  }, [requiresParty, loadPage, search]);
+  }, [requiresParty, refresh]);
+
+  // The rows whose settlement can still change, by state, so that a change restarts the checks from the first wait.
+  const unsettled = (results?.items ?? [])
+    .flatMap((row) => {
+      const { state } = getSwapSettlement(row);
+      return unsettledStates.has(state) ? [`${row.inputAllocation}:${state}`] : [];
+    })
+    .join();
+  useEffect(() => {
+    if (!unsettled) return;
+    let waitMs = SETTLEMENT_CHECK_FIRST_MS;
+    let paused = false;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      if (document.hidden) {
+        paused = true;
+        return;
+      }
+      await rereadLoaded();
+      if (stopped) return;
+      waitMs = Math.min(waitMs * 2, SETTLEMENT_CHECK_MAX_MS);
+      timer = setTimeout(() => void check(), waitMs);
+    }
+    function resume() {
+      if (!paused || document.hidden) return;
+      paused = false;
+      void check();
+    }
+    timer = setTimeout(() => void check(), waitMs);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [unsettled, rereadLoaded]);
 
   if (requiresParty) return <p role="status">Verify your party to see your swaps.</p>;
 
@@ -384,50 +426,21 @@ export function SwapActivity({ client }: { client: DexClient }) {
           <SnapKeyIndexField value={keyIndexText} disabled={false} onChange={setKeyIndexText} />
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        <form
-          role="search"
-          aria-label="Swap activity"
-          className="flex min-w-0 flex-1 gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void loadPage(searchInput.trim());
-          }}
-        >
-          <Label className="sr-only" htmlFor={searchId}>
-            Search swaps
-          </Label>
-          <Input
-            id={searchId}
-            type="search"
-            placeholder="Search by request or pool ID"
-            className="h-9 w-full min-w-0 text-sm sm:w-56"
-            maxLength={SwapListQuery.properties.search.maxLength}
-            value={searchInput}
-            onChange={(event) => {
-              setSearchInput(event.target.value);
-            }}
-          />
-          <Button type="submit" variant="secondary" disabled={pending}>
-            Search
-          </Button>
-        </form>
-        <Button type="button" variant="outline" disabled={pending} onClick={() => void loadPage(search)}>
-          Refresh
-        </Button>
-      </div>
+      <RequestListToolbar
+        pages={pages}
+        label="Swap activity"
+        searchLabel="Search swaps"
+        placeholder="Search by request or pool ID"
+        maxLength={SwapListQuery.properties.search.maxLength}
+      />
       <ErrorBanner error={pools.error} title={poolLoadErrorMessage} size="compact" onRetry={pools.reload} />
       {failure && (
-        <ErrorBanner
-          error={failure.error}
-          title="Could not load swap activity"
-          onRetry={() => void loadPage(search, failure.retryCursor)}
-        />
+        <ErrorBanner error={failure.error} title="Could not load swap activity" onRetry={() => void pages.retry()} />
       )}
       {pending && !results && <p role="status">Loading swap activity…</p>}
       {results && (
         <p className="pool-caption" aria-live="polite" aria-atomic="true">
-          {String(results.items.length)} {results.items.length === 1 ? 'swap' : 'swaps'} loaded
+          {formatCount(results.items.length, 'swap')} loaded
         </p>
       )}
       {results?.items.length === 0 && <p>{search ? 'No matching swaps.' : 'No swaps yet.'}</p>}
@@ -446,17 +459,7 @@ export function SwapActivity({ client }: { client: DexClient }) {
           ))}
         </ul>
       )}
-      {results?.nextCursor && (
-        <Button
-          type="button"
-          variant="secondary"
-          className="self-center"
-          disabled={pending}
-          onClick={() => void loadPage(search, results.nextCursor)}
-        >
-          Load more
-        </Button>
-      )}
+      <LoadMoreButton pages={pages} className="self-center" />
     </div>
   );
 }

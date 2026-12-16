@@ -1,5 +1,5 @@
 import type { DepositPreparation, DepositQuote } from '@canton-dex/shared';
-import { ClaimMismatch, getRecordFields } from '@canton-dex/shared/prepared-claim';
+import { getRecordFields } from '@canton-dex/shared/prepared-claim';
 import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-request';
 import type { Exercise } from '@canton-network/core-ledger-proto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -57,7 +57,6 @@ it.each<[string, (value: typeof preparation) => void, RegExp]>([
   change(changed);
   const failure = verifyPreparedDeposit(changed, changed.quote, changed.command.partyId);
   await expect(failure).rejects.toThrow(message);
-  await expect(failure).rejects.not.toBeInstanceOf(ClaimMismatch);
 });
 
 it.each<[string, (deposit: Exercise, spend: Exercise) => void, RegExp, Record<string, string>?]>([

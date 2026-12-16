@@ -103,7 +103,7 @@ it('shows the swap, deposit and withdrawal tickets as tabs of one card that open
   ]);
   expect(screen.getAllByRole('tabpanel')).toEqual([screen.getByRole('tabpanel', { name: 'Swap' })]);
   expect(within(screen.getByRole('tabpanel', { name: 'Swap' })).getByRole('form', { name: 'Swap' })).toBeDefined();
-  expect(screen.queryByRole('form', { name: 'Amounts' })).toBeNull();
+  expect(screen.queryByRole('form', { name: 'Deposit' })).toBeNull();
 
   const swapTab = tabs.getByRole('tab', { name: 'Swap' });
   swapTab.focus();
@@ -115,7 +115,7 @@ it('shows the swap, deposit and withdrawal tickets as tabs of one card that open
   const depositPanel = screen.getByRole('tabpanel', { name: 'Deposit' });
   expect(depositTab.getAttribute('aria-selected')).toBe('true');
   expect(depositTab.getAttribute('aria-controls')).toBe(depositPanel.id);
-  expect(within(depositPanel).getByRole('form', { name: 'Amounts' })).toBeDefined();
+  expect(within(depositPanel).getByRole('form', { name: 'Deposit' })).toBeDefined();
   expect(screen.queryByRole('form', { name: 'Swap' })).toBeNull();
 });
 
@@ -136,7 +136,7 @@ it.each([
     document.activeElement,
   );
   await selectTab('Deposit');
-  const deposit = screen.getByRole('form', { name: 'Amounts' });
+  const deposit = screen.getByRole('form', { name: 'Deposit' });
   const baseAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: `Deposit ${baseSymbol}` });
   const quoteAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: 'Deposit cUSDC' });
   const submit = within(deposit).getByRole<HTMLButtonElement>('button', { name: 'Review deposit' });
@@ -152,6 +152,26 @@ it.each([
   expect(submit.disabled).toBe(!hasAccess);
 });
 
+it('keeps the deposit quote when the trader picks the tolerance already chosen', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  vi.mocked(client.depositRequests.quoteDeposit, { partial: true }).mockResolvedValue({
+    baseAmount: '0.25',
+    quoteAmount: '100.5',
+  });
+  renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await selectTab('Deposit');
+  const deposit = within(screen.getByRole('form', { name: 'Deposit' }));
+  fireEvent.change(deposit.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
+  await deposit.findByDisplayValue('100.5');
+
+  fireEvent.click(deposit.getByRole('button', { name: '0.5%' }));
+  expect(deposit.getByDisplayValue('100.5')).toBeDefined();
+  expect(deposit.getByRole<HTMLButtonElement>('button', { name: 'Review deposit' }).disabled).toBe(false);
+  expect(client.depositRequests.quoteDeposit).toHaveBeenCalledOnce();
+});
+
 it('holds the swap and deposit forms of a paused pool and tells the trader why', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue([{ ...grantedPool, paused: true }]);
@@ -164,7 +184,7 @@ it('holds the swap and deposit forms of a paused pool and tells the trader why',
   expect(reviewSwap.getAttribute('aria-describedby')).toBe(screen.getByText(poolPausedLabel).id);
   expect(client.swaps.loadSwapSnapshot).not.toHaveBeenCalled();
   await selectTab('Deposit');
-  const deposit = screen.getByRole('form', { name: 'Amounts' });
+  const deposit = screen.getByRole('form', { name: 'Deposit' });
   fireEvent.change(within(deposit).getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
 
   const submit = within(deposit).getByRole<HTMLButtonElement>('button', { name: 'Review deposit' });
@@ -220,7 +240,7 @@ it('does not prepare a deposit submitted for a pool without a grant', async () =
   await selectTab('Deposit');
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit deXAU' }), { target: { value: '1.5' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '100.5' } });
-  fireEvent.submit(screen.getByRole('form', { name: 'Amounts' }));
+  fireEvent.submit(screen.getByRole('form', { name: 'Deposit' }));
   expect(client.depositRequests.quoteDeposit).not.toHaveBeenCalled();
   expect(client.depositRequests.prepareDeposit).not.toHaveBeenCalled();
 });
@@ -423,6 +443,22 @@ it('quotes the payouts and their minimum at the chosen tolerance, then reviews t
   expect(client.withdrawalRequests.prepareWithdrawal).not.toHaveBeenCalled();
 });
 
+it('keeps the withdrawal quote when the trader picks the tolerance already chosen', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.withdrawalRequests.quoteWithdrawal.mockImplementation((input) =>
+    Promise.resolve(createWithdrawalQuote(input)),
+  );
+  const withdraw = await openWithdrawal(client);
+  await withdraw.findByLabelText('Estimate');
+
+  fireEvent.click(withdraw.getByRole('button', { name: '0.5%' }));
+  expect(withdraw.getByText('4.311666 dCBTC + 12.934999 cUSDC')).toBeDefined();
+  expect(withdraw.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' }).disabled).toBe(false);
+  expect(client.withdrawalRequests.quoteWithdrawal).toHaveBeenCalledOnce();
+});
+
 it('does not quote a withdrawal from a pool without a grant', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
@@ -586,7 +622,10 @@ it('reviews the terms on one fresh venue snapshot and keeps them for an edit', a
   });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
 
-  expect(await screen.findByRole('heading', { name: 'Review swap' })).toBe(document.activeElement);
+  // Opening the review moves the focus to its heading after the render, so wait for that.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Review swap' }));
+  });
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
   const reviewedTerms = [
     '10 dCBTC',
@@ -640,7 +679,7 @@ it('leaves time to review a fractional deadline and closes signing on the venueâ
   expect(deadline.getAttribute('aria-invalid')).toBe('false');
 
   // The browser's clock runs five minutes ahead of the venue's.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: reviewTime + 300_000 });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime + 300_000 });
   fireEvent.click(submit);
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
@@ -1101,7 +1140,7 @@ async function openAuthorizableSwap({
   registered?: SwapAuthorization['wallet'];
   clockSkewMs?: number;
 } = {}) {
-  vi.useFakeTimers({ toFake: ['Date', 'performance'], now: reviewTime + clockSkewMs });
+  vi.useFakeTimers({ toFake: ['Date'], now: reviewTime + clockSkewMs });
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
@@ -1393,7 +1432,7 @@ it.each([
 
 it('stops offering authorization once the signing window closes and gives a new review its own deadline', async () => {
   const { swap } = await openAuthorizableSwap();
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: reviewTime });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
@@ -1577,6 +1616,27 @@ it.each([
   expect(sessionStorage.length).toBe(0);
 });
 
+it('clears the error of a lost Snap submit once the automatic check finds the swap recorded', async () => {
+  const { client, review } = await reviewSnapSwap();
+  const failure = new DexClientError('network', 'The venue is unreachable.');
+  client.swaps.submitSnapSwap.mockRejectedValueOnce(failure);
+  client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('confirmed'));
+  vi.useFakeTimers({
+    toFake: ['Date', 'setTimeout', 'clearTimeout'],
+    now: Date.now(),
+    shouldAdvanceTime: true,
+  });
+  fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
+  await screen.findByText(failure.message);
+  expect(client.swaps.reconcileSwapRequest).not.toHaveBeenCalled();
+
+  await act(() => vi.advanceTimersByTimeAsync(2_100));
+  await screen.findByText(confirmedSwapText);
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  expect(screen.queryByText(failure.message)).toBeNull();
+  expect(screen.queryByText('Swap request failed')).toBeNull();
+});
+
 it.each([
   ['confirmed', confirmedSwapText, 0],
   ['pending', 'Waiting for Canton to record your swap.', 1],
@@ -1640,8 +1700,12 @@ it.each([
   expect(sessionStorage.length).toBe(0);
 });
 
-it('resumes a pending swap after the deadline and checks its status until Canton records it, without a signature', async () => {
-  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-09T12:00:00.000Z') });
+it('resumes a pending swap after the deadline and checks it, waiting longer each time, until Canton records it', async () => {
+  vi.useFakeTimers({
+    toFake: ['Date', 'setTimeout', 'clearTimeout'],
+    now: Date.parse('2026-12-09T12:00:00.000Z'),
+    shouldAdvanceTime: true,
+  });
   const markerKey = pendingSwapKey('gold-pool');
   sessionStorage.setItem(markerKey, JSON.stringify(pendingSwapIntent));
   const client = createClientForTest();
@@ -1656,24 +1720,23 @@ it('resumes a pending swap after the deadline and checks its status until Canton
     .mockRejectedValueOnce(new DexClientError('network', 'The venue is unreachable.'))
     .mockImplementationOnce(reportSwapStatus('pending'))
     .mockImplementationOnce(reportSwapStatus('confirmed'));
-  const checkStatus = async () => {
-    await clickButton('Check status');
-    await waitFor(() => {
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Check status' }).disabled).toBe(false);
-    });
-  };
   fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
   expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
+  await waitFor(() => {
+    expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  });
 
-  await checkStatus();
-  expect(screen.getByText('The venue is unreachable.')).toBeDefined();
+  // The fake clock also follows real time, so each step leaves a margin before and after the next check.
+  await act(() => vi.advanceTimersByTimeAsync(1_500));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
   expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
   expect(sessionStorage.getItem(markerKey)).toBe(JSON.stringify(pendingSwapIntent));
-  await checkStatus();
-  expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
-  expect(sessionStorage.getItem(markerKey)).toBe(JSON.stringify(pendingSwapIntent));
+  await act(() => vi.advanceTimersByTimeAsync(600));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole('button', { name: /^(Review|Authorize) swap$/ })).toBeNull();
-  await clickButton('Check status');
+  await act(() => vi.advanceTimersByTimeAsync(3_500));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(600));
 
   await screen.findByText(confirmedSwapText);
   expect(client.swaps.reconcileSwapRequest.mock.calls).toEqual(
@@ -1682,6 +1745,7 @@ it('resumes a pending swap after the deadline and checks its status until Canton
       { grantCid: 'grant', settlementDeadline: swapTerms.settlementDeadline },
     ]),
   );
+  expect(screen.queryByText('The venue is unreachable.')).toBeNull();
   expect(cip103Wallet.reserve).not.toHaveBeenCalled();
   expect(approve).not.toHaveBeenCalled();
   expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
@@ -1689,14 +1753,91 @@ it('resumes a pending swap after the deadline and checks its status until Canton
   expect(sessionStorage.length).toBe(0);
 });
 
-it('offers a new review once the venue reports that the swap expired without a record', async () => {
+it('shows the swap recorded when a check from an earlier visit to the pool answers first', async () => {
+  sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  type Status = Awaited<ReturnType<typeof client.swaps.reconcileSwapRequest>>;
+  const earlier = Promise.withResolvers<Status>();
+  const later = Promise.withResolvers<Status>();
+  client.swaps.reconcileSwapRequest.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(later.promise);
+  renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await waitFor(() => {
+    expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await waitFor(() => {
+    expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
+  });
+
+  const confirmed = { outcome: 'confirmed', requestId: pendingSwapIntent.requestId } as const;
+  await act(async () => {
+    earlier.resolve(confirmed);
+    await earlier.promise;
+  });
+  await act(async () => {
+    later.resolve(confirmed);
+    await later.promise;
+  });
+  expect(await screen.findByText(confirmedSwapText)).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Review swap' })).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+});
+
+it('starts checking a pending swap only once the wallet answered the approval', async () => {
+  const { client, approve, review } = await reviewAuthorizableSwap();
+  const approval = Promise.withResolvers<undefined>();
+  approve.mockImplementation(markThenApprove(() => approval.promise));
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
+  fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('Waiting for Canton to record your swap.')).toBeDefined();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.swaps.reconcileSwapRequest).not.toHaveBeenCalled();
+
+  await act(async () => {
+    approval.resolve(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
+});
+
+it('pauses the checks of a pending swap while the tab is hidden and checks at once when it shows', async () => {
+  sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('pending'));
+  renderPools(client);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.parse('2026-12-09T12:00:00.000Z') });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(client.swaps.reconcileSwapRequest).not.toHaveBeenCalled();
+
+  hidden.mockReturnValue(false);
+  client.swaps.reconcileSwapRequest.mockImplementationOnce(reportSwapStatus('confirmed'));
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  expect(screen.getByText(confirmedSwapText)).toBeDefined();
+  hidden.mockRestore();
+});
+
+it('checks a restored swap at once and offers a new review once the venue reports it expired without a record', async () => {
   sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('expired'));
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  await clickButton('Check status');
 
   await screen.findByText('Canton recorded no swap for this request before its deadline. You can review a new swap.');
   expect(screen.queryByText(/Swap request recorded/)).toBeNull();

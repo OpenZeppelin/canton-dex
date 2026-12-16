@@ -79,6 +79,13 @@ export async function loadPausedPoolIds(db: Db): Promise<ReadonlySet<string>> {
   return new Set(rows.map(({ pool_id }) => pool_id));
 }
 
+/** Whether the operator paused the pool. */
+export async function isPoolPaused(db: Db, poolId: string): Promise<boolean> {
+  return Boolean(
+    await db.selectFrom('paused_pools').select('pool_id').where('pool_id', '=', poolId).executeTakeFirst(),
+  );
+}
+
 /**
  * Whether the pool of the row under `alias`, a table alias or name, runs. The backend opens no settlement attempt and
  * starts no fund return in a paused pool.

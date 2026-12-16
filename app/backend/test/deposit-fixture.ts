@@ -78,6 +78,7 @@ export const createDepositHolding = (
 ) => ({
   contractId,
   createdAt: '2026-01-01T00:00:00Z',
+  signatories: ['issuer', owner],
   view: {
     account: { owner, provider: null, id: '' },
     instrumentId: { admin: 'issuer', id },
