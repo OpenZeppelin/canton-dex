@@ -149,6 +149,26 @@ it.each([
   expect(submit.disabled).toBe(!hasAccess);
 });
 
+it('keeps the deposit quote when the trader picks the tolerance already chosen', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  vi.mocked(client.depositRequests.quoteDeposit, { partial: true }).mockResolvedValue({
+    baseAmount: '0.25',
+    quoteAmount: '100.5',
+  });
+  renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await selectTab('Deposit');
+  const deposit = within(screen.getByRole('form', { name: 'Amounts' }));
+  fireEvent.change(deposit.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
+  await deposit.findByDisplayValue('100.5');
+
+  fireEvent.click(deposit.getByRole('button', { name: '0.5%' }));
+  expect(deposit.getByDisplayValue('100.5')).toBeDefined();
+  expect(deposit.getByRole<HTMLButtonElement>('button', { name: 'Review deposit' }).disabled).toBe(false);
+  expect(client.depositRequests.quoteDeposit).toHaveBeenCalledOnce();
+});
+
 it('holds the swap and deposit forms of a paused pool and tells the trader why', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue([{ ...grantedPool, paused: true }]);
@@ -418,6 +438,22 @@ it('quotes the payouts and their minimum at the chosen tolerance, then reviews t
   expect(review.getByText('7.5055534994 LP')).toBeDefined();
   expect(review.getByText('1%')).toBeDefined();
   expect(client.withdrawalRequests.prepareWithdrawal).not.toHaveBeenCalled();
+});
+
+it('keeps the withdrawal quote when the trader picks the tolerance already chosen', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.withdrawalRequests.quoteWithdrawal.mockImplementation((input) =>
+    Promise.resolve(createWithdrawalQuote(input)),
+  );
+  const withdraw = await openWithdrawal(client);
+  await withdraw.findByLabelText('Estimate');
+
+  fireEvent.click(withdraw.getByRole('button', { name: '0.5%' }));
+  expect(withdraw.getByText('4.311666 dCBTC + 12.934999 cUSDC')).toBeDefined();
+  expect(withdraw.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' }).disabled).toBe(false);
+  expect(client.withdrawalRequests.quoteWithdrawal).toHaveBeenCalledOnce();
 });
 
 it('does not quote a withdrawal from a pool without a grant', async () => {
