@@ -28,7 +28,7 @@ Stores the proposed settings, the seed and the factory reference.
 | **`PoolProposal_Reject`** | `dvv` | Consumes the proposal and touches nothing else: the seed stays locked until its deadline, when the provider recovers it. Exercising the seed allocations would run their implementations with `dvv`'s authority. |
 | **`PoolProposal_Withdraw`** | `venueOperator` | Consumes the proposal; the seed stays locked until its deadline. |
 
-Tests: `test_acceptance_seeds_and_locks_pool`, `test_proposal_checks_settings_and_seed`, `test_acceptance_checks_factory_tokens_deadline`, `test_rejection_and_withdrawal_leave_seed_until_deadline`, `test_rejection_survives_recovered_seed`, `test_reject_refuses_seed_of_self_named_admins`, `test_seed_locked_by_any_party`, `test_pending_proposal_rejected_after_handover`.
+Tests: `test_acceptance_seeds_and_locks_pool`, `test_proposal_checks_settings_and_seed`, `test_acceptance_checks_factory_tokens_deadline`, `test_rejection_and_withdrawal_leave_seed_until_deadline`, `test_rejection_survives_recovered_seed`, `test_reject_runs_no_seed_code`, `test_seed_locked_by_any_party`, `test_pending_proposal_rejected_after_handover`.
 
 ![Pool creation flow](images/pool-creation.png)
 

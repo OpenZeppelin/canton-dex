@@ -90,8 +90,8 @@ template ForeignSeedAllocation
 -- Any party can write a proposal that names itself as both reserve-token admins and seed it with
 -- allocations it signed, so no check against the proposal's own admins can tell them from real
 -- ones. The rejection therefore exercises no seed allocation.
-test_reject_refuses_seed_of_self_named_admins : Script ()
-test_reject_refuses_seed_of_self_named_admins = script do
+test_reject_runs_no_seed_code : Script ()
+test_reject_runs_no_seed_code = script do
   (f, mallory) <- traderFixture (setupWithReserves 100.0 300.0) "Mallory"
   let parties = f.parties
   honest <- settingsFor parties
