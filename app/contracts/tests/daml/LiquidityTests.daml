@@ -228,3 +228,44 @@ test_audit_reconstructs_batch_from_receipts = script do
     , ("a2", alice, LiquidityDeposited (DepositOutcome 5.0 5.0 0.0 0.0 5.0)) ]
   all (\(_, receipt) -> receipt.requestId /= "b1") receipts === True
   assertAllocationsPending bob (requestAllocations skipped.request)
+
+-- | What a duplicate pool ID costs, which is why the backend and the DVV's tooling must refuse one (finding M-01).
+-- One pool per pool ID is an obligation off-ledger, not of the contracts. A second pool accepted under an existing
+-- pool ID shares that pool's LP instrument, so shares minted by one pool redeem against the other's reserves, and
+-- the other pool's own provider can no longer withdraw in full.
+test_duplicate_pool_id_lets_shares_redeem_across_pools : Script ()
+test_duplicate_pool_id_lets_shares_redeem_across_pools = script do
+  venue <- venueFixture
+  trader <- allocateParty "Trader"
+  provider <- allocateParty "Provider"
+  settingsA <- settingsFor venue.parties
+  settingsB <- (\settings -> settings with poolId = settingsA.poolId) <$> settingsFor venue.parties
+  let poolOf baseAmount quoteAmount settings = do
+        pool <- poolFromSettings venue baseAmount quoteAmount settings
+        Some poolValue <- queryContractId venue.parties.dvv pool.poolCid
+        pure PoolFixture with venue; parties = venue.parties; pool; poolValue
+  poolA <- poolOf 100.0 100.0 settingsA
+  poolB <- poolOf 400.0 100.0 settingsB
+
+  -- Pool B's provider deposits: 20 shares of pool B, its only redeemable supply.
+  providerDeposit <- prepareDeposit poolB provider "provider-deposit" 40.0 10.0
+  (stateB, providerShares) <- settleDeposit poolB poolB.pool.stateCid providerDeposit
+
+  -- The trader deposits into pool A only and receives 10 of pool A's shares.
+  traderDeposit <- prepareDeposit poolA trader "trader-deposit" 10.0 10.0
+  (_, traderShares) <- settleDeposit poolA poolA.pool.stateCid traderDeposit
+
+  -- The trader redeems pool A's shares against pool B's reserves.
+  accessB <- accessFixture poolB trader
+  crossRedemption <- prepareRedemption poolB trader accessB "cross-pool" traderShares.lpAmount
+  crossBatch <- settleWithdrawalBatch poolB stateB [crossRedemption]
+
+  -- Pool B's provider then withdraws everything they deposited.
+  providerExit <- prepareRedemption poolB provider providerDeposit.accessCid "provider-exit" providerShares.lpAmount
+  exitBatch <- settleWithdrawalBatch poolB crossBatch.stateCid [providerExit]
+
+  -- Both pools issue one instrument; pool B paid out for 10 shares it never minted, and its
+  -- provider's 20 shares now exceed pool B's redeemable supply.
+  poolA.poolValue.lpToken.instrument === poolB.poolValue.lpToken.instrument
+  settledOutcomes crossBatch.outcomes === [WithdrawalOutcome with baseAmount = 20.0; quoteAmount = 5.0; lpAmount = 10.0]
+  exitBatch.outcomes === [Skipped ExceedsSupply]

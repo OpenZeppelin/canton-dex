@@ -11,7 +11,7 @@
 | Choice | Controller | Action |
 | --- | --- | --- |
 | **`VenueDelegation_SettleSwaps`** (nonconsuming) | `venueOperator` | Exercises `Pool_SettleSwaps` with this delegation's operator. |
-| **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator` | Exercises `Pool_CancelRequest`; refuses the reason `rejected`. |
+| **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator` | Exercises `Pool_CancelRequest`. |
 
 ## `template Pool`
 
