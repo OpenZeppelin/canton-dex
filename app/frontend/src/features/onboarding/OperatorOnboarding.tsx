@@ -1,5 +1,5 @@
 import type { Decision, DexClient, Onboarding } from '@canton-dex/client';
-import { PartyHint } from '@canton-dex/shared';
+import { ApprovedPoolIds, PartyHint } from '@canton-dex/shared';
 import {
   Button,
   Card,
@@ -20,17 +20,21 @@ import {
 import { Value } from '@sinclair/typebox/value';
 import { useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { ApplicationDetails, plural, ReviewOutcome } from './ApplicationDetails';
+import { poolLoadErrorMessage, poolsLoadingMessage } from '../pools/helpers';
+import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
+import { formatCount } from './helpers';
+
+const requestsHeading = 'Onboarding requests';
 
 export function OperatorOnboarding({ client }: { client: DexClient }) {
   const applications = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
   const [openId, setOpenId] = useState<string | null>(null);
   const open = applications.data?.find((onboarding) => onboarding.id === openId);
   return (
-    <section className="flex flex-col gap-6">
+    <section className="venue-workspace operator-page">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1>{open ? open.application.legalName : 'Onboarding requests'}</h1>
+        <h1>{open ? open.application.legalName : requestsHeading}</h1>
         {openId && (
           <Button
             variant="secondary"
@@ -46,13 +50,13 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
       {!applications.data && !applications.error && <p role="status">Loading requests…</p>}
       {open ? (
         <div className="onboarding-review-layout">
-          <ApplicationDetails onboarding={open} />
+          <ApplicationDetails onboarding={open} showParty />
           <ReviewPanel key={open.id} client={client} onboarding={open} onReviewed={applications.reload} />
         </div>
       ) : (
         applications.data && (
           <DataTable
-            caption="Onboarding requests"
+            caption={requestsHeading}
             rows={applications.data}
             getRowKey={(onboarding) => onboarding.id}
             emptyState={<p className="p-4">No applications yet.</p>}
@@ -98,12 +102,14 @@ function ReviewPanel({
   onboarding: Onboarding;
   onReviewed: () => void;
 }) {
-  const pools = useAsync((signal) => client.pools.list({ signal }), { enabled: !onboarding.review });
+  const pools = useAsync((signal) => client.pools.listPools({ signal }), { enabled: !onboarding.review });
   const [approvedPoolIds, setApprovedPoolIds] = useState<string[]>([]);
   const [partyHint, setPartyHint] = useState(onboarding.suggestedPartyHint);
   const [confirmingReject, setConfirmingReject] = useState(false);
   const [showValidation, setShowValidation] = useState(false);
   const partyHintValid = Value.Check(PartyHint, partyHint.trim());
+  const poolCount = approvedPoolIds.length;
+  const poolsValid = Value.Check(ApprovedPoolIds, approvedPoolIds);
   const review = useAction((decision: Decision) =>
     client.admin.reviewOnboarding(
       onboarding.id,
@@ -115,7 +121,7 @@ function ReviewPanel({
 
   async function submitDecision(decision: Decision) {
     setShowValidation(true);
-    if (decision === 'APPROVED' && (!partyHintValid || approvedPoolIds.length === 0)) return;
+    if (decision === 'APPROVED' && (!partyHintValid || !poolsValid)) return;
     if (await review.perform(decision)) {
       setConfirmingReject(false);
       onReviewed();
@@ -123,7 +129,7 @@ function ReviewPanel({
   }
 
   return (
-    <Card className="review-panel">
+    <Card className="workspace-card review-panel">
       <CardHeader>
         <h2>{onboarding.review ? 'Venue decision' : 'Review this application'}</h2>
       </CardHeader>
@@ -133,13 +139,16 @@ function ReviewPanel({
         ) : (
           <>
             {pools.error ? (
-              <ErrorBanner error={pools.error} title="Could not load pools" onRetry={pools.reload} />
+              <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />
             ) : !pools.data ? (
-              <p role="status">Loading pools…</p>
+              <p role="status">{poolsLoadingMessage}</p>
             ) : pools.data.length === 0 ? (
               <p>No eligible pools. Approval requires a pool managed by your venue.</p>
             ) : (
-              <fieldset className="flex flex-col gap-2">
+              <fieldset
+                className="flex flex-col gap-2"
+                aria-describedby={showValidation && !poolsValid ? 'pool-error' : undefined}
+              >
                 <legend className="mb-2 text-sm font-medium">Permitted pools</legend>
                 {pools.data.map((pool) => (
                   <Label key={pool.poolId} className="onboarding-option">
@@ -154,7 +163,13 @@ function ReviewPanel({
                     {pool.name}
                   </Label>
                 ))}
-                {showValidation && approvedPoolIds.length === 0 && <p role="alert">Select at least one pool.</p>}
+                {showValidation && !poolsValid && (
+                  <p id="pool-error" role="alert">
+                    {poolCount === 0
+                      ? 'Select at least one pool.'
+                      : `Select up to ${String(ApprovedPoolIds.maxItems)} eligible pools.`}
+                  </p>
+                )}
               </fieldset>
             )}
             <div className="grid gap-2">
@@ -162,23 +177,28 @@ function ReviewPanel({
               <Input
                 id="party-hint"
                 value={partyHint}
-                maxLength={64}
+                maxLength={PartyHint.maxLength}
+                aria-invalid={showValidation && !partyHintValid}
+                aria-describedby={showValidation && !partyHintValid ? 'party-hint-error' : undefined}
                 onChange={(event) => {
                   setPartyHint(event.target.value);
                 }}
               />
               {showValidation && !partyHintValid && (
-                <p role="alert">Start with dex_ and use lowercase letters, digits or underscores.</p>
+                <p id="party-hint-error" role="alert">
+                  Start with dex_ and use lowercase letters, digits or underscores.
+                </p>
               )}
             </div>
             {!confirmingReject && <ErrorBanner error={review.error} />}
             <Button
+              className="workspace-primary"
               disabled={review.pending || !!pools.error || !pools.data?.length}
               onClick={() => {
                 void submitDecision('APPROVED');
               }}
             >
-              Accept with {plural(approvedPoolIds.length, 'pool')}
+              Accept with {formatCount(poolCount, 'pool')}
             </Button>
             <Dialog
               open={confirmingReject}

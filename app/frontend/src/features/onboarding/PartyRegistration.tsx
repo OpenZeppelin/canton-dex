@@ -2,11 +2,11 @@ import type { DexClient, Onboarding } from '@canton-dex/client';
 import {
   isKeyIndex,
   MAX_KEY_INDEX,
-  multiHashHex,
+  toMultiHashHex,
   type WalletKey,
-  type WalletSession,
+  type SnapSession,
 } from '@canton-dex/client/wallets';
-import { preparationTimeRemaining, registrationPartyHint } from '@canton-dex/shared';
+import { isPreparationExpired, getPreparationTimeRemaining, getRegistrationPartyHint } from '@canton-dex/shared';
 import { Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction } from '../../app/async';
@@ -15,11 +15,11 @@ interface PartyRegistrationProps {
   client: DexClient;
   onboarding: Onboarding;
   onChanged: () => void;
-  session: WalletSession;
+  session: SnapSession;
 }
 
-function unexpiredPreparation(party: Onboarding['party']) {
-  return party?.status === 'PREPARED' && preparationTimeRemaining(party.expiresAt, Date.now()) > 0 ? party : null;
+function getUnexpiredPreparation(party: Onboarding['party']) {
+  return party?.status === 'PREPARED' && !isPreparationExpired(party.expiresAt) ? party : null;
 }
 
 /** The trader prepares a party, then proves the wallet holds its key, then signs. */
@@ -32,13 +32,13 @@ const STEP_LABELS = {
 export function PartyRegistration({ client, onboarding, session, onChanged }: PartyRegistrationProps) {
   const [keyIndexText, setKeyIndexText] = useState('0');
   const [walletKey, setWalletKey] = useState<WalletKey>();
-  const party = unexpiredPreparation(onboarding.party);
+  const party = getUnexpiredPreparation(onboarding.party);
   const latestParty = useRef(party);
   useLayoutEffect(() => {
     latestParty.current = party;
   }, [party]);
   const mounted = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -47,15 +47,18 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
   const expiresAt = party?.expiresAt;
   useEffect(() => {
     if (!expiresAt) return;
-    const timer = window.setTimeout(onChanged, Math.max(0, preparationTimeRemaining(expiresAt, Date.now())));
+    const timer = window.setTimeout(onChanged, Math.max(0, getPreparationTimeRemaining(expiresAt, Date.now())));
     return () => {
       window.clearTimeout(timer);
     };
   }, [expiresAt, onChanged]);
 
-  const partyHint = registrationPartyHint(onboarding);
-  const hashHex = party && multiHashHex(party.multiHash);
+  const partyHint = getRegistrationPartyHint(onboarding);
+  const hashHex = party && toMultiHashHex(party.multiHash);
   const invalidHash = !!party && !hashHex;
+  const topology = party?.topologyTransactions;
+  const incomplete =
+    !!party && !(partyHint && party.partyId && party.participantId && Array.isArray(topology) && topology.length);
   const keyIndex = Number(keyIndexText);
   const validKeyIndex = keyIndexText !== '' && isKeyIndex(keyIndex);
   const verifiedKey =
@@ -64,15 +67,17 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
       : undefined;
   const step = !party ? 'prepare' : verifiedKey ? 'sign' : 'verify';
   // A result that arrives after this screen closed or the wallet session changed must not be used.
-  const stillWanted = () => mounted.current && session.isCurrent();
+  const isStillWanted = () => mounted.current && session.isCurrent();
 
   async function prepareOrVerify() {
-    const key = walletKey ?? (await session.wallet.publicKey(keyIndex));
-    if (!stillWanted()) return;
-    const prepared =
-      unexpiredPreparation(latestParty.current) ??
-      (await client.onboarding.prepareParty(onboarding.id, { publicKey: key.publicKey })).party;
-    if (!stillWanted()) return;
+    const key = await session.wallet.loadPublicKey(keyIndex);
+    if (!isStillWanted()) return;
+    let prepared = party ? requireCurrentPreparation(party) : getUnexpiredPreparation(latestParty.current);
+    if (!prepared) {
+      const response = await client.onboarding.prepareParty(onboarding.id, { publicKey: key.publicKey });
+      prepared = getUnexpiredPreparation(response.party);
+    }
+    if (!isStillWanted()) return;
     if (key.publicKey !== prepared?.publicKey || key.fingerprint !== prepared.publicKeyFingerprint) {
       throw new Error('Choose the wallet and key index used to prepare this party.');
     }
@@ -80,12 +85,8 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
     onChanged();
   }
 
-  async function sign(prepared: NonNullable<typeof party>, key: WalletKey) {
-    if (!unexpiredPreparation(prepared)) throw new Error('The registration expired. Prepare it again.');
-    const signed = await session.wallet.signTopology({ ...prepared, partyHint }, key, keyIndex);
-    if (!stillWanted()) return;
-    // The signature is only for the preparation that was on screen when the wallet was asked.
-    const latest = unexpiredPreparation(latestParty.current);
+  function requireCurrentPreparation(prepared: NonNullable<typeof party>) {
+    const latest = getUnexpiredPreparation(latestParty.current);
     if (
       latest?.preparationId !== prepared.preparationId ||
       latest.expiresAt !== prepared.expiresAt ||
@@ -93,35 +94,37 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
     ) {
       throw new Error('The registration changed or expired. Review it and try again.');
     }
+    return latest;
+  }
+
+  async function sign(prepared: NonNullable<typeof party>, key: WalletKey) {
+    const signed = await session.wallet.signTopology({ ...prepared, partyHint }, key, keyIndex);
+    if (!isStillWanted()) return;
+    requireCurrentPreparation(prepared);
     if (signed.fingerprint !== key.fingerprint) throw new Error('The signature came from a different wallet key.');
     try {
-      await client.onboarding.confirmParty(onboarding.id, {
+      await client.onboarding.submitParty(onboarding.id, {
         preparationId: prepared.preparationId,
         signature: signed.signature,
       });
     } finally {
-      if (stillWanted()) onChanged();
+      if (isStillWanted()) onChanged();
     }
   }
 
   const register = useAction(async () => {
-    if (!stillWanted() || !validKeyIndex) return;
+    if (!isStillWanted() || !validKeyIndex || invalidHash || incomplete) return;
+    if (party && !getUnexpiredPreparation(party)) throw new Error('The registration expired. Prepare it again.');
     if (!party || !verifiedKey) await prepareOrVerify();
-    else if (!invalidHash) await sign(party, verifiedKey);
+    else await sign(party, verifiedKey);
   });
 
   return (
-    <div className="grid w-full gap-3">
+    <div className="party-registration grid w-full gap-3">
       <h3>Register your party</h3>
       <dl className="grid gap-1 break-all text-sm">
         <dt>{party ? 'Party ID' : 'Party name'}</dt>
         <dd>{party?.partyId ?? partyHint}</dd>
-        {party && (
-          <>
-            <dt>Synchronizer</dt>
-            <dd>{party.synchronizerId}</dd>
-          </>
-        )}
         {hashHex && (
           <>
             <dt>Registration hash</dt>
@@ -156,12 +159,15 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
       </details>
       {invalidHash ? (
         <p role="alert">The venue returned an invalid registration hash.</p>
+      ) : incomplete ? (
+        <p role="alert">The venue returned incomplete registration details.</p>
       ) : (
         <ErrorBanner error={register.error} />
       )}
       <LoadingButton
+        className="workspace-primary"
         loading={register.pending}
-        disabled={register.pending || !validKeyIndex || invalidHash}
+        disabled={register.pending || !validKeyIndex || invalidHash || incomplete}
         onClick={() => {
           void register.perform();
         }}

@@ -1,11 +1,23 @@
 import { createServer } from 'node:http';
 import { getLogger } from '@logtape/logtape';
+import { EventFilterBySetup } from '@canton-network/core-ledger-client-types';
 import { afterEach, expect, it, vi } from 'vitest';
-import { exercise, Ledger } from '../../../src/canton/ledger.js';
-import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
-import { dexIdentityProviderId } from '../../../src/platform/config.js';
+import { HOLDING_INTERFACE_ID_V2 } from '@canton-network/core-token-standard-v2';
+import {
+  findActiveContractPackageId,
+  findArchivedContractOffset,
+  getChoiceExercises,
+  type Transaction,
+  createExerciseCommand,
+  isRecordTimePast,
+  isContractAbsentAtOffset,
+  Ledger,
+} from '../../../src/canton/ledger.js';
+import { listHoldingContracts } from '../../../src/canton/holdings.js';
+import { createFakeLedger } from '../../ledger-fixture.js';
+import { createDepositHolding } from '../../deposit-fixture.js';
 
-function ledger(userId: string, origin?: string) {
+function createLedger(userId: string, origin?: string) {
   return new Ledger(origin ?? 'http://ledger.test', {
     configUrl: new URL('/discovery', origin ?? 'http://auth.test'),
     userId,
@@ -14,7 +26,7 @@ function ledger(userId: string, origin?: string) {
   });
 }
 
-function accessToken(sub: string) {
+function createAccessToken(sub: string) {
   const payload = Buffer.from(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + 60 })).toString('base64url');
   return `eyJhbGciOiJIUzI1NiJ9.${payload}.signature`;
 }
@@ -26,6 +38,141 @@ const delegation = {
 
 afterEach(() => vi.restoreAllMocks());
 
+function createHoldingReader(offset?: number) {
+  const ledger = createLedger('trader');
+  const ledgerEnd = vi.fn().mockResolvedValue(offset);
+  vi.mocked(vi.spyOn(ledger, 'loadSdk'), { partial: true, deep: true }).mockResolvedValue({ ledger: { ledgerEnd } });
+  return ledger.api;
+}
+
+it.each([
+  ['missing', undefined],
+  ['negative', -1],
+  ['fractional', 0.5],
+] as const)('rejects a %s holdings snapshot offset', async (_label, offset) => {
+  await expect(listHoldingContracts(createHoldingReader(offset), 'trader')).rejects.toThrow(/ledger offset/);
+});
+
+it('selects all exercises of the exact template and choice in transaction order', () => {
+  const exercise = { templateId: 'package:Module:Template', choice: 'Approve' };
+  const first = { ...exercise, nodeId: 2 };
+  const second = { ...exercise, nodeId: 5 };
+  const tx = {
+    events: [
+      { CreatedEvent: { templateId: exercise.templateId } },
+      { ExercisedEvent: first },
+      { ExercisedEvent: { ...exercise, templateId: 'other:Module:Template' } },
+      { ExercisedEvent: { ...exercise, choice: 'Cancel' } },
+      { ExercisedEvent: second },
+    ],
+  } as Transaction;
+  expect(getChoiceExercises(tx, exercise.templateId, exercise.choice)).toEqual([first, second]);
+});
+
+it.each([
+  ['matching archive', { contractId: 'cid', offset: 12 }, 12],
+  ['no archive', undefined, undefined],
+  ['other contract', { contractId: 'other', offset: 12 }, undefined],
+  ['invalid offset', { contractId: 'cid', offset: 0 }, undefined],
+  ['unsafe offset', { contractId: 'cid', offset: Number.MAX_SAFE_INTEGER + 1 }, undefined],
+] as const)('reads the contract archive offset for %s', async (_label, archivedEvent, expected) => {
+  const { api } = createFakeLedger({
+    'POST /v2/events/events-by-contract-id': archivedEvent ? { archived: { archivedEvent } } : {},
+  });
+  await expect(findArchivedContractOffset(api, 'cid', 'reader')).resolves.toBe(expected);
+});
+
+const targetEvent = { templateId: delegation.id, contractId: 'target' };
+const otherEvent = { ...targetEvent, contractId: 'other' };
+const oldTemplateId = 'old-package:VenueDelegation:VenueDelegation';
+
+it.each([
+  ['active', { JsActiveContract: { createdEvent: targetEvent } }, false],
+  ['absent', { JsActiveContract: { createdEvent: otherEvent } }, true],
+  ['unidentifiable', { JsEmpty: {} }, false],
+  ['missing its template ID', { JsActiveContract: { createdEvent: { contractId: 'other' } } }, false],
+  [
+    'absent across package versions',
+    { JsActiveContract: { createdEvent: { ...otherEvent, templateId: oldTemplateId } } },
+    true,
+  ],
+] as const)('checks whether the contract is %s on the last snapshot page', async (_case, contractEntry, expected) => {
+  const { api, transport } = createFakeLedger({
+    'POST /v2/state/active-contracts-page': ({ body }: { body: { pageToken?: string } }) =>
+      body.pageToken
+        ? { activeAtOffset: 12, activeContracts: [{ contractEntry }] }
+        : { activeAtOffset: 12, activeContracts: [], nextPageToken: 'next' },
+  });
+  await expect(isContractAbsentAtOffset(api, 'reader', 'target', 12, delegation.query)).resolves.toBe(expected);
+  const identifierFilter = { TemplateFilter: { value: { templateId: delegation.query } } };
+  const eventFormat = { filtersByParty: { reader: { cumulative: [{ identifierFilter }] } } };
+  const body = { eventFormat, activeAtOffset: 12 };
+  expect(transport.post.mock.calls).toMatchObject([
+    ['/v2/state/active-contracts-page', { body }],
+    ['/v2/state/active-contracts-page', { body: { ...body, pageToken: 'next' } }],
+  ]);
+});
+
+it('finds an older package contract in the reader’s wildcard snapshot', async () => {
+  const createdEvent = { ...targetEvent, templateId: oldTemplateId };
+  const { api, transport } = createFakeLedger({
+    'POST /v2/state/active-contracts-page': {
+      activeAtOffset: 12,
+      activeContracts: [{ contractEntry: { JsActiveContract: { createdEvent } } }],
+    },
+  });
+  await expect(isContractAbsentAtOffset(api, 'reader', 'target', 12)).resolves.toBe(false);
+  expect(transport.post.mock.lastCall?.[1]).toMatchObject({
+    body: {
+      eventFormat: {
+        filtersByParty: { reader: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] } },
+      },
+    },
+  });
+});
+
+it.each([
+  ['offset changed', { activeAtOffset: 13, activeContracts: [] }],
+  ['repeated cursor', { activeAtOffset: 12, activeContracts: [], nextPageToken: 'repeat' }],
+  ['invalid cursor', { activeAtOffset: 12, activeContracts: [], nextPageToken: false }],
+  ['missing entries', { activeAtOffset: 12 }],
+])('rejects an inconclusive absence check with %s', async (_case, page) => {
+  const { api } = createFakeLedger({ 'POST /v2/state/active-contracts-page': page });
+  await expect(isContractAbsentAtOffset(api, 'reader', 'target', 12)).rejects.toThrow();
+});
+
+it('reads usable holding views across pages from offset zero', async () => {
+  const api = createHoldingReader(0);
+  const holding = createDepositHolding('holding', 'A', '2');
+  const entry = (viewValue?: object, code = 0) => {
+    const interfaceViews = viewValue && [{ viewStatus: { code }, viewValue }];
+    return { contractEntry: { JsActiveContract: { createdEvent: { ...holding, interfaceViews } } } };
+  };
+  const activeContracts = [entry(), entry({}), entry(holding.view, 1)];
+  const first = { activeAtOffset: 0, nextPageToken: 'next', activeContracts };
+  const last = { activeAtOffset: 0, activeContracts: [entry(holding.view)] };
+  const post = vi.spyOn(api, 'post').mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  await expect(listHoldingContracts(api, 'trader')).resolves.toEqual([holding]);
+  const eventFormat = EventFilterBySetup({ partyId: 'trader', interfaceIds: [HOLDING_INTERFACE_ID_V2], verbose: true });
+  const body = { pageToken: 'next', activeAtOffset: 0, eventFormat };
+  expect(post.mock.lastCall).toMatchObject(['/v2/state/active-contracts-page', { body }]);
+});
+
+const deadline = '2026-12-04T11:30:00Z';
+const checkpoint = (synchronizerId: string, recordTime = deadline) => ({ synchronizerId, recordTime });
+it.each([
+  ['missing', [], false],
+  ['different synchronizer', [checkpoint('other')], false],
+  ['ambiguous', [checkpoint('sync'), checkpoint('sync')], false],
+  ['malformed', [checkpoint('sync', 'invalid')], false],
+  ['equal', [checkpoint('sync')], false],
+  ['later', [checkpoint('sync', '2026-12-04T11:30:00.000001Z')], true],
+] as const)('checks a %s synchronizer checkpoint against the signing deadline', async (_label, times, expected) => {
+  const { api, transport } = createFakeLedger({ 'GET /v2/state/ledger-end': { synchronizerTimes: times } });
+  await expect(isRecordTimePast(api, 'sync', deadline)).resolves.toBe(expected);
+  expect(transport.get).toHaveBeenCalledWith('/v2/state/ledger-end', { query: { synchronizer_id: ['sync'] } });
+});
+
 it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the snapshot and submission envelope', async () => {
   let now = Date.now();
   vi.spyOn(Date, 'now').mockImplementation(() => now);
@@ -34,7 +181,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
     Response.json({ transaction: { updateId: 'committed' } }),
   );
   let pageMode: 'valid' | 'cursor' | 'offset' | 'package' = 'valid';
-  const contract = (id: string) => ({
+  const createContract = (id: string) => ({
     contractEntry: {
       JsActiveContract: {
         createdEvent: {
@@ -42,6 +189,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
           contractId: id,
           createArgument: { dvv: 'dvv', venueOperator: 'operator' },
           createdEventBlob: `blob-${id}`,
+          createdAt: '2026-01-01T00:00:00Z',
         },
       },
     },
@@ -54,7 +202,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
       const authorization = request.headers.get('authorization') ?? '';
       const identity = Buffer.from(authorization.slice('Basic '.length), 'base64').toString().split(':')[0] ?? '';
       tokens.push(identity);
-      return Response.json({ access_token: accessToken(identity), expires_in: 60 });
+      return Response.json({ access_token: createAccessToken(identity), expires_in: 60 });
     }
     const token = (request.headers.get('authorization') ?? '').slice('Bearer '.length);
     const identity = (JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { sub: string })
@@ -92,40 +240,52 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
       });
       return Response.json({
         activeAtOffset: pageMode === 'offset' ? 124 : 123,
-        activeContracts: [contract(body.pageToken ? 'second' : 'first')],
+        activeContracts: [createContract(body.pageToken ? 'second' : 'first')],
         nextPageToken: pageMode === 'cursor' || !body.pageToken ? 'page-2' : null,
       });
+    }
+    if (url.pathname === '/v2/events/events-by-contract-id') {
+      expect(identity).toBe('operator');
+      expect(await request.json()).toEqual({
+        contractId: 'first',
+        eventFormat: {
+          filtersByParty: { dvv: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] } },
+        },
+      });
+      return Response.json({ created: { createdEvent: { contractId: 'first', templateId: delegation.id } } });
     }
     if (url.pathname === '/v2/commands/submit-and-wait-for-transaction') return submit(identity, await request.json());
     throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
   });
-  const client = ledger('operator');
-  const other = ledger('provisioner');
-  expect(await Promise.all([client.primaryParty(), other.primaryParty()])).toEqual([
+  const client = createLedger('operator');
+  const other = createLedger('provisioner');
+  expect(await Promise.all([client.loadPrimaryParty(), other.loadPrimaryParty()])).toEqual([
     'operator-party',
     'provisioner-party',
   ]);
-  await Promise.all([client.primaryParty(), other.primaryParty()]);
-  expect(tokens.sort()).toEqual(['operator', 'provisioner']);
+  await Promise.all([client.loadPrimaryParty(), other.loadPrimaryParty()]);
+  expect(tokens.toSorted()).toEqual(['operator', 'provisioner']);
   now += 61_000;
-  await client.primaryParty();
+  await client.loadPrimaryParty();
   expect(tokens).toEqual(['operator', 'provisioner', 'operator']);
   expect(getLogger(['core', 'wallet-auth', 'client-credentials-service']).isEnabledFor('info')).toBe(false);
-  expect(await client.contracts('dvv', [delegation])).toEqual(
+  expect(await client.listContracts('dvv', [delegation])).toEqual(
     ['first', 'second'].map((id) => ({
       contractId: id,
       templateId: delegation.id,
       value: { dvv: 'dvv', venueOperator: 'operator' },
       createdEventBlob: `blob-${id}`,
+      createdAt: '2026-01-01T00:00:00Z',
     })),
   );
+  await expect(findActiveContractPackageId(client.api, 'first', 'dvv')).resolves.toBe('package-id');
   pageMode = 'cursor';
-  await expect(client.contracts('dvv', [delegation])).rejects.toThrow('repeated');
+  await expect(client.listContracts('dvv', [delegation])).rejects.toThrow('repeated');
   pageMode = 'offset';
-  await expect(client.contracts('dvv', [delegation])).rejects.toThrow('snapshot');
+  await expect(client.listContracts('dvv', [delegation])).rejects.toThrow('snapshot');
   pageMode = 'package';
-  await expect(client.contracts('dvv', [delegation])).rejects.toThrow('does not match the configured package IDs');
-  const command = exercise(delegation, 'disclosed', 'VenueDelegation_GrantPoolAccess', {
+  await expect(client.listContracts('dvv', [delegation])).rejects.toThrow('does not match the configured package IDs');
+  const command = createExerciseCommand(delegation, 'disclosed', 'VenueDelegation_GrantPoolAccess', {
     configCid: 'config',
     trader: 'trader',
   });
@@ -150,15 +310,59 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
   });
 });
 
-it('aborts stalled authentication and ledger response bodies at the HTTP deadline', async () => {
+it('checks the participant’s authenticated user before the first command and after a token refresh', async () => {
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  let userId = 'someone-else';
+  const token = vi.fn(() => ({ access_token: createAccessToken('operator'), expires_in: 60 }));
+  const authenticate = vi.fn(() => ({ user: { id: userId } }));
+  const submit = vi.fn(() => ({ transaction: { updateId: 'ok' } }));
+  const routes: Record<string, () => object> = {
+    '/discovery': () => ({ token_endpoint: 'http://auth.test/token' }),
+    '/token': token,
+    '/v2/version': () => ({ version: '3.7.3' }),
+    '/v2/authenticated-user': authenticate,
+    '/v2/commands/submit-and-wait-for-transaction': submit,
+  };
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const path = new URL(new Request(input, init).url).pathname;
+    const respond = routes[path];
+    if (!respond) throw new Error(`Unexpected Ledger request: ${path}`);
+    return Promise.resolve(Response.json(respond()));
+  });
+  const client = createLedger('operator');
+  const mismatch = 'The participant authenticated a different Ledger user';
+  await Promise.all([
+    expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch),
+    expect(client.loadSdk()).rejects.toThrow(mismatch),
+  ]);
+  expect(token).toHaveBeenCalledOnce();
+  expect(authenticate).toHaveBeenCalledOnce();
+  expect(submit).not.toHaveBeenCalled();
+  userId = 'operator';
+  await client.submit(['party'], [], []);
+  now += 61_000;
+  userId = 'different-user';
+  await Promise.all([
+    expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch),
+    expect(client.loadSdk()).rejects.toThrow(mismatch),
+  ]);
+  expect(token).toHaveBeenCalledTimes(2);
+  expect(authenticate).toHaveBeenCalledTimes(3);
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['authentication', '/token'],
+  ['a ledger response body', '/v2/authenticated-user'],
+])('aborts stalled %s at the HTTP deadline', async (_case, stalled) => {
   const schedule = globalThis.setTimeout;
   const timeout = vi
     .spyOn(globalThis, 'setTimeout')
     .mockImplementation((callback, delay, ...args: unknown[]) =>
       schedule(callback, delay === 60_000 ? 50 : delay, ...args),
     );
-  let stalled = '/token';
-  let closed = Promise.withResolvers<undefined>();
+  const closed = Promise.withResolvers<undefined>();
   let origin = '';
   const server = createServer((request, response) => {
     request.resume();
@@ -174,7 +378,7 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
       request.url === '/discovery'
         ? { token_endpoint: `${origin}/token` }
         : request.url === '/token'
-          ? { access_token: accessToken('operator') }
+          ? { access_token: createAccessToken('operator') }
           : { version: '3.7.3' };
     response.end(JSON.stringify(body));
   });
@@ -185,14 +389,12 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Missing HTTP test port');
     origin = `http://127.0.0.1:${String(address.port)}`;
-    for (const path of ['/token', '/v2/authenticated-user']) {
-      stalled = path;
-      closed = Promise.withResolvers<undefined>();
-      const client = ledger('operator', origin);
-      await expect(client.primaryParty()).rejects.toThrow();
-      await closed.promise;
-    }
-    expect(timeout.mock.calls.filter(([, delay]) => delay === 60_000).length).toBeGreaterThanOrEqual(2);
+    const client = createLedger('operator', origin);
+    await expect(client.loadPrimaryParty()).rejects.toMatchObject({
+      cause: { message: 'Participant HTTP request timed out' },
+    });
+    await closed.promise;
+    expect(timeout.mock.calls.some(([, delay]) => delay === 60_000)).toBe(true);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => {
@@ -201,52 +403,5 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
         else resolve();
       });
     });
-  }
-});
-
-it('creates users in the DEX identity provider and checks existing users before granting rights', async () => {
-  const { provider, api } = ledger('provisioner');
-  const user = { id: 'trader', identityProviderId: dexIdentityProviderId };
-  const provisioner = { ...user, id: 'provisioner' };
-  const adminRights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
-  const exists = Object.assign(new Error('User exists'), { code: 'USER_ALREADY_EXISTS' });
-  const request = vi.spyOn(provider, 'request');
-
-  request.mockResolvedValueOnce({ user });
-  await ensureDexLedgerUser(api, user.id);
-  expect(request.mock.lastCall?.[0].params).toEqual({
-    requestMethod: 'post',
-    resource: '/v2/users',
-    body: { user, rights: [] },
-  });
-
-  request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user });
-  await ensureDexLedgerUser(api, user.id);
-  expect(request.mock.lastCall?.[0].params).toEqual({
-    requestMethod: 'get',
-    resource: '/v2/users/{user-id}',
-    path: { 'user-id': user.id },
-    query: { 'identity-provider-id': dexIdentityProviderId },
-  });
-
-  request.mockResolvedValueOnce({ user: provisioner });
-  await ensureDexLedgerUser(api, provisioner.id, adminRights);
-  expect(request.mock.lastCall?.[0].params).toMatchObject({ body: { user: provisioner, rights: adminRights } });
-  request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: provisioner }).mockResolvedValueOnce({});
-  await ensureDexLedgerUser(api, provisioner.id, adminRights);
-  expect(request.mock.lastCall?.[0].params).toEqual({
-    requestMethod: 'post',
-    resource: '/v2/users/{user-id}/rights',
-    path: { 'user-id': provisioner.id },
-    body: { userId: provisioner.id, identityProviderId: dexIdentityProviderId, rights: adminRights },
-  });
-
-  for (const [account, rights] of [
-    [user, undefined],
-    [provisioner, adminRights],
-  ] as const) {
-    request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: { ...account, isDeactivated: true } });
-    await expect(ensureDexLedgerUser(api, account.id, rights)).rejects.toThrow('active DEX identity');
-    expect(request.mock.lastCall?.[0].params.requestMethod).toBe('get');
   }
 });

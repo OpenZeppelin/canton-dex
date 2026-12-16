@@ -2,38 +2,33 @@ import { randomUUID } from 'node:crypto';
 import { sql, type Selectable } from 'kysely';
 import pg from 'pg';
 import {
-  preparationTimeRemaining,
+  PartyHint,
   type LedgerStep,
   type Onboarding,
   type OnboardingApplication,
   type OnboardingStatus,
+  type PartyRegistrationBlock,
+  type PartyChallenge,
+  type PartyPreparation,
   type PartySubmission,
   type PartyTopology,
-  type Review,
   type ReviewDecision,
 } from '@canton-dex/shared';
-import type { Db, OnboardingsTable } from '../platform/database.js';
+import type { Db, OnboardingsTable, StoredPartyChallenge } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
-import { verifyTopologySignature } from './party-topology.js';
+import { saveAccountParty } from '../iam/store.js';
+import { APPROVAL_REQUIRED_MESSAGE, createStalePreparationError } from './errors.js';
+import { toIsoInstant } from '../platform/helpers.js';
 
-const PREPARATION_LIFETIME_MS = 10 * 60_000;
+const PARTY_PROOF_LIFETIME_MS = 10 * 60_000;
 /** Column values that clear a review, and the issuance claimed under it. */
 const NO_REVIEW = { review_decision: null, reviewed_by: null, reviewed_at: null, approved_pools: '[]' };
 const NO_ISSUANCE_CLAIM = { issuance_command_id: null, issuance_begin_offset: null, issuance_unresolved: false };
 
 export type OnboardingRow = Selectable<OnboardingsTable>;
 
-/** Formats PostgreSQL UTC `timestamptz` text, such as `2026-09-23 10:11:12.1234+00`, as an ISO instant. */
-function isoInstant(timestamptz: string): string {
-  const [, date, time, fraction = ''] =
-    /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?\+00$/.exec(timestamptz) ?? [];
-  if (!date || !time) throw new Error(`Unexpected PostgreSQL timestamp ${timestamptz}`);
-  const digits = fraction.replace(/0+$/, '');
-  return `${date}T${time}${digits && `.${digits.padEnd(Math.ceil(digits.length / 3) * 3, '0')}`}Z`;
-}
-
 /** Derives the public status from the review decision, party registration and recorded grants. */
-function onboardingStatus(row: OnboardingRow): OnboardingStatus {
+function getOnboardingStatus(row: OnboardingRow): OnboardingStatus {
   const { review_decision: decision, party_status: partyStatus } = row;
   if (decision === null) return partyStatus === 'CONFIRMED' ? 'AWAITING_REVIEW' : 'AWAITING_REVIEW_AND_PARTY';
   if (decision === 'REJECTED') return 'REJECTED';
@@ -44,25 +39,50 @@ function onboardingStatus(row: OnboardingRow): OnboardingStatus {
   return row.issuance_command_id ? 'LEDGER_SUBMITTING' : 'LEDGER_PENDING';
 }
 
-/** An ASCII party hint suggested from the legal name, within the approved hint syntax. */
-function suggestPartyHint(legalName: string): string {
-  const name = legalName
+/** How a party gets verified: registered with the Snap, or linked from a CIP-0103 wallet. */
+export type PartyPath = 'registered' | 'linked';
+
+/** The path the onboarding's party is on, or null before it has one. `schema.sql` allows one proof per row. */
+export function getPartyPath(row: OnboardingRow): PartyPath | null {
+  if (row.topology) return 'registered';
+  return row.party_challenge ? 'linked' : null;
+}
+
+export function getSuggestedPartyHint(row: OnboardingRow): string {
+  if (getPartyPath(row) === 'registered' && row.party_status === 'CONFIRMED' && row.party_hint) return row.party_hint;
+  const name = row.application.legalName
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  return `dex_${name || 'trader'}`.slice(0, 64);
+  return `dex_${name || 'trader'}`.slice(0, PartyHint.maxLength);
+}
+
+export function getVerifiedPartyId(row: OnboardingRow): string | null {
+  if (row.party_status !== 'CONFIRMED') return null;
+  return row.topology?.partyId ?? row.party_challenge?.partyId ?? null;
+}
+
+export function getTopologyPreparation(row: OnboardingRow): PartyPreparation | null {
+  if (!row.topology || !row.preparation_id || !row.preparation_expires_at || !row.party_status) return null;
+  return {
+    ...row.topology,
+    preparationId: row.preparation_id,
+    expiresAt: toIsoInstant(row.preparation_expires_at),
+    status: row.party_status,
+    ...(row.registration_block && { registrationBlock: row.registration_block }),
+  };
 }
 
 /** Builds the API record. `schema.sql` guarantees that each group of columns read here is set together. */
-export function toOnboarding(row: OnboardingRow): Onboarding {
+export function toOnboarding(row: OnboardingRow, pendingPartyChallenge: PartyChallenge | null = null): Onboarding {
   return {
     id: row.id,
     accountId: row.account_id,
     application: row.application,
-    status: onboardingStatus(row),
-    createdAt: isoInstant(row.created_at),
+    status: getOnboardingStatus(row),
+    createdAt: toIsoInstant(row.created_at),
     review:
       row.review_decision && row.reviewed_by && row.reviewed_at
         ? {
@@ -70,42 +90,67 @@ export function toOnboarding(row: OnboardingRow): Onboarding {
             approvedPoolIds: row.approved_pools,
             partyHint: row.party_hint,
             reviewedBy: row.reviewed_by,
-            reviewedAt: isoInstant(row.reviewed_at),
+            reviewedAt: toIsoInstant(row.reviewed_at),
           }
         : null,
-    party:
-      row.topology && row.preparation_id && row.preparation_expires_at && row.party_status
-        ? {
-            ...row.topology,
-            preparationId: row.preparation_id,
-            expiresAt: isoInstant(row.preparation_expires_at),
-            status: row.party_status,
-          }
-        : null,
+    party: getTopologyPreparation(row),
+    pendingPartyChallenge,
+    verifiedPartyId: getVerifiedPartyId(row),
     ledgerSteps: row.ledger_steps ?? [],
-    suggestedPartyHint:
-      (row.party_status === 'CONFIRMED' && row.party_hint) || suggestPartyHint(row.application.legalName),
+    suggestedPartyHint: getSuggestedPartyHint(row),
   };
 }
 
+/** A malformed stored proof must never reach the ledger verifier. */
+export function parseChallenge(row: OnboardingRow) {
+  const { party_challenge: proof, preparation_id: preparationId, preparation_expires_at: expiresAt } = row;
+  if (proof === null) return null;
+  if (
+    !preparationId ||
+    !expiresAt ||
+    ![proof.partyId, proof.operator].every((value) => typeof value === 'string' && value.trim().length > 0) ||
+    !Number.isSafeInteger(proof.beginOffset) ||
+    proof.beginOffset < 0
+  )
+    throw new Error('Invalid stored party challenge');
+  const nonce = `Link ${proof.partyId} to Canton DEX account ${row.account_id} for application ${row.id}. Challenge ${preparationId}`;
+  return { ...proof, preparationId, nonce, expiresAt: toIsoInstant(expiresAt) };
+}
+
 /** Selects the account's onboarding. With an ID, another account's record is simply not found. */
-export function ownOnboarding(db: Db, accountId: string, id?: string) {
+export function selectOwnOnboarding(db: Db, accountId: string, id?: string) {
   const own = db.selectFrom('onboardings').selectAll().where('account_id', '=', accountId);
   return id === undefined ? own : own.where('id', '=', id);
 }
 
-/** Selects an application by ID across accounts. The caller must authorize access. */
-export function applicationById(db: Db, id: string) {
+export async function requirePartyCreationApproval(db: Db, accountId: string): Promise<void> {
+  await db
+    .selectFrom('onboardings')
+    .select('id')
+    .where('account_id', '=', accountId)
+    .where('review_decision', '=', 'APPROVED')
+    .executeTakeFirstOrThrow(() => new HttpError(403, APPROVAL_REQUIRED_MESSAGE));
+}
+
+/** A signed request must follow the same preparation through every reload. */
+export function requireCurrentPreparation(db: Db, accountId: string, id: string, preparationId: string) {
+  return selectOwnOnboarding(db, accountId, id)
+    .where('preparation_id', '=', preparationId)
+    .executeTakeFirstOrThrow(createStalePreparationError);
+}
+
+/** Selects an onboarding by ID across accounts. The caller must authorize access. */
+export function selectOnboardingById(db: Db, id: string) {
   return db.selectFrom('onboardings').selectAll().where('id', '=', id);
 }
 
-/** Lists every application in submission order, with IDs breaking timestamp ties. */
-export function listApplicationRows(db: Db) {
+/** Lists every onboarding in submission order, with IDs breaking timestamp ties. */
+export function listOnboardingRows(db: Db) {
   return db.selectFrom('onboardings').selectAll().orderBy('created_at').orderBy('id').execute();
 }
 
-/** Returns the new row, or undefined if this account already has an application. */
-export function insertApplication(db: Db, accountId: string, application: OnboardingApplication) {
+/** Returns the new row, or undefined if this account already has an onboarding. */
+export function insertOnboarding(db: Db, accountId: string, application: OnboardingApplication) {
   return db
     .insertInto('onboardings')
     .values({ id: randomUUID(), account_id: accountId, application: JSON.stringify(application) })
@@ -131,55 +176,92 @@ export function saveReview(db: Db, id: string, operatorId: string, decision: Rev
     .executeTakeFirst();
 }
 
-/**
- * Saves the unsigned topology for the approval and preparation in `row`. Returns undefined if that
- * approval or preparation is no longer current or another request has already saved a signature.
- */
-export function savePreparation(db: Db, row: OnboardingRow, topology: PartyTopology) {
+/** Matches the trader's original proof and approval, including a challenge renewed for the same party. */
+function updateCurrentProof(db: Db, row: OnboardingRow) {
   return db
     .updateTable('onboardings')
-    .set({
-      preparation_id: randomUUID(),
-      topology: JSON.stringify(topology),
-      party_status: 'PREPARED',
-      preparation_expires_at: new Date(Date.now() + PREPARATION_LIFETIME_MS).toISOString(),
-    })
     .where('id', '=', row.id)
-    .where('party_signature', 'is', null)
     .where('review_decision', '=', 'APPROVED')
     .where('reviewed_at', '=', row.reviewed_at)
-    .where('preparation_id', row.preparation_id === null ? 'is' : '=', row.preparation_id)
+    .where('preparation_id', 'is not distinct from', row.preparation_id)
+    .where('party_status', 'is not distinct from', row.party_status);
+}
+
+const NO_PARTY_PROOF = {
+  registration_block: null,
+  preparation_id: null,
+  topology: null,
+  preparation_expires_at: null,
+  party_challenge: null,
+  party_status: null,
+  party_signature: null,
+  registration_attempts: null,
+};
+
+type PartyProof = { path: 'linked'; proof: StoredPartyChallenge } | { path: 'registered'; proof: PartyTopology };
+
+export function savePartyProof(db: Db, row: OnboardingRow, { path, proof }: PartyProof) {
+  const expiresAt = new Date(Date.now() + PARTY_PROOF_LIFETIME_MS).toISOString();
+  return updateCurrentProof(db, row)
+    .set({
+      ...NO_PARTY_PROOF,
+      preparation_id: randomUUID(),
+      party_status: 'PREPARED',
+      preparation_expires_at: expiresAt,
+      [path === 'linked' ? 'party_challenge' : 'topology']: JSON.stringify(proof),
+    })
     .returningAll()
     .executeTakeFirst();
 }
 
-/** Returns the approved review, or throws a 409 if the application is pending or rejected. */
-export function requireApproval(onboarding: Onboarding): Review {
-  if (onboarding.review?.decision !== 'APPROVED')
-    throw new HttpError(409, 'The venue must approve this application first');
-  return onboarding.review;
+export function discardPartyChallenge(db: Db, accountId: string, id: string, preparationId: string) {
+  return db
+    .updateTable('onboardings')
+    .set(NO_PARTY_PROOF)
+    .where('account_id', '=', accountId)
+    .where('id', '=', id)
+    .where('preparation_id', '=', preparationId)
+    .where('party_status', '=', 'PREPARED')
+    .where('party_challenge', 'is not', null)
+    .returningAll()
+    .executeTakeFirst();
+}
+
+export function reopenUnprovenReview(db: Db, row: OnboardingRow) {
+  return updateCurrentProof(db, row)
+    .set({ ...NO_REVIEW, ...NO_PARTY_PROOF })
+    .returning('id')
+    .executeTakeFirst();
+}
+
+function throwRegistrationError(error: unknown): never {
+  if (
+    error instanceof pg.DatabaseError &&
+    error.code === '23505' &&
+    (error.constraint === 'onboarding_proven_or_signed_party' || error.constraint === 'accounts_party_id_key')
+  ) {
+    throw new HttpError(409, 'This party is already reserved for another application', 'PARTY_ALREADY_LINKED');
+  }
+  throw error;
 }
 
 /**
  * Locks the trader's application while checking the preparation and saving the signature.
  * Returns the attempt number allowed to allocate the party, or undefined if it is already submitting or confirmed.
  */
-export async function reserveRegistration(db: Db, accountId: string, id: string, submission: PartySubmission) {
-  try {
-    return await db.transaction().execute(async (trx) => {
-      const row = await ownOnboarding(trx, accountId, id).forUpdate().executeTakeFirst();
+export function reserveRegistration(
+  db: Db,
+  accountId: string,
+  id: string,
+  submission: PartySubmission,
+  requireApprovedPreparation: (row: OnboardingRow, submission: PartySubmission) => PartyPreparation,
+) {
+  return db
+    .transaction()
+    .execute(async (trx) => {
+      const row = await selectOwnOnboarding(trx, accountId, id).forUpdate().executeTakeFirst();
       if (!row) throw new NotFound();
-      const onboarding = toOnboarding(row);
-      requireApproval(onboarding);
-      const { party } = onboarding;
-      if (party?.preparationId !== submission.preparationId)
-        throw new HttpError(409, 'This preparation is no longer current');
-      if (party.status === 'CONFLICT' || party.status === 'REJECTED')
-        throw new HttpError(409, 'This party preparation was rejected');
-      if (party.status === 'PREPARED' && preparationTimeRemaining(party.expiresAt, Date.now()) <= 0) {
-        throw new HttpError(409, 'The party preparation expired. Prepare it again before signing.');
-      }
-      if (submission.signature) verifyTopologySignature(party, submission.signature);
+      const party = requireApprovedPreparation(row, submission);
       if (party.status === 'CONFIRMED' || party.status === 'SUBMITTING') return;
       const signature = row.party_signature ?? submission.signature;
       if (!signature) throw new HttpError(400, 'Sign the prepared topology before submitting it', 'INVALID_REQUEST');
@@ -190,57 +272,59 @@ export async function reserveRegistration(db: Db, accountId: string, id: string,
         .where('id', '=', id)
         .execute();
       return allocationAttempt;
-    });
-  } catch (error) {
-    // The unique index on the signed party ID reports a party that another application reserved first.
-    if (error instanceof pg.DatabaseError && error.code === '23505') {
-      throw new HttpError(409, 'This party is already reserved for another application');
-    }
-    throw error;
-  }
+    })
+    .catch(throwRegistrationError);
 }
 
 /** Limits updates to the same preparation while its registration is submitting or unresolved. */
-function pendingRegistration(db: Db, row: OnboardingRow) {
+function updatePendingRegistration(db: Db, row: OnboardingRow) {
   return db
     .updateTable('onboardings')
     .where('id', '=', row.id)
     .where('preparation_id', '=', row.preparation_id)
+    .where('registration_attempts', '=', row.registration_attempts)
     .where('party_status', 'in', ['SUBMITTING', 'UNRESOLVED']);
 }
 
 /** Records a failure only for the current attempt. A rejection releases its signature so the trader can prepare again. */
-export function saveRegistrationFailure(db: Db, row: OnboardingRow, status: 'REJECTED' | 'CONFLICT' | 'UNRESOLVED') {
-  return pendingRegistration(db, row)
-    .where('registration_attempts', '=', row.registration_attempts)
+export function saveRegistrationFailure(
+  db: Db,
+  row: OnboardingRow,
+  status: 'REJECTED' | 'CONFLICT' | 'UNRESOLVED',
+  block?: PartyRegistrationBlock,
+) {
+  return updatePendingRegistration(db, row)
     .set(
       status === 'REJECTED'
-        ? { party_status: status, party_signature: null, registration_attempts: null }
+        ? {
+            party_status: status,
+            registration_block: block ?? null,
+            party_signature: null,
+            registration_attempts: null,
+          }
         : { party_status: status },
     )
     .execute();
 }
 
 /**
- * Confirms the pending preparation and binds the party to the account in one transaction.
- * An existing binding to a different party rolls back the confirmation.
+ * Marks the party verified by the current signature or Ping proof, and saves the Party ID and remote
+ * flag in the same transaction. Rolls back if the account already has a different party.
  */
-export function confirmRegistration(db: Db, row: OnboardingRow, partyId: string) {
-  return db.transaction().execute(async (trx) => {
-    const confirmed = await pendingRegistration(trx, row)
-      .set({ party_status: 'CONFIRMED' })
-      .returning('id')
-      .executeTakeFirst();
-    if (!confirmed) return;
-    const bound = await trx
-      .updateTable('accounts')
-      .set({ party_id: partyId })
-      .where('id', '=', row.account_id)
-      .where((eb) => eb.or([eb('party_id', 'is', null), eb('party_id', '=', partyId)]))
-      .returning('id')
-      .executeTakeFirst();
-    if (!bound) throw new HttpError(409, 'This account already has a different party');
-  });
+export function markPartyVerified(db: Db, row: OnboardingRow, isRemote = false) {
+  return db
+    .transaction()
+    .execute(async (trx) => {
+      const proof = getPartyPath(row) === 'linked' ? updateCurrentProof(trx, row) : updatePendingRegistration(trx, row);
+      const verified = await proof.set({ party_status: 'CONFIRMED' }).returningAll().executeTakeFirst();
+      if (!verified) return;
+      const partyId = getVerifiedPartyId(verified);
+      if (!partyId) throw new Error('A verified onboarding has no party ID');
+      if (!(await saveAccountParty(trx, verified.account_id, partyId, isRemote)))
+        throw new HttpError(409, 'This account already has a different party', 'PARTY_ALREADY_LINKED');
+      return verified;
+    })
+    .catch(throwRegistrationError);
 }
 
 /**
@@ -265,7 +349,7 @@ export async function claimIssuance(db: Db, row: OnboardingRow, ledgerEnd: numbe
 }
 
 /** Scopes each write to this command ID while its application still has no recorded grants. */
-export function issuanceClaim(db: Db, id: string, commandId: string, beginOffset: number) {
+export function createIssuanceClaim(db: Db, id: string, commandId: string, beginOffset: number) {
   const thisClaim = db
     .updateTable('onboardings')
     .where('id', '=', id)
@@ -288,7 +372,7 @@ export function issuanceClaim(db: Db, id: string, commandId: string, beginOffset
     /** Keeps the command ID for recovery when the ledger outcome is uncertain. */
     markUnresolved: () => thisClaim.set({ issuance_unresolved: true }).execute(),
     /** Records the confirmed grants and clears the unresolved flag. */
-    saveSteps: (steps: LedgerStep[]) =>
+    saveSteps: (steps: readonly LedgerStep[]) =>
       thisClaim.set({ ledger_steps: JSON.stringify(steps), issuance_unresolved: false }).execute(),
   };
 }

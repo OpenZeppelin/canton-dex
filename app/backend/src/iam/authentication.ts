@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import type { Role } from '@canton-dex/shared';
 import { dexAudience } from '../platform/config.js';
-import { AccessDenied, FORBIDDEN, sendProblem } from '../platform/errors.js';
+import { AccessDenied, FORBIDDEN_MESSAGE, sendProblem } from '../platform/errors.js';
 
 /** The DEX account for a token's issuer and subject. Its stored role controls access to routes. */
 export interface Account {
@@ -38,6 +38,7 @@ export interface AuthenticationOptions {
   readonly findOrCreateAccount: (issuer: string, subject: string, displayName: string | undefined) => Promise<Account>;
 }
 
+const CLOCK_TOLERANCE_SECONDS = 60;
 const BEARER = /^bearer (?<token>[a-zA-Z0-9\-._~+/]+=*)$/i;
 const INVALID_TOKEN_CODES = new Set([
   'ERR_JWT_EXPIRED',
@@ -54,7 +55,7 @@ const INVALID_TOKEN_CODES = new Set([
 /** Sends 401 for an anonymous request or 403 when the caller lacks access. */
 function deny(request: FastifyRequest, reply: FastifyReply): FastifyReply {
   return request.caller
-    ? sendProblem(reply, 403, FORBIDDEN)
+    ? sendProblem(reply, 403, FORBIDDEN_MESSAGE)
     : sendProblem(reply, 401, 'A valid access token is required');
 }
 
@@ -67,14 +68,14 @@ export function requireCaller(request: FastifyRequest): Caller {
 /** Installs token validation and checks each route's declared `access` against the account's stored role. */
 export function registerAuthentication(app: FastifyInstance, options: AuthenticationOptions): void {
   /** Returns the verified claims, or undefined for an invalid token. Other errors reach the server's error handler. */
-  async function verifiedClaims(token: string): Promise<JWTPayload | undefined> {
+  async function loadVerifiedClaims(token: string): Promise<JWTPayload | undefined> {
     try {
       const { payload } = await jwtVerify(token, options.keys, {
         issuer: options.issuer,
         audience: dexAudience,
         algorithms: ['RS256'],
         requiredClaims: ['sub', 'exp'],
-        clockTolerance: 60,
+        clockTolerance: CLOCK_TOLERANCE_SECONDS,
       });
       return payload;
     } catch (error) {
@@ -88,7 +89,7 @@ export function registerAuthentication(app: FastifyInstance, options: Authentica
     const authorization = request.headers.authorization;
     if (authorization?.toLowerCase().startsWith('bearer')) {
       const token = BEARER.exec(authorization)?.groups?.token;
-      const claims = token === undefined ? undefined : await verifiedClaims(token);
+      const claims = token === undefined ? undefined : await loadVerifiedClaims(token);
       // jose checks that the token has a subject. The account lookup needs a nonblank string.
       if (token === undefined || claims?.iss === undefined || typeof claims.sub !== 'string' || !claims.sub.trim()) {
         return deny(request, reply);

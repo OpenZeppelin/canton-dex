@@ -1,40 +1,60 @@
-import type { Ledger, Template, Transaction } from './ledger.js';
+import type { Ledger, ReadableParties, Transaction } from './ledger.js';
 
 /**
- * Looks for the command after `beginOffset`, through the ledger end recorded at the start.
- * Filters by the supplied templates, the given party and the parties listed by the SDK.
- * Returns a match even if earlier updates were pruned. With no match, `{ end }` means the full
- * range was checked. Invalid offsets, gaps in the pages or missing history yield `'incomplete'`.
+ * How a search of the update history ended. `incomplete` means the participant could not show the
+ * whole range, so a match that was not seen may still exist.
  */
-export async function findCommandTransaction(
+export type HistoryScan<T> =
+  | { outcome: 'found'; end: number; result: T }
+  | { outcome: 'absent'; end: number }
+  | { outcome: 'incomplete' };
+
+const INCOMPLETE = { outcome: 'incomplete' } as const;
+const HISTORY_PAGE_SIZE = 100;
+
+/** Saves each complete, ordered page of the range, with the interfaces' views, instead of searching it. */
+export interface HistoryPages {
+  interfaces: readonly string[];
+  savePage: (begin: number, end: number, transactions: readonly Transaction[]) => Promise<void>;
+}
+
+/** Searches the bounded update range. A match can survive pruning, but missing history cannot establish absence. */
+export async function scanHistory<T>(
   ledger: Ledger,
-  commandId: string,
   beginOffset: number,
-  party: string,
-  templates: readonly Template[],
-): Promise<{ end: number; transaction?: Transaction } | 'incomplete'> {
-  const end = await ledger.ledgerEnd();
-  if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return 'incomplete';
-  if (beginOffset === end) return { end };
-  const [{ participantPrunedUpToInclusive: prunedOffset = 0 }, readers] = await Promise.all([
-    ledger.api.get('/v2/state/latest-pruned-offsets'),
-    ledger.sdk().then((sdk) => sdk.party.list()),
-  ]);
-  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return 'incomplete';
-  const cumulative = templates.map((template) => ({
-    identifierFilter: { TemplateFilter: { value: { templateId: template.query } } },
-  }));
-  const filtersByParty = Object.fromEntries([party, ...readers].map((reader) => [reader, { cumulative }]));
+  loadReaders: () => ReadableParties | Promise<ReadableParties>,
+  templates: readonly string[],
+  match: (transaction: Transaction) => T | undefined,
+  pages?: HistoryPages,
+): Promise<HistoryScan<T>> {
+  const end = await ledger.loadLedgerEnd();
+  if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return INCOMPLETE;
+  if (beginOffset === end) return { outcome: 'absent', end };
+  const readers = await loadReaders();
+  const { participantPrunedUpToInclusive: prunedOffset = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
+  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return INCOMPLETE;
+  // Saved pages must cover the whole range.
+  if (pages && prunedOffset > beginOffset) return INCOMPLETE;
+  const cumulative = [
+    ...templates.map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId } } } })),
+    ...(pages?.interfaces ?? []).map((interfaceId) => ({
+      identifierFilter: { InterfaceFilter: { value: { interfaceId, includeInterfaceView: true } } },
+    })),
+  ];
+  const filters =
+    readers.scope === 'any'
+      ? { filtersForAnyParty: { cumulative } }
+      : { filtersByParty: Object.fromEntries(readers.parties.map((party) => [party, { cumulative }])) };
   let cursor = Math.max(beginOffset, prunedOffset);
   while (cursor < end) {
     const page = await ledger.api.post('/v2/updates/get-updates-page', {
       body: {
         beginOffsetExclusive: cursor,
         endOffsetInclusive: end,
-        maxPageSize: 100,
+        maxPageSize: HISTORY_PAGE_SIZE,
         updateFormat: {
           includeTransactions: {
-            eventFormat: { filtersByParty, verbose: true },
+            eventFormat: { ...filters, verbose: true },
             transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS',
           },
         },
@@ -48,14 +68,30 @@ export async function findCommandTransaction(
       pageEnd > end ||
       (!page.nextPageToken && pageEnd !== end)
     )
-      return 'incomplete';
-    for (const { update } of page.updates ?? []) {
-      if (!update || !('Transaction' in update) || update.Transaction.value.commandId !== commandId) continue;
-      return { end, transaction: update.Transaction.value };
+      return INCOMPLETE;
+    const { updates = [] } = page;
+    if (!Array.isArray(updates)) return INCOMPLETE;
+    const transactions: Transaction[] = [];
+    let result: T | undefined;
+    for (const { update } of updates) {
+      if (!update) return INCOMPLETE;
+      if (!('Transaction' in update)) {
+        if ('OffsetCheckpoint' in update || 'Reassignment' in update || 'TopologyTransaction' in update) continue;
+        return INCOMPLETE;
+      }
+      const transaction = update.Transaction.value;
+      if (!Number.isSafeInteger(transaction.offset) || transaction.offset <= cursor || transaction.offset > pageEnd) {
+        return INCOMPLETE;
+      }
+      if (pages && transaction.offset <= (transactions.at(-1)?.offset ?? cursor)) return INCOMPLETE;
+      transactions.push(transaction);
+      if (result === undefined) result = match(transaction);
     }
+    if (result !== undefined) return { outcome: 'found', end, result };
+    await pages?.savePage(cursor, pageEnd, transactions);
     cursor = pageEnd;
   }
   // Pruning may have removed a matching transaction from the requested range.
-  if (prunedOffset > beginOffset) return 'incomplete';
-  return { end };
+  if (prunedOffset > beginOffset) return INCOMPLETE;
+  return { outcome: 'absent', end };
 }

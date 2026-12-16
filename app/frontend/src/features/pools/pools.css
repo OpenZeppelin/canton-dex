@@ -1,0 +1,118 @@
+.pool-catalogue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 20px;
+}
+
+.pool-catalogue-card {
+  gap: 16px;
+  min-width: 0;
+  padding: 24px;
+}
+
+.pool-catalogue-card h2 {
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+
+.pool-card-actions {
+  width: 100%;
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.pool-card-actions .pool-open-button {
+  width: 100%;
+  justify-content: space-between;
+  padding-inline: 0;
+}
+
+.liquidity-create-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 440px);
+  align-items: start;
+  gap: 32px;
+}
+
+.pool-token-logo {
+  background-image: linear-gradient(
+    145deg,
+    oklch(0.68 0.15 var(--token-hue)),
+    oklch(0.52 0.17 calc(var(--token-hue) + 32))
+  );
+}
+
+.pool-caption {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.info-hint {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--muted-foreground);
+  border-radius: 50%;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: help;
+}
+
+.liquidity-create-ticket {
+  min-width: 0;
+  gap: 18px;
+  padding: 28px;
+  border-radius: 28px;
+}
+
+.liquidity-amount-panel {
+  display: grid;
+  gap: 6px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+}
+
+.liquidity-amount-input {
+  height: 58px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  font-size: 2.1rem;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+
+.liquidity-amount-input:focus-visible {
+  box-shadow: 0 2px 0 0 var(--primary);
+  outline: none;
+}
+
+@media (max-width: 900px) {
+  .liquidity-create-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+
+@media (max-width: 560px) {
+  .liquidity-create-ticket {
+    padding: 22px 20px;
+  }
+  .liquidity-amount-panel {
+    padding: 16px;
+  }
+}
+
+.liquidity-operation {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}

@@ -1,112 +1,119 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Onboarding, PoolSummary, ReviewDecision } from '@canton-dex/client';
+import type { PoolSummary, ReviewDecision } from '@canton-dex/client';
+import { decimalToUnits } from '@canton-dex/shared';
 import { TopologyMismatch, verifyPreparedTopology } from '@canton-dex/shared/topology';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  allocateCip103Party,
+  answerPartyChallenge,
+  confirmPartyChallengeOncePinged,
+  linkCip103Trader,
+} from './cip103-wallet.js';
+import {
+  apply,
+  approveTrader,
   backendUrl,
   createWallet,
   expectProblem,
-  ledger,
+  listActiveContracts,
+  listDemoPools,
+  loadSeededVenue,
+  requestLedger,
   partyPrefix,
-  signInAsOperator,
+  registerParty,
+  signIn,
   signUpTrader,
-  simulatedDocument,
+  createSimulatedDocument,
+  createUniqueHint,
   type Session,
-  type Wallet,
 } from './stack.js';
 
 let operator: Session;
+let delegatedPools: PoolSummary[];
 let pool: PoolSummary;
 
 beforeAll(async () => {
-  operator = await signInAsOperator();
-  const [first] = await operator.client.pools.list();
-  if (!first) throw new Error('The operator has no delegated pool: the demo bootstrap did not seed the venue');
-  pool = first;
+  ({ operator, delegatedPools, pool } = await loadSeededVenue());
 });
 
-const uniqueHint = () => `dex_e2e_${randomUUID().slice(0, 8)}`;
-
-async function apply(trader: Session): Promise<Onboarding> {
-  return trader.client.onboarding.submitApplication({
-    legalName: 'End To End Trading',
-    countryCode: 'PT',
-    documents: [simulatedDocument()],
-  });
-}
-
 /** Applies and gets approved for the seeded pool under `partyHint`. */
-async function approvedTrader(partyHint = uniqueHint()) {
-  const trader = await signUpTrader();
-  const applied = await apply(trader);
-  const approved = await operator.client.admin.reviewOnboarding(applied.id, {
-    decision: 'APPROVED',
-    approvedPoolIds: [pool.poolId],
-    partyHint,
-  });
-  expect(approved.status).toBe('AWAITING_PARTY');
-  return { trader, id: applied.id, partyHint };
-}
+const approveNewTrader = (partyHint = createUniqueHint()) => approveTrader(operator, pool.poolId, partyHint);
 
-/** Prepares the party for the wallet's key, verifies the topology as the wallet adapter does, signs and submits. */
-async function registerParty(trader: Session, id: string, wallet: Wallet): Promise<Onboarding> {
-  const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
-  if (!party) throw new Error('The backend returned no preparation');
-  await verifyPreparedTopology(party, wallet.algorithm);
-  return trader.client.onboarding.confirmParty(id, {
-    preparationId: party.preparationId,
-    signature: wallet.sign(party.multiHash),
-  });
-}
-
-interface ActiveContract {
-  contractEntry?: {
-    JsActiveContract?: {
-      createdEvent: { templateId: string; contractId: string; createArgument: Record<string, unknown> };
-    };
-  };
-}
-
-/** Reads the party's active contracts from the participant with the trader's own token. */
-async function activeContracts(trader: Session, party: string) {
-  const { offset } = await ledger<{ offset: number }>(trader, '/v2/state/ledger-end');
-  const contracts = await ledger<ActiveContract[]>(trader, '/v2/state/active-contracts', {
-    activeAtOffset: offset,
-    eventFormat: {
-      verbose: true,
-      filtersByParty: {
-        [party]: {
-          cumulative: [{ identifierFilter: { WildcardFilter: { value: { includeCreatedEventBlob: false } } } }],
-        },
-      },
-    },
-  });
-  return contracts.flatMap(({ contractEntry }) =>
-    contractEntry?.JsActiveContract ? [contractEntry.JsActiveContract.createdEvent] : [],
-  );
-}
-
-describe('the seeded venue', () => {
-  it('gives the demo operator its party and one funded pool, and a new trader nothing', async () => {
-    const profile = await operator.client.me();
+describe.concurrent('the seeded venue', () => {
+  it('shows both demo prices and distinguishes operator, Bob and new trader access', async () => {
+    const profile = await operator.client.loadProfile();
     expect(profile.role).toBe('OPERATOR');
     expect(profile.partyId).toMatch(new RegExp(`^${partyPrefix}-operator::1220[0-9a-f]{64}$`));
-    expect(await operator.client.pools.list()).toEqual([{ poolId: expect.any(String) as string, name: 'BASE/QUOTE' }]);
+    const demoPools = [
+      {
+        baseSymbol: 'dCBTC',
+        spotPrice: '100000',
+        reserves: { lockedSupply: '3162.2776601683' },
+      },
+      {
+        baseSymbol: 'deXAU',
+        spotPrice: '4000',
+        reserves: {
+          baseReserve: '250.025',
+          quoteReserve: '1000100',
+          lpTokenSupply: '15812.9694396718',
+          lockedSupply: '15811.3883008418',
+        },
+      },
+    ];
+    expect(delegatedPools).toMatchObject(
+      demoPools.map(({ baseSymbol, spotPrice, reserves }) => ({
+        poolId: expect.any(String) as string,
+        name: `${baseSymbol}/cUSDC`,
+        baseSymbol,
+        quoteSymbol: 'cUSDC',
+        baseDecimals: 6,
+        quoteDecimals: 6,
+        hasPoolAccess: true,
+        spotPrice,
+        lpSymbol: expect.stringMatching(/^lp:/) as string,
+        lpAdmin: expect.stringMatching(new RegExp(`^${partyPrefix}-dvv::`)) as string,
+        reserves,
+      })),
+    );
+    // A long-lived stack can hold more than the seed in the dCBTC demo pool, so expect at least the seed.
+    const btcReserves = delegatedPools.find(({ baseSymbol }) => baseSymbol === 'dCBTC')?.reserves;
+    if (!btcReserves) throw new Error('The seeded dCBTC pool has no reserves');
+    expect(decimalToUnits(btcReserves.baseReserve)).toBeGreaterThanOrEqual(decimalToUnits('10.001'));
+    expect(decimalToUnits(btcReserves.quoteReserve)).toBeGreaterThanOrEqual(decimalToUnits('1000100'));
+    expect(decimalToUnits(btcReserves.lpTokenSupply)).toBeGreaterThanOrEqual(decimalToUnits('3162.5938879343'));
+    expect(await listDemoPools(await signIn('bob', 'bob'))).toEqual(delegatedPools);
 
     const trader = await signUpTrader();
-    expect(await trader.client.me()).toMatchObject({ role: 'TRADER', partyId: null, displayName: 'End To End' });
-    expect(await trader.client.pools.list()).toEqual([]);
-    expect(await trader.client.onboarding.mine()).toBeNull();
+    expect(await trader.client.loadProfile()).toMatchObject({
+      role: 'TRADER',
+      partyId: null,
+      displayName: 'End To End',
+    });
+    expect(await listDemoPools(trader)).toEqual(delegatedPools.map((pool) => ({ ...pool, hasPoolAccess: false })));
+    expect(await trader.client.onboarding.loadOwnOnboarding()).toBeNull();
   });
 
   it('answers 401 without a token and keeps each role to its own routes', async () => {
-    for (const path of ['/v1/me', '/v1/pools', '/v1/onboardings/mine', '/v1/admin/onboardings', '/']) {
-      const response = await fetch(`${backendUrl}${path}`);
-      expect(response.status, path).toBe(401);
-      expect(response.headers.get('content-type')).toBe('application/problem+json');
-    }
+    const paths = [
+      '/v1/me',
+      '/v1/pools',
+      '/v1/onboardings/mine',
+      '/v1/admin/onboardings',
+      '/v1/deposit-requests',
+      '/v1/withdrawal-requests',
+      '/',
+    ];
+    const responses = await Promise.all(paths.map((path) => fetch(`${backendUrl}${path}`)));
+    expect(responses.map(({ status, headers }) => [status, headers.get('content-type')])).toEqual(
+      paths.map(() => [401, 'application/problem+json']),
+    );
     const trader = await signUpTrader();
     await expectProblem(() => trader.client.admin.listOnboardings(), 403);
+    await expectProblem(() => trader.client.depositRequests.listDepositRequests(), 403);
+    await expectProblem(() => trader.client.withdrawalRequests.listWithdrawalRequests(), 403);
+    await expectProblem(() => trader.client.admin.pausePool(pool.poolId), 403);
+    await expectProblem(() => trader.client.admin.resumePool(pool.poolId), 403);
     await expectProblem(
       () =>
         trader.client.admin.reviewOnboarding(randomUUID(), {
@@ -116,34 +123,34 @@ describe('the seeded venue', () => {
         }),
       403,
     );
-    await expectProblem(() => operator.client.onboarding.mine(), 403);
+    await expectProblem(() => operator.client.onboarding.loadOwnOnboarding(), 403);
     await expectProblem(
       () =>
         operator.client.onboarding.submitApplication({
           legalName: 'Operator',
           countryCode: 'PT',
-          documents: [simulatedDocument()],
+          documents: [createSimulatedDocument()],
         }),
       403,
     );
   });
 });
 
-describe('applying and review', () => {
+describe.concurrent('applying and review', () => {
   it('validates the application exactly as the shared schema says', async () => {
     const trader = await signUpTrader();
-    const valid = { legalName: 'End To End Trading', countryCode: 'PT', documents: [simulatedDocument()] };
+    const valid = { legalName: 'End To End Trading', countryCode: 'PT', documents: [createSimulatedDocument()] };
     for (const invalid of [
       { ...valid, documents: [] },
       { ...valid, legalName: ' ' },
       { ...valid, countryCode: 'pt' },
-      { ...valid, documents: [simulatedDocument({ sizeBytes: 10_485_761 })] },
-      { ...valid, documents: [{ ...simulatedDocument(), simulated: 'true' }] },
+      { ...valid, documents: [createSimulatedDocument({ sizeBytes: 10_485_761 })] },
+      { ...valid, documents: [{ ...createSimulatedDocument(), simulated: 'true' }] },
       { ...valid, unknown: true },
     ]) {
       await expectProblem(() => trader.client.onboarding.submitApplication(invalid as never), 400, 'INVALID_REQUEST');
     }
-    expect(await trader.client.onboarding.mine()).toBeNull();
+    expect(await trader.client.onboarding.loadOwnOnboarding()).toBeNull();
     const applied = await trader.client.onboarding.submitApplication(valid);
     expect(applied).toMatchObject({
       status: 'AWAITING_REVIEW_AND_PARTY',
@@ -151,17 +158,21 @@ describe('applying and review', () => {
       review: null,
       party: null,
     });
-    expect(await trader.client.onboarding.get(applied.id)).toEqual(applied);
+    expect(await trader.client.onboarding.loadOnboarding(applied.id)).toEqual(applied);
     await expectProblem(() => trader.client.onboarding.submitApplication(valid), 409);
     const other = await signUpTrader();
-    await expectProblem(() => other.client.onboarding.get(applied.id), 404);
+    await expectProblem(() => other.client.onboarding.loadOnboarding(applied.id), 404);
     expect((await operator.client.admin.listOnboardings()).map(({ id }) => id)).toContain(applied.id);
   });
 
   it('approves only pools the venue delegated to the operator, and saves one review', async () => {
     const trader = await signUpTrader();
     const { id } = await apply(trader);
-    const approval: ReviewDecision = { decision: 'APPROVED', approvedPoolIds: [pool.poolId], partyHint: uniqueHint() };
+    const approval: ReviewDecision = {
+      decision: 'APPROVED',
+      approvedPoolIds: [pool.poolId],
+      partyHint: createUniqueHint(),
+    };
     await expectProblem(
       () => operator.client.admin.reviewOnboarding(id, { ...approval, approvedPoolIds: ['00deadbeef'] }),
       400,
@@ -180,7 +191,7 @@ describe('applying and review', () => {
     await expectProblem(() => operator.client.admin.reviewOnboarding(randomUUID(), approval), 404);
 
     const approved = await operator.client.admin.reviewOnboarding(id, approval);
-    expect(approved.review).toMatchObject({ ...approval, reviewedBy: (await operator.client.me()).accountId });
+    expect(approved.review).toMatchObject({ ...approval, reviewedBy: (await operator.client.loadProfile()).accountId });
     expect(await operator.client.admin.reviewOnboarding(id, approval)).toEqual(approved);
     await expectProblem(
       () => operator.client.admin.reviewOnboarding(id, { decision: 'REJECTED', approvedPoolIds: [], partyHint: null }),
@@ -199,15 +210,15 @@ describe('applying and review', () => {
     expect(rejected.status).toBe('REJECTED');
     const wallet = await createWallet('SECP256K1');
     await expectProblem(() => trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey }), 409);
-    expect((await trader.client.onboarding.mine())?.party).toBeNull();
+    expect((await trader.client.onboarding.loadOwnOnboarding())?.party).toBeNull();
   });
 });
 
-describe('party registration on Canton', () => {
+describe.concurrent('party registration on Canton', () => {
   it.each(['SECP256K1', 'ED25519'] as const)(
     'registers an external party for a %s wallet key and grants it pool access on the ledger',
     async (algorithm) => {
-      const { trader, id, partyHint } = await approvedTrader();
+      const { trader, id, partyHint } = await approveNewTrader();
       const wallet = await createWallet(algorithm);
       const completed = await registerParty(trader, id, wallet);
 
@@ -228,15 +239,18 @@ describe('party registration on Canton', () => {
           issuer: expect.stringMatching(new RegExp(`^${partyPrefix}-dvv::`)) as string,
         },
       ]);
-      expect((await trader.client.me()).partyId).toBe(partyId);
+      expect((await trader.client.loadProfile()).partyId).toBe(partyId);
+      expect(await listDemoPools(trader)).toEqual(
+        delegatedPools.map((entry) => ({ ...entry, hasPoolAccess: entry.poolId === pool.poolId })),
+      );
 
       // On the participant itself: the trader's user may act as exactly this party, and the party sees its grant.
-      const { rights } = await ledger<{ rights: { kind: Record<string, { value: { party?: string } }> }[] }>(
+      const { rights } = await requestLedger<{ rights: { kind: Record<string, { value: { party?: string } }> }[] }>(
         trader,
         `/v2/users/${trader.subject}/rights`,
       );
       expect(rights).toEqual([{ kind: { CanActAs: { value: { party: partyId } } } }]);
-      const grants = (await activeContracts(trader, partyId)).filter(({ templateId }) =>
+      const grants = (await listActiveContracts(trader, partyId)).filter(({ templateId }) =>
         templateId.endsWith(':Pool:PoolAccess'),
       );
       expect(grants.map(({ contractId }) => contractId)).toEqual(
@@ -245,9 +259,9 @@ describe('party registration on Canton', () => {
       expect(grants[0]?.createArgument).toMatchObject({ trader: partyId, poolCid: pool.poolId });
 
       // Nothing changes on later reads or on a retry, and the account cannot apply again.
-      expect(await trader.client.onboarding.mine()).toEqual(completed);
+      expect(await trader.client.onboarding.loadOwnOnboarding()).toEqual(completed);
       expect(
-        await trader.client.onboarding.confirmParty(id, { preparationId: completed.party?.preparationId ?? '' }),
+        await trader.client.onboarding.submitParty(id, { preparationId: completed.party?.preparationId ?? '' }),
       ).toEqual(completed);
       await expectProblem(() => apply(trader), 409);
       const listed = (await operator.client.admin.listOnboardings()).find((onboarding) => onboarding.id === id);
@@ -256,7 +270,7 @@ describe('party registration on Canton', () => {
   );
 
   it('returns the same preparation for the same key and refuses another key', async () => {
-    const { trader, id, partyHint } = await approvedTrader();
+    const { trader, id, partyHint } = await approveNewTrader();
     const wallet = await createWallet('SECP256K1');
     const first = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
     expect(first.party).toMatchObject({ partyId: `${partyHint}::${wallet.fingerprint}`, status: 'PREPARED' });
@@ -268,15 +282,15 @@ describe('party registration on Canton', () => {
   });
 
   it('rejects a key Canton cannot use before asking the participant', async () => {
-    const { trader, id } = await approvedTrader();
+    const { trader, id } = await approveNewTrader();
     for (const publicKey of ['AAAA', randomBytes(44).toString('base64')]) {
       await expectProblem(() => trader.client.onboarding.prepareParty(id, { publicKey }), 400, 'INVALID_PARTY_KEY');
     }
-    expect((await trader.client.onboarding.mine())?.party).toBeNull();
+    expect((await trader.client.onboarding.loadOwnOnboarding())?.party).toBeNull();
   });
 
   it('hands the wallet a topology that fails verification for any other key, name or host', async () => {
-    const { trader, id } = await approvedTrader();
+    const { trader, id } = await approveNewTrader();
     const wallet = await createWallet('SECP256K1');
     const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
     if (!party) throw new Error('The backend returned no preparation');
@@ -297,34 +311,34 @@ describe('party registration on Canton', () => {
   });
 
   it('refuses a wrong signature and still accepts the right one for the same preparation', async () => {
-    const { trader, id } = await approvedTrader();
+    const { trader, id } = await approveNewTrader();
     const wallet = await createWallet('SECP256K1');
     const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
     if (!party) throw new Error('The backend returned no preparation');
     const stranger = await createWallet('SECP256K1');
     for (const signature of [stranger.sign(party.multiHash), wallet.sign(randomBytes(34).toString('base64')), 'AAAA']) {
       await expectProblem(
-        () => trader.client.onboarding.confirmParty(id, { preparationId: party.preparationId, signature }),
+        () => trader.client.onboarding.submitParty(id, { preparationId: party.preparationId, signature }),
         400,
         'INVALID_PREPARATION_SIGNATURE',
       );
     }
     await expectProblem(
       () =>
-        trader.client.onboarding.confirmParty(id, {
+        trader.client.onboarding.submitParty(id, {
           preparationId: randomUUID(),
           signature: wallet.sign(party.multiHash),
         }),
       409,
     );
     await expectProblem(
-      () => trader.client.onboarding.confirmParty(id, { preparationId: party.preparationId }),
+      () => trader.client.onboarding.submitParty(id, { preparationId: party.preparationId }),
       400,
       'INVALID_REQUEST',
     );
-    expect((await trader.client.onboarding.mine())?.party?.status).toBe('PREPARED');
+    expect((await trader.client.onboarding.loadOwnOnboarding())?.party?.status).toBe('PREPARED');
 
-    const completed = await trader.client.onboarding.confirmParty(id, {
+    const completed = await trader.client.onboarding.submitParty(id, {
       preparationId: party.preparationId,
       signature: wallet.sign(party.multiHash),
     });
@@ -332,18 +346,18 @@ describe('party registration on Canton', () => {
   });
 
   it('refuses to prepare a party that already exists on the synchronizer', async () => {
-    const first = await approvedTrader();
+    const first = await approveNewTrader();
     const wallet = await createWallet('SECP256K1');
     expect((await registerParty(first.trader, first.id, wallet)).status).toBe('COMPLETED');
 
     // A second account approved under the same name, using the same wallet key, would get the same party ID.
-    const second = await approvedTrader(first.partyHint);
+    const second = await approveNewTrader(first.partyHint);
     await expectProblem(
       () => second.trader.client.onboarding.prepareParty(second.id, { publicKey: wallet.publicKey }),
       409,
       'PARTY_ALREADY_EXISTS',
     );
-    expect((await second.trader.client.onboarding.mine())?.party).toBeNull();
+    expect((await second.trader.client.onboarding.loadOwnOnboarding())?.party).toBeNull();
 
     // With its own key the same name is a different party, and registers.
     const completed = await registerParty(second.trader, second.id, await createWallet('SECP256K1'));
@@ -352,15 +366,59 @@ describe('party registration on Canton', () => {
   });
 
   it('keeps another trader away from a registration in progress', async () => {
-    const { trader, id } = await approvedTrader();
+    const { trader, id } = await approveNewTrader();
     const wallet = await createWallet('SECP256K1');
     const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
     if (!party) throw new Error('The backend returned no preparation');
     const intruder = await signUpTrader();
     const submission = { preparationId: party.preparationId, signature: wallet.sign(party.multiHash) };
     await expectProblem(() => intruder.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey }), 404);
-    await expectProblem(() => intruder.client.onboarding.confirmParty(id, submission), 404);
-    await expectProblem(() => intruder.client.onboarding.get(id), 404);
-    expect((await intruder.client.me()).partyId).toBeNull();
+    await expectProblem(() => intruder.client.onboarding.submitParty(id, submission), 404);
+    await expectProblem(() => intruder.client.onboarding.loadOnboarding(id), 404);
+    expect((await intruder.client.loadProfile()).partyId).toBeNull();
+  });
+});
+
+describe.concurrent('party linking with a CIP-0103 wallet', () => {
+  it('links the party a CIP-0103 wallet creates only once its Ping answers the challenge, and grants the pool', async () => {
+    const { trader, id } = await approveNewTrader();
+    const partyId = await allocateCip103Party(trader);
+    const challenge = await trader.client.onboarding.challengeParty(id, { partyId });
+    expect(challenge).toMatchObject({ partyId, operator: (await operator.client.loadProfile()).partyId });
+
+    await expectProblem(
+      () => trader.client.onboarding.confirmPartyChallenge(id, { preparationId: challenge.preparationId }),
+      409,
+      'PARTY_PROOF_PENDING',
+    );
+    await answerPartyChallenge(trader, partyId, challenge);
+
+    await expect(confirmPartyChallengeOncePinged(trader, id, challenge)).resolves.toMatchObject({
+      verifiedPartyId: partyId,
+    });
+    expect(await trader.client.loadProfile()).toMatchObject({ partyId });
+    expect(await trader.client.pools.listPools()).toContainEqual(
+      expect.objectContaining({ poolId: pool.poolId, hasPoolAccess: true }),
+    );
+  });
+
+  it('links no party the trader cannot act as, and discards the challenge on request', async () => {
+    const owner = await linkCip103Trader(operator, pool.poolId);
+    const { trader, id } = await approveNewTrader();
+    await trader.client.onboarding.ensureWalletUser();
+    const challenge = await trader.client.onboarding.challengeParty(id, { partyId: owner.partyId });
+
+    await expect(answerPartyChallenge(trader, owner.partyId, challenge)).rejects.toThrow(/HTTP 403/);
+    await expectProblem(
+      () => trader.client.onboarding.confirmPartyChallenge(id, { preparationId: challenge.preparationId }),
+      409,
+      'PARTY_PROOF_PENDING',
+    );
+    const discarded = await trader.client.onboarding.discardPartyChallenge(id, {
+      preparationId: challenge.preparationId,
+    });
+
+    expect(discarded).toMatchObject({ pendingPartyChallenge: null, verifiedPartyId: null });
+    expect((await trader.client.loadProfile()).partyId).toBeNull();
   });
 });

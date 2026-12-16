@@ -1,0 +1,141 @@
+import type { DexClient, PoolSummary } from '@canton-dex/client';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@openzeppelin/ui-components';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useAsync } from '../../app/async';
+import { DepositTicket } from './DepositTicket';
+import { getPositionRead } from './helpers';
+import { PositionCard } from './PositionCard';
+import { SwapTicket } from './SwapTicket';
+import { TokenPair } from './TokenPair';
+import { WithdrawTicket } from './WithdrawTicket';
+
+const operations = ['Swap', 'Deposit', 'Withdraw'] as const;
+
+export function TraderPoolPage({
+  client,
+  pool,
+  spotPrice,
+  canRequest,
+  statusLabel,
+  onBack,
+}: {
+  client: DexClient;
+  pool: PoolSummary;
+  spotPrice: string | null;
+  canRequest: boolean;
+  statusLabel: string;
+  onBack: () => void;
+}) {
+  // The page is mounted only while its pool is open, so a reopened pool reads its position afresh.
+  const positions = useAsync((signal) => client.positions.listPositions({ signal }), { pollWhile: () => true });
+  const positionRead = getPositionRead(positions, pool.poolId);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const statusId = useId();
+  const poolNameId = useId();
+  const [operation, setOperation] = useState<string>('Swap');
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+
+  const panels = {
+    Swap: <SwapTicket client={client} pool={pool} canSwap={canRequest} statusId={statusId} />,
+    Deposit: (
+      <DepositTicket
+        pool={pool}
+        spotPrice={spotPrice}
+        canDeposit={canRequest}
+        statusId={statusId}
+        client={client}
+        onFinished={positions.reload}
+      />
+    ),
+    Withdraw: (
+      <WithdrawTicket
+        client={client}
+        pool={pool}
+        positionRead={positionRead}
+        canWithdraw={canRequest}
+        statusId={statusId}
+        onFinished={positions.reload}
+      />
+    ),
+  };
+
+  return (
+    <section className="flex flex-col gap-6">
+      <h1 ref={heading} tabIndex={-1} aria-describedby={poolNameId}>
+        Set your position
+      </h1>
+      <div className="liquidity-create-grid">
+        <div className="grid gap-6">
+          <Card className="min-w-0">
+            <CardHeader className="flex-row items-center justify-between gap-3 border-b border-border py-5">
+              <h2>Selected pool</h2>
+              <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+                Change pool
+              </Button>
+            </CardHeader>
+            <CardContent className="grid gap-5">
+              <div className="flex items-center gap-3">
+                <TokenPair baseSymbol={pool.baseSymbol} quoteSymbol={pool.quoteSymbol} />
+                <div className="grid gap-1">
+                  <h3 id={poolNameId} className="wrap-anywhere text-[1.1rem]">
+                    {pool.name}
+                  </h3>
+                  <span id={statusId} className="pool-caption">
+                    {statusLabel}
+                  </span>
+                </div>
+              </div>
+              <div className="grid gap-[0.35rem]">
+                <span className="pool-caption">Spot price</span>
+                <strong className="flex flex-wrap items-baseline gap-2 wrap-anywhere text-[1.5rem] tabular-nums">
+                  {spotPrice ?? 'Unavailable'}
+                  {spotPrice !== null && (
+                    <small className="pool-caption font-normal">
+                      {pool.quoteSymbol} / {pool.baseSymbol}
+                    </small>
+                  )}
+                </strong>
+              </div>
+            </CardContent>
+          </Card>
+          <PositionCard pool={pool} positionRead={positionRead} onRetry={positions.reload} />
+        </div>
+        <Card className="liquidity-create-ticket">
+          <Tabs value={operation} onValueChange={setOperation} className="gap-[18px]">
+            <TabsList aria-label="Pool operations">
+              {operations.map((name) => (
+                <TabsTrigger key={name} value={name}>
+                  {name}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {operations.map((name) => (
+              // Every panel stays mounted, so a hidden panel keeps its review, signature and pending request.
+              <TabsContent
+                key={name}
+                value={name}
+                forceMount
+                hidden={operation !== name}
+                className="liquidity-operation"
+              >
+                {panels[name]}
+              </TabsContent>
+            ))}
+          </Tabs>
+        </Card>
+      </div>
+    </section>
+  );
+}

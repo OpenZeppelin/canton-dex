@@ -1,0 +1,139 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { verifyDepositLimits } from '../deposit-quote.js';
+import { MAX_LIQUIDITY_BPS } from './liquidity.js';
+import { DECIMAL, isSameAmount, positiveAmount, tokenPrecision } from './amounts.js';
+import { contractIdText, toTimestampMicros } from './helpers.js';
+import {
+  findHolding,
+  toSettlementId,
+  verifyLiquidityCommand,
+  type HoldingCandidate,
+  type LiquidityRequestPage,
+  type LiquidityRequestSummary,
+  type LiquidityRequestState,
+  type LiquidityPreparation,
+  type PoolInstrument,
+  type SettlementId,
+} from './liquidity-requests.js';
+
+export const REQUEST_LIQUIDITY_DEPOSIT_CHOICE = 'PoolAccess_RequestLiquidityDeposit';
+
+export const DepositQuoteInput = Type.Object(
+  {
+    poolId: contractIdText,
+    side: Type.Union([Type.Literal('base'), Type.Literal('quote')]),
+    amount: positiveAmount,
+    slippageBps: Type.Integer({ minimum: 0, maximum: MAX_LIQUIDITY_BPS }),
+  },
+  { additionalProperties: false },
+);
+export type DepositQuoteInput = Static<typeof DepositQuoteInput>;
+
+const depositLimits = {
+  minLpOut: Type.String({ pattern: DECIMAL.source }),
+  minRatio: positiveAmount,
+  maxRatio: positiveAmount,
+};
+export const DepositQuote = Type.Object(
+  {
+    input: DepositQuoteInput,
+    stateCid: contractIdText,
+    baseAmount: positiveAmount,
+    quoteAmount: positiveAmount,
+    expectedLpAmount: positiveAmount,
+    baseDecimals: tokenPrecision,
+    quoteDecimals: tokenPrecision,
+    ...depositLimits,
+    settlementDeadline: Type.String({ format: 'date-time' }),
+  },
+  { additionalProperties: false },
+);
+export type DepositQuote = Static<typeof DepositQuote>;
+
+export function isSameDepositQuoteInput(left: DepositQuoteInput, right: DepositQuoteInput): boolean {
+  return (
+    left.poolId === right.poolId &&
+    left.side === right.side &&
+    left.slippageBps === right.slippageBps &&
+    isSameAmount(left.amount, right.amount)
+  );
+}
+
+export function isSameDepositQuote(left: DepositQuote, right: DepositQuote): boolean {
+  const amounts = ['baseAmount', 'quoteAmount', 'expectedLpAmount', 'minLpOut', 'minRatio', 'maxRatio'] as const;
+  return (
+    isSameDepositQuoteInput(left.input, right.input) &&
+    left.stateCid === right.stateCid &&
+    left.baseDecimals === right.baseDecimals &&
+    left.quoteDecimals === right.quoteDecimals &&
+    toTimestampMicros(left.settlementDeadline) === toTimestampMicros(right.settlementDeadline) &&
+    amounts.every((field) => isSameAmount(left[field], right[field]))
+  );
+}
+
+export const DepositTerms = Type.Object({
+  requestId: Type.String(),
+  maxBaseAmount: positiveAmount,
+  maxQuoteAmount: positiveAmount,
+  ...depositLimits,
+  settlementDeadline: Type.String(),
+});
+export type DepositTerms = Static<typeof DepositTerms>;
+
+export function toDepositTerms(requestId: string, quote: DepositQuote): DepositTerms {
+  const { baseAmount: maxBaseAmount, quoteAmount: maxQuoteAmount } = quote;
+  const { minLpOut, minRatio, maxRatio, settlementDeadline } = quote;
+  return { requestId, maxBaseAmount, maxQuoteAmount, minLpOut, minRatio, maxRatio, settlementDeadline };
+}
+
+/** Matches the allocation reference produced by `Lib.Liquidity.depositId`. */
+export function toDepositSettlementId(terms: DepositTerms): SettlementId<'deposit'> {
+  const { maxBaseAmount, maxQuoteAmount, minLpOut, minRatio, maxRatio } = terms;
+  return toSettlementId('deposit', terms, [maxBaseAmount, maxQuoteAmount, minLpOut, minRatio, maxRatio]);
+}
+
+/** The two holdings the deposit locks, one per pool token. An alias, so it fits the holdings of any request choice. */
+export type DepositHoldings = { baseHoldingCid: string; quoteHoldingCid: string };
+
+/** Selects, per pool token, the first unlocked holding in the trader's basic account that covers its budget alone. */
+export function selectDepositHoldings(
+  candidates: readonly HoldingCandidate[],
+  partyId: string,
+  instruments: { base: PoolInstrument; quote: PoolInstrument },
+  { maxBaseAmount, maxQuoteAmount }: Pick<DepositTerms, 'maxBaseAmount' | 'maxQuoteAmount'>,
+): { outcome: 'selected'; holdings: DepositHoldings } | { outcome: 'missing'; instrumentId: string; amount: string } {
+  const baseHoldingCid = findHolding(candidates, partyId, instruments.base, maxBaseAmount);
+  if (!baseHoldingCid) return { outcome: 'missing', instrumentId: instruments.base.id, amount: maxBaseAmount };
+  const quoteHoldingCid = findHolding(candidates, partyId, instruments.quote, maxQuoteAmount);
+  if (!quoteHoldingCid) return { outcome: 'missing', instrumentId: instruments.quote.id, amount: maxQuoteAmount };
+  return { outcome: 'selected', holdings: { baseHoldingCid, quoteHoldingCid } };
+}
+
+export type DepositPreparation = LiquidityPreparation<
+  DepositQuote,
+  { instruments: { base: PoolInstrument; quote: PoolInstrument } },
+  DepositHoldings
+>;
+
+/** A prepared deposit request as the operator lists it: both token amounts, whether Canton locked them and the result. */
+export type DepositRequest = LiquidityRequestSummary &
+  Pick<DepositQuote, 'baseAmount' | 'quoteAmount'> &
+  LiquidityRequestState;
+
+export type DepositRequestPage = LiquidityRequestPage<DepositRequest>;
+
+/** Verifies the venue's command against the quote the trader actually reviewed, before either wallet signs. */
+export function verifyDepositCommand(
+  { quote, command }: Pick<DepositPreparation, 'quote' | 'command'>,
+  reviewed: DepositQuote,
+  partyId: string,
+): void {
+  verifyDepositLimits(reviewed);
+  // PoolState is the venue's quoted snapshot. The trader authorizes the explicit terms in the exercise.
+  verifyLiquidityCommand(command, {
+    isReviewedQuote: isSameDepositQuote(quote, reviewed),
+    partyId,
+    poolId: reviewed.input.poolId,
+    settlementDeadline: reviewed.settlementDeadline,
+  });
+}

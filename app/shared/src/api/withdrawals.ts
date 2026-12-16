@@ -1,0 +1,116 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { DECIMAL, isSameAmount, positiveAmount, tokenPrecision } from './amounts.js';
+import { contractIdText, toTimestampMicros } from './helpers.js';
+import { verifyWithdrawalLimits } from '../withdrawal-quote.js';
+import { MAX_LIQUIDITY_BPS } from './liquidity.js';
+import {
+  toSettlementId,
+  verifyLiquidityCommand,
+  type LiquidityRequestPage,
+  type LiquidityRequestSummary,
+  type LiquidityRequestState,
+  type LiquidityPreparation,
+  type PoolInstrument,
+  type SettlementId,
+} from './liquidity-requests.js';
+
+export const REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE = 'PoolAccess_RequestLiquidityWithdrawal';
+
+const payout = Type.String({ pattern: DECIMAL.source });
+
+export const WithdrawalQuoteInput = Type.Object(
+  {
+    poolId: contractIdText,
+    lpAmount: positiveAmount,
+    toleranceBps: Type.Integer({ minimum: 0, maximum: MAX_LIQUIDITY_BPS }),
+  },
+  { additionalProperties: false },
+);
+export type WithdrawalQuoteInput = Static<typeof WithdrawalQuoteInput>;
+
+/** The venue's quote of a withdrawal: the payouts at the current reserves, the minima the trader signs and the deadline. */
+export const WithdrawalQuote = Type.Object(
+  {
+    input: WithdrawalQuoteInput,
+    stateCid: contractIdText,
+    baseAmount: payout,
+    quoteAmount: payout,
+    minBaseOut: payout,
+    minQuoteOut: payout,
+    baseDecimals: tokenPrecision,
+    quoteDecimals: tokenPrecision,
+    settlementDeadline: Type.String({ format: 'date-time' }),
+  },
+  { additionalProperties: false },
+);
+export type WithdrawalQuote = Static<typeof WithdrawalQuote>;
+
+export function isSameWithdrawalQuoteInput(left: WithdrawalQuoteInput, right: WithdrawalQuoteInput): boolean {
+  return (
+    left.poolId === right.poolId &&
+    left.toleranceBps === right.toleranceBps &&
+    isSameAmount(left.lpAmount, right.lpAmount)
+  );
+}
+
+export function isSameWithdrawalQuote(left: WithdrawalQuote, right: WithdrawalQuote): boolean {
+  const amounts = ['baseAmount', 'quoteAmount', 'minBaseOut', 'minQuoteOut'] as const;
+  return (
+    isSameWithdrawalQuoteInput(left.input, right.input) &&
+    left.stateCid === right.stateCid &&
+    left.baseDecimals === right.baseDecimals &&
+    left.quoteDecimals === right.quoteDecimals &&
+    toTimestampMicros(left.settlementDeadline) === toTimestampMicros(right.settlementDeadline) &&
+    amounts.every((field) => isSameAmount(left[field], right[field]))
+  );
+}
+
+export const WithdrawalTerms = Type.Object({
+  requestId: Type.String(),
+  lpAmount: positiveAmount,
+  minBaseOut: payout,
+  minQuoteOut: payout,
+  settlementDeadline: Type.String(),
+});
+export type WithdrawalTerms = Static<typeof WithdrawalTerms>;
+
+export function toWithdrawalTerms(requestId: string, quote: WithdrawalQuote): WithdrawalTerms {
+  const { input, minBaseOut, minQuoteOut, settlementDeadline } = quote;
+  return { requestId, lpAmount: input.lpAmount, minBaseOut, minQuoteOut, settlementDeadline };
+}
+
+/** Matches the allocation reference produced by `Lib.Liquidity.withdrawalId`. */
+export function toWithdrawalSettlementId(terms: WithdrawalTerms): SettlementId<'withdrawal'> {
+  return toSettlementId('withdrawal', terms, [terms.lpAmount, terms.minBaseOut, terms.minQuoteOut]);
+}
+
+/** The LP holding the withdrawal locks for burning. An alias, so it fits the holdings of any request choice. */
+export type WithdrawalHoldings = { lpHoldingCid: string };
+
+export type WithdrawalPreparation = LiquidityPreparation<
+  WithdrawalQuote,
+  { lpInstrument: PoolInstrument },
+  WithdrawalHoldings
+>;
+
+/** Verifies the venue's command against the quote the trader actually reviewed, before either wallet signs. */
+export function verifyWithdrawalCommand(
+  { quote, command }: Pick<WithdrawalPreparation, 'quote' | 'command'>,
+  reviewed: WithdrawalQuote,
+  partyId: string,
+): void {
+  verifyWithdrawalLimits(reviewed);
+  verifyLiquidityCommand(command, {
+    isReviewedQuote: isSameWithdrawalQuote(quote, reviewed),
+    partyId,
+    poolId: reviewed.input.poolId,
+    settlementDeadline: reviewed.settlementDeadline,
+  });
+}
+
+/** A withdrawal request as the operator lists it: the LP amount, the tolerance, where it stands and the result. */
+export type WithdrawalRequest = LiquidityRequestSummary &
+  Pick<WithdrawalQuoteInput, 'lpAmount' | 'toleranceBps'> &
+  LiquidityRequestState;
+
+export type WithdrawalRequestPage = LiquidityRequestPage<WithdrawalRequest>;

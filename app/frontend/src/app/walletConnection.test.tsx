@@ -1,70 +1,41 @@
-import { createWalletConnection, type CantonWallet } from '@canton-dex/client/wallets';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { expect, it, vi } from 'vitest';
-import { MetaMaskConnection, WalletConnectionProvider } from './walletConnection';
+import { expect, it } from 'vitest';
+import { createWalletConnectionForTest } from '../test/wallets';
+import { useWalletConnection, WalletConnectionProvider } from './walletConnection';
 
-it('connects directly, discards a previous login’s pending prompt and allows retry and disconnect', async () => {
-  let finishPrompt!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finishPrompt = resolve;
-  });
-  const unsubscribe = vi.fn();
-  const wallet = {
-    connect: vi
-      .fn<CantonWallet['connect']>()
-      .mockReturnValueOnce(pending)
-      .mockRejectedValueOnce(new Error('MetaMask is locked.'))
-      .mockResolvedValue(undefined),
-    subscribe: vi.fn<CantonWallet['subscribe']>().mockResolvedValue(unsubscribe),
-    status: vi.fn<CantonWallet['status']>().mockResolvedValue('connected'),
-    publicKey: vi.fn<CantonWallet['publicKey']>(),
-    signTopology: vi.fn<CantonWallet['signTopology']>(),
-  };
-  const connection = createWalletConnection('alice', () => wallet);
-  const workspace = (identity: string | null) => (
+function WalletStatus() {
+  const { connection } = useWalletConnection();
+  return <p>{connection.getSnapshot().connecting ? 'Waiting for wallet' : 'Wallet ready'}</p>;
+}
+
+it('hides the previous login’s wallet until the connection reports the new identity', () => {
+  const connection = createWalletConnectionForTest('alice');
+  connection.setSnapshot({ connecting: true });
+  connection.setIdentity.mockImplementation(() => {});
+  const createWorkspace = (identity: string | null) => (
     <StrictMode>
       <WalletConnectionProvider identity={identity} connection={connection}>
-        <MetaMaskConnection />
+        <WalletStatus />
       </WalletConnectionProvider>
     </StrictMode>
   );
-  const page = render(workspace('alice'));
-  const connect = () => fireEvent.click(screen.getByRole('button', { name: 'Connect MetaMask' }));
-  const button = screen.getByRole('button', { name: 'Connect MetaMask' });
-  button.focus();
+  const page = render(createWorkspace('alice'));
+  expect(screen.getByText('Waiting for wallet')).toBeDefined();
+  expect(connection.setIdentity).toHaveBeenLastCalledWith('alice');
+  connection.dispose.mockClear();
+
+  page.rerender(createWorkspace('bob'));
+  expect(connection.setIdentity).toHaveBeenLastCalledWith('bob');
+  expect(page.container.textContent).toBe('');
   act(() => {
-    fireEvent.click(button);
-    fireEvent.click(button);
+    connection.setSnapshot({ identity: 'bob', connecting: false });
   });
-  await waitFor(() => {
-    expect(wallet.connect).toHaveBeenCalledOnce();
-  });
-  expect(document.activeElement).toBe(button);
-  page.rerender(workspace('bob'));
-  expect(
-    screen.getByRole('button', { name: 'Finish or dismiss the prompt in MetaMask' }).getAttribute('aria-disabled'),
-  ).toBe('true');
-  await act(async () => {
-    finishPrompt();
-    await pending;
-  });
-  expect(wallet.subscribe).not.toHaveBeenCalled();
-  connect();
-  await screen.findByText('MetaMask is locked.');
-  connect();
-  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect MetaMask' }));
-  expect(unsubscribe).toHaveBeenCalledOnce();
-  connect();
-  await screen.findByRole('button', { name: 'Disconnect MetaMask' });
-  const beforeLogout = connection.getSnapshot().session;
-  page.rerender(workspace(null));
-  expect(beforeLogout?.isCurrent()).toBe(false);
-  expect(unsubscribe).toHaveBeenCalledTimes(2);
-  page.rerender(workspace('alice'));
-  connect();
-  await screen.findByRole('button', { name: 'Disconnect MetaMask' });
+  expect(screen.getByText('Wallet ready')).toBeDefined();
+
+  page.rerender(createWorkspace(null));
+  expect(connection.setIdentity).toHaveBeenLastCalledWith(null);
+  expect(page.container.textContent).toBe('');
   page.unmount();
-  expect(connection.getSnapshot().session).toBeNull();
-  expect(unsubscribe).toHaveBeenCalledTimes(3);
+  expect(connection.dispose).toHaveBeenCalledOnce();
 });

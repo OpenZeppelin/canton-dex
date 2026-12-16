@@ -12,7 +12,7 @@ import Lib.Tokens
 import Pool
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.HoldingV2 (Account(..), InstrumentId(..))
-import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, toAnyContractId)
 
 -- | Describes the pool requested by a proposal: the traded instruments, the three registries'
@@ -47,10 +47,6 @@ settingsTokens settings = PoolTokens with
   base = tokenWith settings.baseToken settings.factories.base
   quote = tokenWith settings.quoteToken settings.factories.quote
   lp = tokenWith (lpPoolToken settings) settings.factories.lp
-
--- | The admins of the two reserve instruments: the only parties whose allocations a rejection cancels.
-seedAdmins : PoolSettings -> [Party]
-seedAdmins settings = [settings.baseToken.instrument.admin, settings.quoteToken.instrument.admin]
 
 -- | The account that holds a pool's reserves.
 poolAccountFor : PoolSettings -> Account
@@ -134,16 +130,13 @@ template PoolProposal
         pure PoolContracts with ..
 
     choice PoolProposal_Reject : ()
-      -- ^ Rejects a pending proposal and returns the seed at once: the DVV cancels the two
-      -- allocations as executor with the reason `rejected`. Only allocations signed by the base
-      -- or quote admin and bound to this proposal's seed settlement are reached, so a proposal
-      -- carrying foreign contracts cannot run them with `dvv`'s authority.
-      with cancelArgs : ExtraArgs
+      -- ^ Rejects a pending proposal and archives it without touching the seed. Exercising the
+      -- seed allocations would run their implementations with `dvv`'s authority, and the token
+      -- admins that would vouch for them are named by the proposal itself, so the rejection reads
+      -- and exercises nothing. The seed returns to its provider after its deadline, as after a
+      -- withdrawal, and rejection works even after the provider has recovered it.
       controller settings.dvv
-      do
-        checkSeedAllocations factoryCid settings seed
-        cancelAllocations (seedAdmins settings) (seedSettlement factoryCid settings seed.terms)
-          settings.dvv Rejected cancelArgs (seedAllocations seed)
+      do pure ()
 
     choice PoolProposal_Withdraw : ()
       -- ^ Cancels a pending proposal and archives it. The seed stays locked until its deadline,

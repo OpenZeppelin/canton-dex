@@ -1,31 +1,21 @@
 import { STATUS_CODES } from 'node:http';
+import type { ProblemCode } from '@canton-dex/shared';
 import type { FastifyReply } from 'fastify';
 
-/** Codes that separate failures sharing an HTTP status. The onboarding workflow branches on some of them. */
-type ErrorCode =
-  | 'INVALID_REQUEST'
-  | 'UNKNOWN_ONBOARDING_POOL'
-  | 'INVALID_PARTY_KEY'
-  | 'INVALID_PREPARATION_SIGNATURE'
-  | 'PARTY_ALREADY_EXISTS'
-  | 'PARTY_ALLOCATION_REJECTED'
-  | 'PARTY_ALLOCATION_UNCONFIRMED'
-  | 'PARTY_TOPOLOGY_CHANGED'
-  | 'ISSUANCE_HISTORY_UNAVAILABLE'
-  | 'REVIEW_AUTHORITY_CHANGED';
-
-/** An API error. The response carries the status, the message as its detail and the code. */
+/** An API error. The response carries the status, the message as its detail and the code, never the cause. */
 export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    readonly code?: ErrorCode,
+    readonly code?: ProblemCode,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
-export const FORBIDDEN = 'This account cannot perform that operation';
+export const FORBIDDEN_MESSAGE = 'This account cannot perform that operation';
+export const REQUEST_FAILED_MESSAGE = 'The request could not be completed';
 
 /** A missing resource, or one that belongs to another account. */
 export class NotFound extends HttpError {
@@ -37,12 +27,12 @@ export class NotFound extends HttpError {
 /** An authenticated caller without the rights for the operation. */
 export class AccessDenied extends HttpError {
   constructor() {
-    super(403, FORBIDDEN);
+    super(403, FORBIDDEN_MESSAGE);
   }
 }
 
 /** Sends the `ProblemDetails` body declared in the shared API types. */
-export function sendProblem(reply: FastifyReply, status: number, detail: string, code?: ErrorCode): FastifyReply {
+export function sendProblem(reply: FastifyReply, status: number, detail: string, code?: ProblemCode): FastifyReply {
   // A Buffer keeps Fastify from appending a charset to the problem media type.
   return reply
     .code(status)

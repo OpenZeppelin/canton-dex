@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest';
 import { createKeycloakAuth } from './keycloak';
 
 interface FakeKeycloak {
@@ -57,6 +57,39 @@ beforeEach(() => {
   instances.length = 0;
 });
 
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+});
+
+/**
+ * The page that Keycloak sends back with the callback in the fragment. Keycloak removes the callback from the URL before
+ * its init resolves. Gives the hash when the session shows, and what the tab stored while Keycloak had the page.
+ */
+async function returnFromKeycloak() {
+  window.history.replaceState(null, '', '/#state=state-1&session_state=session-1&code=code-1');
+  const { auth, keycloak } = setup();
+  keycloak.init.mockImplementationOnce(() => {
+    window.history.replaceState(null, '', '/');
+    signIn(keycloak);
+    return Promise.resolve(true);
+  });
+  const shown = Promise.withResolvers<string>();
+  auth.subscribe(() => {
+    shown.resolve(window.location.hash);
+  });
+  auth.start();
+  return { keycloak, storedDuringCheck: Object.values(sessionStorage), hash: await shown.promise };
+}
+
+/** A reload at `hash`: the page leaves for Keycloak's session check and comes back. */
+async function reloadThroughSessionCheck(hash: string) {
+  window.history.replaceState(null, '', '/' + hash);
+  const leaving = setup();
+  leaving.keycloak.init.mockReturnValueOnce(new Promise(() => {}));
+  leaving.auth.start();
+  return { leaving, ...(await returnFromKeycloak()) };
+}
+
 it('is starting until the session check finishes and checks with PKCE and no login iframe', async () => {
   const { auth, keycloak, changes } = setup();
   expect(auth.getSnapshot()).toEqual({ status: 'starting' });
@@ -73,6 +106,35 @@ it('is starting until the session check finishes and checks with PKCE and no log
     expect(auth.getSnapshot()).toEqual({ status: 'anonymous' });
   });
   expect(changes).toHaveBeenCalledOnce();
+});
+
+it('opens the Account activity again after the session check of its reload and keeps only a flag', async () => {
+  const { leaving, keycloak, storedDuringCheck, hash } = await reloadThroughSessionCheck('#account-activity');
+  expect(hash).toBe('#account-activity');
+  expect(storedDuringCheck).toEqual(['true']);
+  expect(sessionStorage.length).toBe(0);
+  expect(leaving.keycloak.init.mock.lastCall?.[0]).toMatchObject({ redirectUri });
+  expect(keycloak.init.mock.lastCall?.[0]).toMatchObject({ redirectUri });
+  await expect(reloadThroughSessionCheck('').then((reload) => reload.hash)).resolves.toBe('');
+});
+
+it.each(['#pools', '#account'])('returns from the session check of a reload at %s to the bare page', async (start) => {
+  const { storedDuringCheck, hash } = await reloadThroughSessionCheck(start);
+  expect(hash).toBe('');
+  expect(storedDuringCheck).toEqual([]);
+});
+
+it.each([
+  ['#account-activity', '#account-activity', ['true']],
+  ['#pools', '', []],
+])('returns a sign-in that starts at %s to the fragment %j', async (start, expected, stored) => {
+  window.history.replaceState(null, '', '/' + start);
+  const { auth, keycloak } = setup();
+  await auth.login();
+  expect(keycloak.login).toHaveBeenCalledExactlyOnceWith({ redirectUri });
+  const returned = await returnFromKeycloak();
+  expect(returned.storedDuringCheck).toEqual(stored);
+  expect(returned.hash).toBe(expected);
 });
 
 it('reports the issuer and subject of an existing session', async () => {
@@ -161,7 +223,7 @@ it.each(['login', 'register', 'logout'] as const)('sends %s back to this page', 
 
 it('gives no token while signed out, without refreshing', async () => {
   const { auth, keycloak } = setup();
-  await expect(auth.accessToken()).resolves.toBeNull();
+  await expect(auth.loadAccessToken()).resolves.toBeNull();
   expect(keycloak.updateToken).not.toHaveBeenCalled();
 });
 
@@ -172,7 +234,7 @@ it('refreshes a token that is about to expire before returning it', async () => 
     keycloak.token = 'refreshed-token';
     return Promise.resolve(true);
   });
-  await expect(auth.accessToken()).resolves.toBe('refreshed-token');
+  await expect(auth.loadAccessToken()).resolves.toBe('refreshed-token');
   expect(keycloak.updateToken).toHaveBeenCalledExactlyOnceWith(30);
 });
 
@@ -183,7 +245,7 @@ it.each([
   const { auth, keycloak } = setup();
   signIn(keycloak);
   arrange(keycloak);
-  await expect(auth.accessToken()).resolves.toBeNull();
+  await expect(auth.loadAccessToken()).resolves.toBeNull();
 });
 
 it('refreshes an expired token in the background and clears it when that fails', async () => {

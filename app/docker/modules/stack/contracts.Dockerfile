@@ -11,7 +11,7 @@ RUN sdk=$(awk '/^sdk-version:/ {print $2}' contracts/daml.yaml) \
     && rm /tmp/install-dpm.sh
 ENV PATH="/root/.dpm/bin:${PATH}"
 COPY contracts contracts
-COPY scripts/build-contracts.sh scripts/build-contracts.sh
+COPY scripts/build-contracts.sh scripts/generate-package-ids.js scripts/
 RUN ./scripts/build-contracts.sh
 
 FROM build AS demo-build
@@ -46,10 +46,13 @@ ENV PATH="/opt/java/openjdk/bin:${PATH}"
 COPY --from=build /root/.dpm/cache/components/daml-script/*/daml-script-binary_distribute.jar /opt/daml/script-runner.jar
 COPY --from=build /root/.dpm/cache/components/daml-script/*/LICENSE /opt/daml/LICENSE
 COPY --from=build /app/build/dars/*.json build/dars/
+COPY --from=build /app/build/demo-dars/*.json build/demo-dars/
 COPY --from=demo-build /app/demo/.daml/dist demo/.daml/dist
 WORKDIR /app/demo
 CMD ["node", "/app/demo/main.js"]
 
 FROM base AS contracts
 COPY --from=build /app/build/dars /app/build/dars
-CMD ["sh", "-ec", "cp /app/build/dars/* /dars/"]
+COPY --from=build /app/build/demo-dars /app/build/demo-dars
+COPY --from=build /app/dist/backend /app/dist/backend
+CMD ["sh", "-ec", "cp /app/build/dars/* /dars/ && cp /app/build/demo-dars/* /demo-dars/"]

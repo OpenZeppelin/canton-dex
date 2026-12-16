@@ -1,19 +1,15 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { applied, clickButton, clientForTest, onboardingIn } from '../../test/onboarding';
+import { reviewablePools } from '../../test/client';
+import { applied, clickButton, clientForTest, createOnboardingIn, signer } from '../../test/onboarding';
 import { OperatorOnboarding } from './OperatorOnboarding';
-
-const pools = [
-  { poolId: 'p1', name: 'USD / EUR' },
-  { poolId: 'p2', name: 'USD / GBP' },
-];
 
 function setup(applications: Onboarding[] = [applied]) {
   const client: DexClient = clientForTest();
   const list = vi.spyOn(client.admin, 'listOnboardings').mockResolvedValue(applications);
-  const listPools = vi.spyOn(client.pools, 'list').mockResolvedValue(pools);
-  const review = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(onboardingIn('AWAITING_PARTY'));
+  const listPools = vi.spyOn(client.pools, 'listPools').mockResolvedValue(reviewablePools);
+  const review = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(createOnboardingIn('AWAITING_PARTY'));
   render(<OperatorOnboarding client={client} />);
   return { client, list, listPools, review };
 }
@@ -51,7 +47,7 @@ describe('the list of applications', () => {
     ['COMPLETED', 'Approved'],
     ['REJECTED', 'Rejected'],
   ] as const)('labels an application in %s as %s', async (status, label) => {
-    setup([onboardingIn(status)]);
+    setup([createOnboardingIn(status)]);
     const row = (await screen.findByRole('button', { name: applied.application.legalName })).closest('tr');
     expect(row).not.toBeNull();
     expect(within(row as HTMLElement).getByText(label)).toBeDefined();
@@ -75,7 +71,7 @@ describe('the list of applications', () => {
   });
 
   it('shows the saved decision instead of the review controls', async () => {
-    const { listPools } = setup([onboardingIn('AWAITING_PARTY')]);
+    const { listPools } = setup([createOnboardingIn('AWAITING_PARTY')]);
     await clickButton(applied.application.legalName);
     await screen.findByRole('heading', { name: 'Venue decision' });
     expect(screen.getByText('Application approved.')).toBeDefined();
@@ -84,13 +80,62 @@ describe('the list of applications', () => {
     expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
     expect(listPools).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['no party before the trader verifies one', createOnboardingIn('AWAITING_PARTY'), 'None yet'],
+    ['a party registered with the Snap', createOnboardingIn('COMPLETED'), `dex_patagonia::${signer.fingerprint}`],
+    [
+      'a party linked from a wallet',
+      { ...createOnboardingIn('AWAITING_PARTY'), status: 'COMPLETED', verifiedPartyId: 'alice::1220ab' },
+      'alice::1220ab',
+    ],
+  ] as const)('shows %s', async (_, onboarding, party) => {
+    setup([onboarding]);
+    await clickButton(applied.application.legalName);
+    expect((await screen.findByText('Verified party')).nextElementSibling?.textContent).toBe(party);
+  });
 });
 
 describe('reviewing an application', () => {
+  it('blocks approval of 21 pools and accepts the 20 remaining after one is removed', async () => {
+    const { listPools, review } = setup();
+    const available = Array.from({ length: 21 }, (_, index) => ({
+      poolId: `pool-${String(index)}`,
+      name: `Pool ${String(index)}`,
+      baseSymbol: 'USD',
+      quoteSymbol: 'EUR',
+      baseDecimals: 2,
+      quoteDecimals: 2,
+      spotPrice: null,
+      hasPoolAccess: true,
+      lpSymbol: `lp:pool-${String(index)}`,
+      lpAdmin: 'dvv',
+      reserves: null,
+      paused: false,
+    }));
+    listPools.mockResolvedValue(available);
+    await openApplication();
+    const choices = await screen.findAllByRole('checkbox');
+    for (const choice of choices) fireEvent.click(choice);
+    await clickButton('Accept with 21 pools');
+    expect((await screen.findByRole('alert')).textContent).toBe('Select up to 20 eligible pools.');
+    expect(review).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pool 0' }));
+    await clickButton('Accept with 20 pools');
+    await waitFor(() => {
+      expect(review).toHaveBeenCalledExactlyOnceWith(applied.id, {
+        decision: 'APPROVED',
+        approvedPoolIds: available.slice(1).map(({ poolId }) => poolId),
+        partyHint: applied.suggestedPartyHint,
+      });
+    });
+  });
+
   it('offers the suggested party name and requires a pool', async () => {
     const { review } = setup();
     await openApplication();
-    await screen.findByRole('checkbox', { name: 'USD / EUR' });
+    await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' });
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Party name' }).value).toBe(
       applied.suggestedPartyHint,
     );
@@ -105,7 +150,7 @@ describe('reviewing an application', () => {
     async (partyHint) => {
       const { review } = setup();
       await openApplication();
-      fireEvent.click(await screen.findByRole('checkbox', { name: 'USD / EUR' }));
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' }));
       fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: partyHint } });
       await clickButton('Accept with 1 pool');
       await screen.findByText('Start with dex_ and use lowercase letters, digits or underscores.');
@@ -116,12 +161,12 @@ describe('reviewing an application', () => {
   it('trims the party name and approves the chosen pools only', async () => {
     const { review, list } = setup();
     await openApplication();
-    const first = await screen.findByRole('checkbox', { name: 'USD / EUR' });
+    const first = await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' });
     fireEvent.click(first);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'USD / GBP' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'deXAU/cUSDC' }));
     fireEvent.click(first);
     fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: '  dex_acme_1  ' } });
-    list.mockResolvedValue([onboardingIn('AWAITING_PARTY')]);
+    list.mockResolvedValue([createOnboardingIn('AWAITING_PARTY')]);
     await clickButton('Accept with 1 pool');
     await waitFor(() => {
       expect(review).toHaveBeenCalledExactlyOnceWith(applied.id, {
@@ -137,10 +182,10 @@ describe('reviewing an application', () => {
     const { review } = setup();
     review.mockRejectedValueOnce(new Error('HTTP 400: Unknown or incompatible pool'));
     await openApplication();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'USD / EUR' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' }));
     await clickButton('Accept with 1 pool');
     await screen.findByText(/Unknown or incompatible pool/);
-    expect(screen.getByRole('checkbox', { name: 'USD / EUR' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: 'dCBTC/cUSDC' }).getAttribute('aria-checked')).toBe('true');
     await clickButton('Accept with 1 pool');
     await waitFor(() => {
       expect(review).toHaveBeenCalledTimes(2);
@@ -149,14 +194,17 @@ describe('reviewing an application', () => {
 
   it('shows a pool loading failure, blocks approval and retries', async () => {
     const { listPools } = setup();
-    listPools.mockReset().mockRejectedValueOnce(new Error('HTTP 503: Ledger unavailable')).mockResolvedValue(pools);
+    listPools
+      .mockReset()
+      .mockRejectedValueOnce(new Error('HTTP 503: Ledger unavailable'))
+      .mockResolvedValue(reviewablePools);
     await openApplication();
     await screen.findByText(/Ledger unavailable/);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Accept with 0 pools' }).disabled).toBe(true);
     // A rejection needs no pool, so it stays available.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reject' }).disabled).toBe(false);
     await clickButton('Try again');
-    await screen.findByRole('checkbox', { name: 'USD / EUR' });
+    await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' });
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Accept with 0 pools' }).disabled).toBe(false);
   });
 
@@ -186,8 +234,8 @@ describe('reviewing an application', () => {
   it('rejects without pools or a party name, whatever was selected', async () => {
     const { review, list } = setup();
     await openApplication();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'USD / EUR' }));
-    list.mockResolvedValue([onboardingIn('REJECTED')]);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' }));
+    list.mockResolvedValue([createOnboardingIn('REJECTED')]);
     await clickButton('Reject');
     const dialog = await screen.findByRole('dialog', { name: 'Reject this application?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, reject' }));

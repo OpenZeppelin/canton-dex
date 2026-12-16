@@ -1,0 +1,247 @@
+import {
+  DexClientError,
+  type CancelReason,
+  type LiquidityRequestState,
+  type LiquidityRequestSummary,
+  type PoolSummary,
+  type Position,
+  type SwapRecovery,
+  type SwapRequest,
+  type SwapSettlement,
+} from '@canton-dex/client';
+import { isKeyIndex } from '@canton-dex/client/wallets';
+import { DAML_DECIMAL_PLACES, decimalToUnits, MAX_SETTLEMENT_DEFERRALS, unitsToDecimal } from '@canton-dex/shared';
+
+export const poolLoadErrorMessage = 'Could not load pools';
+export const poolsLoadingMessage = 'Loading pools…';
+export const positionLoadErrorMessage = 'Could not load your position';
+export const swapSnapshotLoadErrorMessage = 'Could not load the pool data';
+export const swapReservesConflictMessage =
+  'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.';
+export const poolPausedLabel = 'Paused by the operator: new requests open once it resumes';
+export const operatorPoolPausedLabel = 'Paused: requests queue, nothing settles';
+export const poolRunningLabel = 'Running';
+export const deadlineRangeUnavailableMessage = 'The deadline range appears once you can swap in this pool.';
+export const poolPausedMessage = 'The operator paused this pool, so it settles nothing until the pool resumes.';
+/** The tolerances a trader picks from, in basis points. */
+export const TOLERANCE_PRESETS_BPS = [10, 50, 100] as const;
+/** The tolerance a ticket starts with, in basis points. */
+export const DEFAULT_TOLERANCE_BPS = 50;
+
+/** The trader's status line for the pool: their access, then the operator's pause. */
+export function getPoolStatusLabel({ hasPoolAccess, paused }: PoolSummary, catalogueError?: Error) {
+  if (catalogueError) return 'Access unavailable';
+  if (!hasPoolAccess) return 'Access required';
+  return paused ? poolPausedLabel : 'Access approved';
+}
+
+export function formatPoolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: PoolSummary, catalogueError?: Error) {
+  return spotPrice === null || catalogueError
+    ? 'Spot price unavailable'
+    : `${spotPrice} ${quoteSymbol} per ${baseSymbol}`;
+}
+
+/**
+ * The trader's position in one pool as the last read of the positions shows it. Only a read that succeeded last is
+ * current; after a failed read the position is unknown. A current `position` is undefined when the trader holds no LP.
+ */
+export type PositionRead =
+  | { outcome: 'loading' }
+  | { outcome: 'failed'; error: Error }
+  | { outcome: 'current'; position: Position | undefined };
+
+/** What the positions read says about this pool. Data that a later failed read made stale is dropped. */
+export function getPositionRead(
+  { data, error }: { data: Position[] | undefined; error: Error | undefined },
+  poolId: string,
+): PositionRead {
+  if (error) return { outcome: 'failed', error };
+  if (!data) return { outcome: 'loading' };
+  return { outcome: 'current', position: data.find((candidate) => candidate.poolId === poolId) };
+}
+
+const SHARE_PERCENT_DECIMALS = 4;
+
+/**
+ * A holder's share of the pool as a percentage with up to four decimal places, such as `4.1533%`. A holder's share
+ * is never shown as zero: below the shown precision, including a share the backend rounded down to `0`, it reads
+ * `<0.0001%`.
+ */
+export function formatPoolShare(share: string) {
+  const percentUnits = (decimalToUnits(share) * 100n) / 10n ** BigInt(DAML_DECIMAL_PLACES - SHARE_PERCENT_DECIMALS);
+  if (percentUnits === 0n) return `<${unitsToDecimal(1n, SHARE_PERCENT_DECIMALS)}%`;
+  return `${unitsToDecimal(percentUnits, SHARE_PERCENT_DECIMALS)}%`;
+}
+
+/** A basis point is a hundredth of a percent. */
+const PERCENT_DECIMALS_IN_BASIS_POINTS = 2;
+
+/** A tolerance in basis points as a percentage, such as `0.5%`. */
+export function formatTolerance(toleranceBps: number) {
+  return `${unitsToDecimal(BigInt(toleranceBps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
+}
+
+/** A swap fee as its amount and its rate, such as `0.03 dCBTC (30 bps)`. */
+export const formatFee = (feeAmount: string, symbol: string, feeBps: number) =>
+  `${feeAmount} ${symbol} (${String(feeBps)} bps)`;
+
+/** A reserve without trailing zeros, such as `100` for `100.0000000000`. */
+export const formatReserve = (reserve: string) => unitsToDecimal(decimalToUnits(reserve));
+
+/** Shortens long text to its first and last characters around an ellipsis. */
+export function truncateMiddle(value: string, { headLength, tailLength }: { headLength: number; tailLength: number }) {
+  return value.length <= headLength + tailLength + 1
+    ? value
+    : `${value.slice(0, headLength)}…${value.slice(-tailLength)}`;
+}
+
+/** A request or pool ID shortened for a table cell. */
+export const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });
+
+export type SwapLeg = SwapRecovery['leg'];
+
+/**
+ * The two allocations of a swap request as the ledger evidences them. The input locks the tokens the trader pays and
+ * returns them on withdrawal. The output authorizes receipt of the other token and is released on withdrawal. A
+ * settlement consumes both allocations, and a return by the venue withdraws both. `payout` is the amount that Canton
+ * recorded for the settlement, in the output token, and is undefined until the swap settles.
+ */
+export function getSwapLegs(
+  { terms, inputAllocation, outputAllocation, inputReturned, outputReleased, settlement }: SwapRequest,
+  pool: PoolSummary | undefined,
+) {
+  const base = pool?.baseSymbol ?? 'base';
+  const quote = pool?.quoteSymbol ?? 'quote';
+  const [symbolIn, symbolOut] = terms.direction === 'BaseToQuote' ? [base, quote] : [quote, base];
+  const amountIn = `${terms.amountIn} ${symbolIn}`;
+  const settled = settlement?.outcome === 'settled';
+  const inputDone = settlement?.outcome === 'returned' || inputReturned;
+  const outputDone = settlement?.outcome === 'returned' || outputReleased;
+  return {
+    amountIn,
+    minOut: `${terms.minOut} ${symbolOut}`,
+    payout: settled
+      ? { amountOut: `${settlement.amountOut} ${symbolOut}`, receiptCid: settlement.receiptCid }
+      : undefined,
+    legs: [
+      {
+        leg: 'input',
+        name: `Input of ${amountIn}`,
+        allocation: inputAllocation,
+        done: settled || inputDone,
+        state: settled ? 'Paid' : inputDone ? 'Returned' : 'Locked',
+        recover: `Withdraw ${amountIn}`,
+      },
+      {
+        leg: 'output',
+        name: `Receipt of ${symbolOut}`,
+        allocation: outputAllocation,
+        done: settled || outputDone,
+        state: settled ? 'Received' : outputDone ? 'Released' : 'Open',
+        recover: 'Release receipt permission',
+      },
+    ] satisfies { leg: SwapLeg; name: string; allocation: string; done: boolean; state: string; recover: string }[],
+  };
+}
+
+/**
+ * Where a swap request is in settlement. A request without a settlement waits in the queue of its pool, unless a
+ * withdrawal of one of its allocations removed it from the queue. A withdrawal also replaces a deferred or skipped
+ * result, because the venue cannot settle the request after it.
+ */
+export type SwapSettlementState = SwapSettlement['outcome'] | 'queued' | 'withdrawn';
+
+const swapSettlementLabels: Record<SwapSettlementState, string> = {
+  queued: 'Queued',
+  settling: 'Settlement in progress',
+  deferred: 'Deferred',
+  skipped: 'Not settled',
+  returning: 'Return in progress',
+  returned: 'Funds returned',
+  settled: 'Settled',
+  withdrawn: 'Withdrawn',
+};
+
+/** The settlement state of a swap request, its label and the reason that the venue gave when it did not settle. */
+export function getSwapSettlement({ settlement, inputReturned, outputReleased }: SwapRequest) {
+  const withdrawn = inputReturned || outputReleased;
+  const unsettled = settlement?.outcome === 'deferred' || settlement?.outcome === 'skipped';
+  const state: SwapSettlementState =
+    withdrawn && (!settlement || unsettled) ? 'withdrawn' : (settlement?.outcome ?? 'queued');
+  return {
+    state,
+    label: swapSettlementLabels[state],
+    reason: unsettled && !withdrawn ? settlement.reason : undefined,
+  };
+}
+
+/**
+ * The venue checks the Snap signature before it sends the transaction to Canton. Any other failure of a signed
+ * submission, a timeout included, can come after Canton got the transaction.
+ */
+export const isRejectedSignature = (cause: unknown) =>
+  cause instanceof DexClientError && cause.hasCode('INVALID_PREPARATION_SIGNATURE');
+
+/** The Snap key index the trader entered, or undefined if it is not a valid index. */
+export const parseSnapKeyIndex = (text: string) => (text !== '' && isKeyIndex(Number(text)) ? Number(text) : undefined);
+
+/** Throws unless the Snap key at `keyIndex` is the key that the trader's party registered. */
+export function verifySnapFingerprint(fingerprint: string, registeredFingerprint: string, keyIndex: number) {
+  if (fingerprint !== registeredFingerprint)
+    throw new Error(`The Snap key at index ${String(keyIndex)} does not match your registered party.`);
+}
+
+/** Moves focus to the element unless a hidden panel holds it, such as an operation tab that the trader left. */
+export function focusShownElement(element: HTMLElement | null) {
+  if (element && !element.closest('[hidden]')) element.focus();
+}
+
+/** How an operator table shows one request: its row key, its reference and its trader. */
+export interface RequestIdentity {
+  key: string;
+  reference: string;
+  trader: string;
+}
+
+/** A liquidity request has one row per request ID. Its trader is the account that made it. */
+export const getLiquidityRequestIdentity = ({
+  requestId,
+  traderAccountId,
+}: LiquidityRequestSummary): RequestIdentity => ({
+  key: requestId,
+  reference: requestId,
+  trader: traderAccountId,
+});
+
+/** A base and a quote amount in the pool's symbols, such as `0.25 dCBTC + 100.5 cUSDC`. */
+export function formatTokenAmounts(
+  { baseAmount, quoteAmount }: { baseAmount: string; quoteAmount: string },
+  pool: PoolSummary | undefined,
+) {
+  return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
+}
+
+/** Why a request did not settle, as its trader and the operator read it. */
+export const cancelReasonMessages: Record<CancelReason, string> = {
+  Deadline: 'The settlement deadline passed before the pool settled the request.',
+  Limit: 'The pool price moved beyond the signed limits.',
+  Access: 'The pool access grant ended before settlement.',
+  Terms: 'The request did not match its signed terms.',
+};
+
+/** Why the settlement dry run deferred a request and when it tries again, as its trader and the operator read it. */
+export const formatDeferredRequestMessage = (retryAt: string) =>
+  `The pool cannot settle it within the signed limits at its current state yet. The DEX tries again on ${new Date(retryAt).toLocaleString()}.`;
+
+const fundsLabels = { returning: 'funds returning', returned: 'funds returned', locked: 'funds locked' } as const;
+
+/** Where a listed request's settlement stands, such as `Not settled (BelowMinLpOut), funds returned`. */
+export function formatRequestResult(state: LiquidityRequestState) {
+  if (state.status === 'pending') return 'Not started';
+  const { result } = state;
+  if (result.outcome === 'queued') return 'Queued';
+  if (result.outcome === 'deferred')
+    return `Deferred (${result.cause}), ${String(result.deferrals)} of ${String(MAX_SETTLEMENT_DEFERRALS)}`;
+  if (result.outcome === 'settled') return 'Settled';
+  return `Not settled (${result.cause}), ${fundsLabels[result.funds]}`;
+}

@@ -28,7 +28,8 @@ explicit disclosures.
 | Command | Disclose | Read as |
 |---|---|---|
 | `PoolFactory_ProposePool` | the two reserve registries' rules contracts | `dvv`, which fetches the seed allocations as their executor |
-| `PoolProposal_Accept`, `PoolProposal_Reject` | the reserve registries' rules contracts | the reserve registrars, for the registries' factories |
+| `PoolProposal_Accept` | the reserve registries' rules contracts | the reserve registrars, for the registries' factories |
+| `PoolProposal_Reject` | nothing | nothing; the rejection reads no other contract |
 | `PoolAccess_Request*` | the three registries' rules, `Pool`, `PoolConfig` | the trader alone |
 | `VenueDelegation_Settle*` | the three registries' rules, `Pool`, `PoolConfig`, the two reserve holdings of the cited `PoolState` | `dvv`, for the traders' allocations and the registries' locked holdings |
 | `VenueDelegation_CancelRequest` | the three registries' rules, `Pool`, `PoolConfig` | `dvv` |
@@ -38,6 +39,18 @@ Disclose current contracts only: a command that discloses a reserve holding a pr
 consumed is rejected by the ledger. Serve traders the current `PoolConfig` and `PoolState` from
 the ledger and never a cached, replaced one. After a handover the new operator receives `Pool`
 as a disclosed contract and observes the new configurations and states directly.
+
+If a pool uses a factory from an external registry, copy the DAR whose main package defines that
+factory to `app/contracts/dars/registries/`. Create the directory if needed. Run
+`make -C app docker-run` for Docker or `make -C app build-contracts` for a native backend.
+The build generates a manifest for each DAR and copies both files to the backend's DAR directory.
+If the factory moves to a new package, copy the new DAR and rebuild.
+
+If the DVV can't read a factory, get its `contractId` and `templateId` from the registry admin's
+disclosure. On the venue backend, list these pairs in `DEX_REGISTRY_FACTORY_DISCLOSURES` as a JSON
+array. During remote-party onboarding, the backend uses the contract IDs in the active `PoolConfig`
+to find the factory packages. It checks that the participants have vetted those packages and their dependencies.
+Update the pair when the registry replaces the factory.
 
 ### Preparing a request
 
@@ -74,8 +87,8 @@ as a disclosed contract and observes the new configurations and states directly.
 
 | `SkipReason` | Cause | Backend action |
 |---|---|---|
-| `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputOffCurve`, `OutputNotPositive` | a signed limit or the curve bound on the current state | return to the head of the queue; cancel as `limit` after the retry cap |
-| `ExceedsSupply` | a withdrawal above the circulating supply | requeue; a later state may carry enough supply; the retry cap applies |
+| `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputOffCurve`, `OutputNotPositive` | a signed limit or the curve bound on the current state | cancel a deposit or withdrawal as `limit`; requeue a swap, and cancel it as `limit` after the retry cap |
+| `ExceedsSupply` | a withdrawal above the circulating supply | cancel as `limit` |
 | `Expired` | deadline reached | cancel as `deadline` |
 | `AccessMismatch` | the grant names another trader, pool or DVV | cancel as `access` |
 | `TermsInvalid`, `AllocationMismatch` | malformed terms, or an allocation that does not match them | cancel as `terms` |
@@ -92,8 +105,8 @@ as a disclosed contract and observes the new configurations and states directly.
   allocation, into whose metadata the pool inserts the code under `cancelReasonKey`.
 - A swap cites exactly its input and its receipt; a deposit or withdrawal may cite any of its
   three allocations that are still pending.
-- `Rejected` is refused here; the seed returns only through `PoolProposal_Reject` or the
-  provider's own `Allocation_Withdraw` after the deadline.
+- A seed cannot be cancelled here, because its allocations bind the factory and not a pool; it
+  returns only through the provider's own `Allocation_Withdraw` after its deadline.
 - A cancel needs the trader's node to confirm. When it does not, the trader withdraws after the
   deadline without any venue contract.
 
@@ -146,7 +159,6 @@ its transfer policy is the adopter's.
 | Settling at the deadline instant | skipped `Expired` | Keep the margin above the ledger-time tolerance (`test_expired_requests_skip_and_recover`) |
 | Cancelling a swap with one leg | `eInvalidSwapAllocations` | Cite the input and the receipt (`test_swap_cancelled_as_pair`) |
 | Citing a cid a request choice did not return | `eAllocationAdminNotSignatory` or `eAllocationSettlementMismatch` | Cite the stored request result (`test_cancel_refuses_foreign_allocation`) |
-| Cancelling a request with `Rejected` | `eCancelReasonReserved` | Use one of the six request codes (`test_swap_cancelled_or_recovered`) |
 | Naming a factory of another admin in a proposal or update | `eAllocationFactoryAdminMismatch` | Use the instrument admin's factories (`test_configuration_update_replaces_and_revalidates`) |
 | Omitting a pool from a handover | its settlements fail `eConfigurationAuthorityMismatch` | `VenueDelegation_AdoptPools` (`test_adopt_recovers_pool_omitted_from_handover`) |
 | Proposing a second pool with an existing `poolId` | the ledger accepts it; both share the LP instrument and account | Enforce uniqueness in the backend and the DVV's tooling (`test_duplicate_pool_id_not_prevented_on_ledger`) |

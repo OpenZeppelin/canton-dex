@@ -1,6 +1,7 @@
 **
 !contracts/**
 !scripts/build-contracts.sh
+!scripts/generate-package-ids.js
 !package*.json
 !tsconfig.base.json
 !shared/package.json

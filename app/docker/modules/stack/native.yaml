@@ -6,3 +6,4 @@ services:
   contracts:
     volumes:
       - ./build/dars:/dars
+      - ./build/demo-dars:/demo-dars

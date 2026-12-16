@@ -2,7 +2,7 @@
 
 .DEFAULT_GOAL := docker-run
 
-compose := ./scripts/compose.sh -f demo/compose.yaml
+compose := ./scripts/compose.sh
 
 .PHONY: docker-build docker-run docker-localnet docker-stop docker-clean docker-logs
 
@@ -11,7 +11,7 @@ docker-build:
 
 docker-run:
 	@$(compose) --progress plain up --build --wait --wait-timeout 1200 --remove-orphans $(DOCKER_RUN_FLAGS)
-	@$(compose) ps --format '{{title .Service}}: {{range .Publishers}}{{if .PublishedPort}}http://localhost:{{.PublishedPort}}{{end}}{{end}}' frontend backend
+	@$(compose) ps --format '{{title .Service}}: {{range .Publishers}}{{if .PublishedPort}}http://localhost:{{.PublishedPort}}{{end}}{{end}}' frontend backend wallet-gateway
 
 docker-localnet:
 	@$(compose) -f docker/modules/stack/native.yaml run --build --rm bootstrap
@@ -82,8 +82,10 @@ run-frontend: build-client
 
 # --- End to end --------------------------------------------------------------
 # Drives the running stack through Keycloak, the backend and Canton. Start it first with `make docker-run`.
+# The scenarios read the DEX package IDs from the stack's DAR manifests, so copy them into `build/` first.
 .PHONY: test-e2e
 test-e2e: build-client
+	@$(compose) -f docker/modules/stack/native.yaml run --rm --no-deps contracts
 	@npx vitest run --root e2e
 
 # --- Daml contracts ----------------------------------------------------------
@@ -97,6 +99,8 @@ test-contracts: build-contracts
 
 # The test package imports the contract DAR when initializing its package database.
 lint-contracts:
-	@cd contracts && dpm install package && DAML_PACKAGE=. dpm build
+	@cd contracts && dpm install package && DAML_PACKAGE=. dpm build && DAML_PACKAGE=demo/faucet dpm build
 	@cd contracts/tests && dpm damlc init && dpm damlc lint
 	@cd contracts && dpm damlc lint
+	@cd contracts/demo/faucet/tests && dpm damlc init && dpm damlc lint
+	@cd contracts/demo/faucet && dpm damlc lint

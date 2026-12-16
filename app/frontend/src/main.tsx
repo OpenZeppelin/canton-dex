@@ -14,7 +14,7 @@ const auth = createKeycloakAuth({
   clientId: import.meta.env.VITE_KEYCLOAK_CLIENT_ID,
 });
 auth.start();
-const client = createDexClient({ baseUrl: '/api', getAccessToken: () => auth.accessToken() });
+const client = createDexClient({ baseUrl: '/api', loadAccessToken: () => auth.loadAccessToken() });
 
 createRoot(root).render(
   <StrictMode>

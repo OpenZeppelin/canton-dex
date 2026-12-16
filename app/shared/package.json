@@ -16,6 +16,14 @@
     "./bytes": {
       "types": "./dist/bytes.d.ts",
       "import": "./dist/bytes.js"
+    },
+    "./prepared-claim": {
+      "types": "./dist/prepared-claim.d.ts",
+      "import": "./dist/prepared-claim.js"
+    },
+    "./prepared-request": {
+      "types": "./dist/prepared-request.d.ts",
+      "import": "./dist/prepared-request.js"
     }
   },
   "scripts": {
@@ -24,6 +32,7 @@
   "dependencies": {
     "@canton-network/core-ledger-proto": "1.18.0",
     "@canton-network/core-tx-visualizer": "1.18.0",
+    "@canton-network/core-types": "2.4.0",
     "@sinclair/typebox": "0.34.52"
   }
 }

@@ -1,0 +1,214 @@
+import { EMPTY_EXTRA_ARGS, toSwapSettlementId } from '@canton-dex/shared';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as canton from '../../../src/canton/ledger.js';
+import type { Transaction } from '../../../src/canton/ledger.js';
+import {
+  CANCEL_REQUEST_CHOICE,
+  SETTLE_SWAPS_CHOICE,
+  findSwapGrantRejection,
+  swapSettlementLedger,
+  type SwapSettlementRequest,
+} from '../../../src/swaps/settlement-ledger.js';
+import { operatorLedger } from '../../../src/venue/pools.js';
+import { depositPoolId, mockDepositReader, mockDepositVenue, stateCid } from '../../deposit-fixture.js';
+import { createCantonError, createContract, createFakeLedger } from '../../ledger-fixture.js';
+import { createSwapTerms } from '../../swap-fixture.js';
+import { venueTemplates } from '../../venue-fixture.js';
+
+const terms = createSwapTerms({ requestId: 'swap-request' });
+const request: SwapSettlementRequest = {
+  poolId: depositPoolId,
+  partyId: 'trader',
+  grantCid: 'access',
+  inputAllocation: 'input',
+  outputAllocation: 'output',
+  swapId: toSwapSettlementId(terms),
+  terms,
+  cancelReason: null,
+};
+const attempt = {
+  poolId: depositPoolId,
+  operator: 'operator',
+  commandId: 'settle-swap',
+  beginOffset: 10,
+  requests: [request],
+};
+const { inputAllocation, outputAllocation } = request;
+const args = EMPTY_EXTRA_ARGS;
+const assetArgs = { allocation: args, settlement: args };
+const item = {
+  accessCid: request.grantCid,
+  request: { trader: request.partyId, inputAllocation, outputAllocation, terms },
+  amountOut: '5.86505',
+  tokenArgs: { input: assetArgs, output: assetArgs },
+};
+const batch = {
+  venueOperator: attempt.operator,
+  configCid: 'config',
+  stateCid,
+  requests: [item],
+  meta: { values: {} },
+};
+const cancel = {
+  venueOperator: attempt.operator,
+  settlementId: request.swapId,
+  allocationCids: [inputAllocation, outputAllocation],
+  reason: 'Access',
+  cancelArgs: args,
+};
+const cancellation = { ...attempt, requests: [{ ...request, cancelReason: 'Access' as const }] };
+
+afterEach(() => vi.restoreAllMocks());
+
+function mockLedger(archived?: string) {
+  const { lookup } = mockDepositVenue();
+  const { api } = createFakeLedger({
+    'POST /v2/events/events-by-contract-id': ({ body }: { body: { contractId: string } }) => {
+      const { contractId } = body;
+      return contractId === archived
+        ? { archived: { archivedEvent: { contractId, offset: 12 } } }
+        : { created: { createdEvent: createContract('registry:Rules:Rules', contractId, {}) } };
+    },
+  });
+  lookup.mockImplementation(api.post);
+  return vi.spyOn(operatorLedger, 'submit').mockResolvedValue({ commandId: attempt.commandId } as Transaction);
+}
+
+it.each([
+  ['BaseToQuote', '5.86505'],
+  ['QuoteToBase', '0.660278'],
+] as const)('submits one %s swap priced against current reserves', async (direction, amountOut) => {
+  const submit = mockLedger();
+  const signed = { ...terms, direction };
+  const revised = { ...request, terms: signed, swapId: toSwapSettlementId(signed) };
+  await expect(swapSettlementLedger.submitSettlement({ ...attempt, requests: [revised] })).resolves.toEqual({
+    outcome: 'submitted',
+  });
+  const args = { ...batch, requests: [{ ...item, amountOut, request: { ...item.request, terms: signed } }] };
+  expect(submit).toHaveBeenCalledExactlyOnceWith(
+    ['operator'],
+    ['dvv'],
+    [
+      {
+        ExerciseCommand: {
+          templateId: venueTemplates.delegation.id,
+          contractId: 'delegation',
+          choice: SETTLE_SWAPS_CHOICE,
+          choiceArgument: { poolCid: depositPoolId, batch: args },
+        },
+      },
+    ],
+    {
+      commandId: attempt.commandId,
+      deduplicationOffset: attempt.beginOffset,
+      disclosedContracts: expect.any(Array) as object,
+    },
+  );
+});
+
+it('requires a singleton even though the settlement engine supports batches', async () => {
+  await expect(swapSettlementLedger.submitSettlement({ ...attempt, requests: [request, request] })).rejects.toThrow(
+    'Expected one request in the swap settlement attempt',
+  );
+});
+
+it('submits both allocations under the recorded cancellation command', async () => {
+  const submit = mockLedger();
+  await expect(swapSettlementLedger.submitSettlement(cancellation)).resolves.toEqual({ outcome: 'submitted' });
+  expect(submit.mock.lastCall?.[2]).toMatchObject([
+    { ExerciseCommand: { choice: CANCEL_REQUEST_CHOICE, choiceArgument: { poolCid: depositPoolId, cancel } } },
+  ]);
+  expect(submit.mock.lastCall?.[3]).toMatchObject({
+    commandId: attempt.commandId,
+    deduplicationOffset: attempt.beginOffset,
+  });
+});
+
+it('reports ledger evidence when an owner withdrew one leg before cancellation', async () => {
+  mockLedger(outputAllocation).mockRejectedValue(new Error('Lost response'));
+  await expect(swapSettlementLedger.submitSettlement(cancellation)).resolves.toEqual({
+    outcome: 'rejected',
+    ledgerOffset: 12,
+    result: { outcome: 'allocation-inactive', contractId: outputAllocation, ledgerOffset: 12 },
+  });
+});
+
+it('checks grant absence at a snapshot that covers the settlement checkpoint', async () => {
+  mockDepositReader();
+  vi.spyOn(operatorLedger.api, 'post').mockRejectedValue(createCantonError({ code: 'CONTRACT_EVENTS_NOT_FOUND' }));
+  const end = vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValueOnce(attempt.beginOffset - 1);
+  const absent = vi.spyOn(canton, 'isContractAbsentAtOffset').mockResolvedValue(true);
+  const check = () => findSwapGrantRejection('dvv', attempt.beginOffset, request.grantCid);
+
+  await expect(check()).resolves.toBeUndefined();
+  expect(absent).not.toHaveBeenCalled();
+
+  end.mockResolvedValueOnce(attempt.beginOffset + 1);
+  await expect(check()).resolves.toEqual({
+    outcome: 'grant-inactive',
+    contractId: request.grantCid,
+    ledgerOffset: attempt.beginOffset + 1,
+  });
+  expect(absent).toHaveBeenCalledExactlyOnceWith(
+    operatorLedger.api,
+    'dvv',
+    request.grantCid,
+    attempt.beginOffset + 1,
+    venueTemplates.access.query,
+  );
+});
+
+function mockHistory(choice: string, choiceArgument: object, exerciseResult: object) {
+  mockDepositReader();
+  vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValue(11);
+  vi.spyOn(operatorLedger.api, 'get').mockResolvedValue({ participantPrunedUpToInclusive: 0 });
+  const event = {
+    choice,
+    choiceArgument,
+    exerciseResult,
+    templateId: venueTemplates.delegation.id,
+    actingParties: [attempt.operator],
+  };
+  const transaction = {
+    offset: 11,
+    commandId: attempt.commandId,
+    updateId: 'update',
+    events: [{ ExercisedEvent: event }],
+  };
+  vi.spyOn(operatorLedger.api, 'post').mockResolvedValue({
+    lowestPageOffsetExclusive: 10,
+    highestPageOffsetInclusive: 11,
+    updates: [{ update: { Transaction: { value: transaction } } }],
+  });
+}
+
+it.each([
+  [
+    'settled',
+    { stateCid: 'successor', outcomes: [{ tag: 'Settled', value: { receiptCid: 'receipt', outcome: '5.865050' } }] },
+    { outcome: 'settled', stateCid: 'successor', receiptCid: 'receipt', amountOut: '5.86505' },
+  ],
+  [
+    'skipped',
+    { stateCid, outcomes: [{ tag: 'Skipped', value: { reason: 'BelowMinOut' } }] },
+    { outcome: 'skipped', stateCid, configCid: 'config', reason: 'BelowMinOut' },
+  ],
+])('reconciles a %s singleton from ledger evidence', async (_label, result, expected) => {
+  mockHistory(SETTLE_SWAPS_CHOICE, { poolCid: depositPoolId, batch }, result);
+  await expect(swapSettlementLedger.findSettlement(attempt)).resolves.toEqual({
+    outcome: 'found',
+    end: 11,
+    result: { ...expected, updateId: 'update' },
+  });
+});
+
+it('requires the recorded pair before reporting a cancellation', async () => {
+  mockHistory(CANCEL_REQUEST_CHOICE, { poolCid: depositPoolId, cancel }, {});
+  await expect(swapSettlementLedger.findSettlement(cancellation)).resolves.toEqual({
+    outcome: 'found',
+    end: 11,
+    result: { outcome: 'returned', updateId: 'update' },
+  });
+  mockHistory(CANCEL_REQUEST_CHOICE, { poolCid: depositPoolId, cancel: { ...cancel, allocationCids: ['input'] } }, {});
+  await expect(swapSettlementLedger.findSettlement(cancellation)).rejects.toThrow('recorded swap');
+});
