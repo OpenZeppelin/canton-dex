@@ -98,13 +98,20 @@ export function useSwapRequest(client: DexClient, poolId: string) {
     if (isMounted()) setStatus({ outcome, reference });
   }
 
-  async function reconcileRequest(reference: SwapReference) {
+  /**
+   * Asks the venue for the swap's status. A check that is no longer current, because the trader left the pool or a newer
+   * check replaced it, changes nothing. The venue's final answer holds even when storage no longer has the swap, since a
+   * check of an earlier visit can have recorded the same answer and removed it.
+   */
+  async function reconcileRequest(reference: SwapReference, isCurrent = () => true) {
     const { requestId, grantCid, settlementDeadline } = reference;
     const query = { grantCid, settlementDeadline };
     const result = await client.swaps.reconcileSwapRequest(requestId, query).catch((cause: unknown) => {
-      if (isPendingSaved(requestId)) throw cause;
+      if (isCurrent() && isPendingSaved(requestId)) throw cause;
     });
-    if (!isPendingSaved(requestId)) discardRequest(requestId);
+    if (!isCurrent()) return;
+    if (result && result.outcome !== 'pending') saveRequestStatus(reference, result);
+    else if (!isPendingSaved(requestId)) discardRequest(requestId);
     else if (result) saveRequestStatus(reference, result);
   }
 
@@ -214,7 +221,7 @@ export function useSwapRequest(client: DexClient, poolId: string) {
         paused = true;
         return;
       }
-      await reconcileRequest(checkedReference).catch(() => undefined);
+      await reconcileRequest(checkedReference, () => !stopped).catch(() => undefined);
       if (!stopped) scheduleCheck();
     };
     const resume = () => {
@@ -238,7 +245,8 @@ export function useSwapRequest(client: DexClient, poolId: string) {
   return {
     status,
     pending: action.pending,
-    error: action.error ?? lateFailure,
+    /** A failure before the venue reported the swap recorded or expired is stale once it did. */
+    error: status && status.outcome !== 'pending' ? undefined : (action.error ?? lateFailure),
     /** The connected wallet. The venue tells at authorization whether it is the one of the trader's party. */
     wallet: session ? 'snap' : wallet ? 'cip103' : undefined,
     canAuthorize: Boolean(session || wallet) && !status,

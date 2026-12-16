@@ -7,13 +7,7 @@ import {
 } from '@canton-dex/shared';
 import { listHoldingTotals, sumHoldings, type HoldingRecord } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
-import {
-  listActiveContracts,
-  createExerciseCommand,
-  createLedgerForCaller,
-  createSdkForCaller,
-  type Contract,
-} from '../canton/ledger.js';
+import { listActiveContracts, createExerciseCommand, createLedgerForCaller, type Contract } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { findPartyReader } from '../iam/ledger-user.js';
 import { ledgerApiUrl } from '../platform/config.js';
@@ -168,7 +162,7 @@ export const faucetLedger = {
 
   /** Totals the holdings the party owns, of any CIP-0112 registry, read with the trader's own rights. */
   async listBalances(trader: Caller, party: string): Promise<Balance[]> {
-    return listHoldingTotals(await createSdkForCaller(ledgerApiUrl, trader.accessToken), party);
+    return listHoldingTotals(createLedgerForCaller(ledgerApiUrl, trader.accessToken), party);
   },
 
   /**
@@ -178,8 +172,8 @@ export const faucetLedger = {
    * them, and keeps this party's; holdings of other registries are then not included, and the result is
    * null when the venue has no faucet.
    *
-   * The SDK's holding list is not used for the DVV's read: for a reader that is not the owner it stops at
-   * the participant's list limit without saying so, and its paged variant returns only the reader's own.
+   * Neither read uses the SDK's holding list: it asks for the whole snapshot in one response, which the
+   * participant caps, and its paged variant returns only the reader's own holdings.
    */
   async listLinkedBalances(trader: Caller, party: string): Promise<Balance[] | null> {
     if (await findPartyReader(trader, party)) return faucetLedger.listBalances(trader, party);

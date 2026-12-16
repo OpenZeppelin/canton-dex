@@ -7,7 +7,7 @@ import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { venueSynchronizerId as synchronizerId } from '../../venue-fixture.js';
 import { faucetTemplates } from '../../faucet-fixture.js';
-import { createActAs, createContract } from '../../ledger-fixture.js';
+import { createActAs, createContract, createFakeLedger } from '../../ledger-fixture.js';
 import { createRegistration, createWalletKey } from '../../topology-fixture.js';
 
 const OPERATOR = 'operator::1220';
@@ -338,71 +338,96 @@ describe('claiming as the trader', () => {
 });
 
 describe('reading balances', () => {
+  const createView = (id: string, amount: string, changes: object = {}) => ({
+    account: { owner: TRADER, provider: null, id: '' },
+    instrumentId: { admin: DVV, id },
+    amount,
+    lock: null,
+    meta: { values: {} },
+    ...changes,
+  });
   /** A holding its registry admin and owner signed, as the registry creates them, unless `signatories` says otherwise. */
   const createHolding = (id: string, amount: string, changes: object = {}, signatories?: string[]) => {
-    const view = {
-      account: { owner: TRADER, provider: null, id: '' },
-      instrumentId: { admin: DVV, id },
-      amount,
-      lock: null,
-      ...changes,
+    const view = createView(id, amount, changes);
+    const createdEvent = {
+      contractId: `holding-${id}-${amount}`,
+      createdAt: '2026-01-01T00:00:00Z',
+      signatories: signatories ?? [view.instrumentId.admin, view.account.owner],
+      interfaceViews: [{ viewStatus: { code: 0 }, viewValue: view }],
     };
-    return {
-      activeContract: {
-        createdEvent: {
-          createdAt: '2026-01-01T00:00:00Z',
-          signatories: signatories ?? [view.instrumentId.admin, view.account.owner],
-        },
-      },
-      interfaceViewValue: view,
-    };
+    return { contractEntry: { JsActiveContract: { createdEvent } } };
   };
-  /** Stubs the Wallet SDK that is created with the trader's token. */
-  function mockTraderSdk(holdings: object[]) {
-    const list = vi.fn().mockResolvedValue(holdings);
-    const sdk = { token: { v2: { utxos: { list } } } } as unknown as ledgerModule.CallerSdk;
-    return { list, forCaller: vi.spyOn(ledgerModule, 'createSdkForCaller').mockResolvedValue(sdk) };
+  /**
+   * Stubs the Ledger API that is opened with the trader's token: ledger end 7, the trader's user rights, and the
+   * party's holdings in these pages.
+   */
+  function mockTraderHoldings(pages: object[][], rights: object[] = []) {
+    const { api, transport } = createFakeLedger({
+      'GET /v2/state/ledger-end': { offset: 7 },
+      'GET /v2/users/{user-id}/rights': { rights },
+      'POST /v2/state/active-contracts-page': ({ body }: { body: { pageToken?: string } }) => {
+        const index = Number(body.pageToken ?? 0);
+        const nextPageToken = index + 1 < pages.length ? { nextPageToken: String(index + 1) } : {};
+        return { activeAtOffset: 7, activeContracts: pages[index] ?? [], ...nextPageToken };
+      },
+    });
+    const forCaller = vi.spyOn(ledgerModule, 'createLedgerForCaller').mockReturnValue(api);
+    const readPages = () => transport.post.mock.calls.filter(([path]) => path === '/v2/state/active-contracts-page');
+    return { forCaller, readPages };
   }
 
   it('totals the party’s holdings per instrument, with unexpired locks apart', async () => {
-    const sdk = mockTraderSdk([
-      createHolding('BASE', '1000.0000000000'),
-      createHolding('BASE', '0.5000000000'),
-      createHolding('BASE', '99.0000000000', { lock: { holders: [DVV] } }),
-      createHolding('BASE', '20.0000000000', { lock: { holders: [DVV], expiresAt: '2999-01-01T00:00:00Z' } }),
-      createHolding('QUOTE', '7.0000000000'),
-      createHolding('QUOTE', '3.0000000000', { lock: { holders: [DVV], expiresAt: '2026-01-02T00:00:00Z' } }),
-      createHolding('BASE', '5.0000000000', { instrumentId: { admin: 'other::1220', id: 'BASE' } }),
-      createHolding('QUOTE', '900.0000000000', { account: { owner: 'someone::1220', provider: null, id: '' } }),
-      // A contract someone other than the registry created: its view names the DVV, its signatures do not.
-      createHolding('BASE', '77.0000000000', {}, [TRADER]),
+    const ledger = mockTraderHoldings([
+      [
+        createHolding('BASE', '1000.0000000000'),
+        createHolding('BASE', '0.5000000000'),
+        createHolding('BASE', '99.0000000000', { lock: { holders: [DVV] } }),
+        createHolding('BASE', '20.0000000000', { lock: { holders: [DVV], expiresAt: '2999-01-01T00:00:00Z' } }),
+        createHolding('QUOTE', '7.0000000000'),
+      ],
+      [
+        createHolding('QUOTE', '3.0000000000', { lock: { holders: [DVV], expiresAt: '2026-01-02T00:00:00Z' } }),
+        createHolding('BASE', '5.0000000000', { instrumentId: { admin: 'other::1220', id: 'BASE' } }),
+        createHolding('QUOTE', '900.0000000000', { account: { owner: 'someone::1220', provider: null, id: '' } }),
+        // A contract someone other than the registry created: its view names the DVV, its signatures do not.
+        createHolding('BASE', '77.0000000000', {}, [TRADER]),
+      ],
     ]);
     expect(await faucetLedger.listBalances(trader, TRADER)).toEqual([
       { admin: DVV, instrumentId: 'BASE', available: '1000.5', locked: '119' },
       { admin: DVV, instrumentId: 'QUOTE', available: '10', locked: '0' },
       { admin: 'other::1220', instrumentId: 'BASE', available: '5', locked: '0' },
     ]);
-    expect(sdk.forCaller).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'trader-token');
-    expect(sdk.list).toHaveBeenCalledExactlyOnceWith({ partyId: TRADER, includeLocked: true });
+    expect(ledger.forCaller).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'trader-token');
+    expect(ledger.readPages()).toMatchObject([
+      [expect.any(String), { body: { activeAtOffset: 7 } }],
+      [expect.any(String), { body: { activeAtOffset: 7, pageToken: '1' } }],
+    ]);
+  });
+
+  it('totals more holdings than the participant answers in one list', async () => {
+    const many = Array.from({ length: 250 }, (_, index) => createHolding('BASE', `${String(index + 1)}.0000000000`));
+    mockTraderHoldings([many.slice(0, 200), many.slice(200)]);
+    expect(await faucetLedger.listBalances(trader, TRADER)).toEqual([
+      { admin: DVV, instrumentId: 'BASE', available: '31375', locked: '0' },
+    ]);
   });
 
   it('answers an empty list for a party without holdings', async () => {
-    mockTraderSdk([]);
+    mockTraderHoldings([[]]);
     expect(await faucetLedger.listBalances(trader, TRADER)).toEqual([]);
   });
 
   it('totals a wallet-linked party’s holdings from the registry holdings the DVV signs', async () => {
-    const sdk = mockTraderSdk([]);
     const createRegistryHolding = (id: string, amount: string, changes: object = {}) => {
-      const { interfaceViewValue, activeContract } = createHolding(id, amount, changes);
-      return createContract(
-        faucetTemplates.holding.id,
-        `holding-${id}-${amount}`,
-        { holding: interfaceViewValue },
-        activeContract.createdEvent.signatories,
-      );
+      const view = createView(id, amount, changes);
+      return createContract(faucetTemplates.holding.id, `holding-${id}-${amount}`, { holding: view }, [
+        view.instrumentId.admin,
+        view.account.owner,
+      ]);
     };
     const read = mockVenue();
+    const ledger = mockTraderHoldings([[createHolding('BASE', '4.0000000000')]]);
     read.mockResolvedValue([
       createRegistryHolding('BASE', '1000.0000000000'),
       createRegistryHolding('BASE', '20.0000000000', { lock: { holders: [DVV], expiresAt: '2999-01-01T00:00:00Z' } }),
@@ -416,17 +441,20 @@ describe('reading balances', () => {
       { admin: DVV, instrumentId: 'QUOTE', available: '3', locked: '0' },
     ]);
     expect(read).toHaveBeenCalledExactlyOnceWith(DVV, [faucetTemplates.holding]);
-    expect(sdk.forCaller).not.toHaveBeenCalled();
+    expect(ledger.readPages()).toEqual([]);
   });
 
-  it('reads a linked party’s holdings as that party when the DEX login is its wallet’s user', async () => {
-    const sdk = mockTraderSdk([createHolding('BASE', '4.0000000000')]);
+  it('reads a linked party’s holdings as that party, page by page, when the DEX login is its wallet’s user', async () => {
     const read = mockVenue();
-    mockPartyReader();
+    const ledger = mockTraderHoldings(
+      [[createHolding('BASE', '4.0000000000')], [createHolding('QUOTE', '2.0000000000')]],
+      [createActAs(TRADER)],
+    );
     expect(await faucetLedger.listLinkedBalances(trader, TRADER)).toEqual([
       { admin: DVV, instrumentId: 'BASE', available: '4', locked: '0' },
+      { admin: DVV, instrumentId: 'QUOTE', available: '2', locked: '0' },
     ]);
-    expect(sdk.list).toHaveBeenCalledExactlyOnceWith({ partyId: TRADER, includeLocked: true });
+    expect(ledger.readPages()).toHaveLength(2);
     expect(read).not.toHaveBeenCalled();
   });
 

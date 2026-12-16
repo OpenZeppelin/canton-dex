@@ -85,13 +85,13 @@ describe.skipIf(!hasDatabase)('background deposit recording', () => {
     expect((await loadRequest(unreadableId)).confirmation).toEqual(recorded);
   });
 
-  it('backs off a check that keeps failing and resets it once a check runs', async () => {
+  it('backs off a check that keeps failing up to half a minute and resets it once a check runs', async () => {
     const { preparation } = await prepareLinkedDeposit();
     ledger.isRecordTimePast.mockResolvedValue(false);
     ledger.findDepositAllocations.mockRejectedValue(new Error('Participant unavailable'));
 
     const checks = [];
-    for (let check = 0; check < 3; check++) {
+    for (let check = 0; check < 4; check++) {
       await makeDue(preparation.requestId);
       await record();
       checks.push(await loadRecordCheck(preparation.requestId));
@@ -100,12 +100,13 @@ describe.skipIf(!hasDatabase)('background deposit recording', () => {
       { failures: 1, retrySeconds: 5 },
       { failures: 2, retrySeconds: 10 },
       { failures: 3, retrySeconds: 20 },
+      { failures: 4, retrySeconds: 30 },
     ]);
     await makeDue(preparation.requestId);
     ledger.findDepositAllocations.mockResolvedValueOnce(undefined);
     await record();
     expect(await loadRecordCheck(preparation.requestId)).toEqual({ failures: 0, retrySeconds: 5 });
-    expect(onError).toHaveBeenCalledTimes(3);
+    expect(onError).toHaveBeenCalledTimes(4);
   });
 
   it('retires an unsigned deposit only after a synchronizer checkpoint and a scan without allocations', async () => {
