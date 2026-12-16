@@ -238,7 +238,8 @@ export function useSwapRequest(client: DexClient, poolId: string) {
   return {
     status,
     pending: action.pending,
-    error: action.error ?? lateFailure,
+    /** A failure before the venue reported the swap recorded or expired is stale once it did. */
+    error: status && status.outcome !== 'pending' ? undefined : (action.error ?? lateFailure),
     /** The connected wallet. The venue tells at authorization whether it is the one of the trader's party. */
     wallet: session ? 'snap' : wallet ? 'cip103' : undefined,
     canAuthorize: Boolean(session || wallet) && !status,

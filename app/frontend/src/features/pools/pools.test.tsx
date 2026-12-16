@@ -1577,6 +1577,27 @@ it.each([
   expect(sessionStorage.length).toBe(0);
 });
 
+it('clears the error of a lost Snap submit once the automatic check finds the swap recorded', async () => {
+  const { client, review } = await reviewSnapSwap();
+  const failure = new DexClientError('network', 'The venue is unreachable.');
+  client.swaps.submitSnapSwap.mockRejectedValueOnce(failure);
+  client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('confirmed'));
+  vi.useFakeTimers({
+    toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'],
+    now: Date.now(),
+    shouldAdvanceTime: true,
+  });
+  fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
+  await screen.findByText(failure.message);
+  expect(client.swaps.reconcileSwapRequest).not.toHaveBeenCalled();
+
+  await act(() => vi.advanceTimersByTimeAsync(2_100));
+  await screen.findByText(confirmedSwapText);
+  expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  expect(screen.queryByText(failure.message)).toBeNull();
+  expect(screen.queryByText('Swap request failed')).toBeNull();
+});
+
 it.each([
   ['confirmed', confirmedSwapText, 0],
   ['pending', 'Waiting for Canton to record your swap.', 1],
