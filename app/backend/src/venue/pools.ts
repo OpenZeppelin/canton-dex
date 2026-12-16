@@ -125,7 +125,7 @@ export const loadSynchronizerId = createCachedLoader(async () => {
 });
 
 /** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
-export async function loadVenueDvv(operator: string): Promise<string | null> {
+export async function loadVenueDvv(operator: string, forSubmission = false): Promise<string | null> {
   const rights = await listServiceUserRights(operatorLedger);
   if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === operator)) return null;
   const readers = rights
@@ -134,6 +134,13 @@ export async function loadVenueDvv(operator: string): Promise<string | null> {
   const [dvv] = readers;
   if (!dvv || readers.length !== 1)
     throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+  if (
+    forSubmission &&
+    rights.some(
+      ({ kind }) => kind && ('CanActAsAnyParty' in kind || ('CanActAs' in kind && kind.CanActAs.value.party === dvv)),
+    )
+  )
+    throw new AccessDenied();
   return dvv;
 }
 

@@ -244,6 +244,17 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
   }
   const depositRoute = '/v1/deposit-requests';
   const proposalRoute = '/v1/admin/pool-proposals';
+  const sendProposalTerms =
+    (action: 'review' | 'authorization') => (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
+      verifyResponse(
+        send<LiquidityRequestPath>(`${proposalRoute}/${encodePathSegment(requestId)}/${action}`, options, {
+          method: action === 'authorization' ? 'PUT' : 'POST',
+          body: terms,
+        }),
+        { requestId: requestId.toLowerCase() },
+        undefined,
+        'The venue returned another pool proposal.',
+      );
   const hasValidDeadline = ({ settlementDeadline }: Pick<PoolProposalTerms, 'settlementDeadline'>) =>
     Number.isFinite(Date.parse(settlementDeadline));
   const swapRoute = '/v1/swap-requests';
@@ -416,15 +427,8 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
           throw new DexClientError('response', 'The venue returned invalid pool settings.');
         return result;
       },
-      reviewPoolProposal: (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
-        verifyResponse(
-          send<LiquidityRequestPath>(`${proposalRoute}/${encodePathSegment(requestId)}/review`, options, {
-            body: terms,
-          }),
-          { requestId: requestId.toLowerCase() },
-          undefined,
-          'The venue returned another pool proposal.',
-        ),
+      reviewPoolProposal: sendProposalTerms('review'),
+      authorizePoolProposal: sendProposalTerms('authorization'),
       listPoolProposals: async (options?: RequestOptions) => {
         const result = await send<unknown>(proposalRoute, options);
         if (!Value.Check(Type.Array(PoolProposal), result) || !result.every(hasValidDeadline))

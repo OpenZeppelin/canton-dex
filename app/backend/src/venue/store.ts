@@ -1,6 +1,47 @@
-import type { PoolPause, PoolProposal } from '@canton-dex/shared';
-import { sql } from 'kysely';
-import type { Db } from '../platform/database.js';
+import type { PoolPause, PoolProposal, PoolProposalTerms } from '@canton-dex/shared';
+import { sql, type NotNull, type Transaction, type Updateable } from 'kysely';
+import type { Database, Db, PoolProposalCommand } from '../platform/database.js';
+import { HttpError } from '../platform/errors.js';
+import { toPoolPairKey } from './helpers.js';
+
+/** Serialize the pair check and reservation for this DVV. The caller submits only after commit. */
+export async function findSeedReservation(db: Transaction<Database>, requestId: string, dvv: string) {
+  await sql`select pg_advisory_xact_lock(hashtext(current_schema()), hashtext(${dvv}))`.execute(db);
+  return db.selectFrom('pool_proposals').selectAll().where('request_id', '=', requestId).executeTakeFirst();
+}
+
+export async function saveSeedAuthorization(
+  db: Transaction<Database>,
+  requestId: string,
+  accountId: string,
+  terms: PoolProposalTerms,
+  userId: string,
+  command: PoolProposalCommand,
+) {
+  const inserted = await db
+    .insertInto('pool_proposals')
+    .values({
+      request_id: requestId,
+      operator_account_id: accountId,
+      terms: JSON.stringify(terms),
+      pair: toPoolPairKey(terms.base, terms.quote),
+      ledger_user_id: userId,
+      seed_command: JSON.stringify(command),
+    })
+    .onConflict((oc) => oc.doNothing())
+    .returning('request_id')
+    .executeTakeFirst();
+  if (!inserted) throw new HttpError(409, 'The pool ID or pair is already reserved');
+}
+
+export async function saveProposalProgress(db: Db, requestId: string, changes: Updateable<Database['pool_proposals']>) {
+  await db
+    .updateTable('pool_proposals')
+    .set(changes)
+    .where('request_id', '=', requestId)
+    .returning('request_id')
+    .executeTakeFirstOrThrow();
+}
 
 export async function listOperatorProposals(
   db: Db,
@@ -12,8 +53,10 @@ export async function listOperatorProposals(
     .selectFrom('pool_proposals')
     .select(['request_id', 'terms', 'status'])
     .where('operator_account_id', '=', accountId)
+    .where('status', 'is not', null)
     .where(sql<boolean>`terms->>'operator' = ${operator} and terms->>'dvv' = ${dvv}`)
     .orderBy(sql`terms->>'settlementDeadline'`, 'desc')
+    .$narrowType<{ status: NotNull }>()
     .execute();
   return rows.map(({ request_id, terms, status }) => ({ ...terms, requestId: request_id, status }));
 }

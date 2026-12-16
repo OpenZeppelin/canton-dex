@@ -17,10 +17,11 @@ export interface HoldingRecord {
 }
 
 /** Lists holdings visible to this authorized reader, preserving contract IDs for allocation. */
-export async function listHoldingContracts(api: LedgerApi, reader: string) {
+export async function listHoldingContracts(api: LedgerApi, reader: string, signedBy?: string) {
   const eventFormat = EventFilterBySetup({ partyId: reader, interfaceIds: [HOLDING_INTERFACE_ID_V2], verbose: true });
   const events = await listActiveEvents(api, await api.loadLedgerEnd(), eventFormat);
-  return events.flatMap(({ contractId, createdAt, interfaceViews }) => {
+  return events.flatMap(({ contractId, createdAt, interfaceViews, signatories }) => {
+    if (signedBy && !signatories.includes(signedBy)) return [];
     const [view] = interfaceViews ?? [];
     if (!view?.viewValue || view.viewStatus.code !== 0) return [];
     const holding = HoldingV2.HoldingView.decoder.run(view.viewValue);

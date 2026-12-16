@@ -66,10 +66,10 @@ export interface LiquidityRequestTerms {
 }
 
 /** The allocation reference `Lib.Liquidity` gives a request's legs, which starts with the request kind. */
-export type SettlementId<K extends LiquidityRequestKind = LiquidityRequestKind> = `${K}:${string}`;
+export type SettlementId<K extends LiquidityRequestKind | 'seed' = LiquidityRequestKind> = `${K}:${string}`;
 
 /** The settlement ID of the terms: the request ID, each amount in units of 10^-10 and the deadline in microseconds. */
-export function toSettlementId<K extends LiquidityRequestKind>(
+export function toSettlementId<K extends LiquidityRequestKind | 'seed'>(
   kind: K,
   terms: LiquidityRequestTerms,
   amounts: readonly string[],

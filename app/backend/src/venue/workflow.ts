@@ -1,10 +1,21 @@
-import { getPoolProposalError, type PoolProposalTerms } from '@canton-dex/shared';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { getPoolProposalError, isSameAmount, type PoolProposalTerms } from '@canton-dex/shared';
+import { toLedgerRejection } from '../canton/helpers.js';
+import { scanHistory } from '../canton/history.js';
+import type { Command } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
-import type { Db } from '../platform/database.js';
+import type { Db, PoolProposalCommand } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import { minDeadlineMs } from './helpers.js';
 import type { OperatorPools, TraderPools } from './pools.js';
-import { listOperatorProposals, savePoolPause } from './store.js';
+import {
+  findSeedReservation,
+  listOperatorProposals,
+  savePoolPause,
+  saveProposalProgress,
+  saveSeedAuthorization,
+} from './store.js';
 
 export interface PoolQueries {
   loadOperatorPools: OperatorPools;
@@ -13,11 +24,11 @@ export interface PoolQueries {
 
 export type VenueServices = PoolQueries & { readonly db: Db };
 
-async function requireProposalOperator(db: Db, caller: Caller) {
+async function requireProposalOperator(db: Db, caller: Caller, terms?: PoolProposalTerms, forSubmission = false) {
   const { requireOperatorParty, loadVenueDvv } = await import('./pools.js');
   const operator = await requireOperatorParty(db, caller);
-  const dvv = await loadVenueDvv(operator);
-  if (!dvv) throw new AccessDenied();
+  const dvv = await loadVenueDvv(operator, forSubmission);
+  if (!dvv || (terms && (terms.operator !== operator || terms.dvv !== dvv))) throw new AccessDenied();
   return { operator, dvv, ledger: await import('./proposal-ledger.js') };
 }
 
@@ -33,8 +44,17 @@ export async function listPoolProposals(db: Db, caller: Caller) {
 }
 
 export async function reviewPoolProposal(db: Db, caller: Caller, requestId: string, terms: PoolProposalTerms) {
-  const { operator, dvv, ledger } = await requireProposalOperator(db, caller);
-  if (terms.operator !== operator || terms.dvv !== dvv) throw new AccessDenied();
+  const context = await requireProposalOperator(db, caller, terms);
+  return verifyProposalTerms(context, requestId, terms);
+}
+
+const isReviewClosed = (deadlineMs: number) => deadlineMs - Date.now() <= minDeadlineMs;
+
+async function verifyProposalTerms(
+  { operator, dvv, ledger }: Awaited<ReturnType<typeof requireProposalOperator>>,
+  requestId: string,
+  terms: PoolProposalTerms,
+) {
   const venue = await ledger.loadProposalVenue(operator, dvv);
   const { factoryCid, registryCid, settlementDeadline } = venue.options;
   if (terms.factoryCid !== factoryCid || terms.registryCid !== registryCid)
@@ -48,9 +68,97 @@ export async function reviewPoolProposal(db: Db, caller: Caller, requestId: stri
     !Number.isFinite(deadline) ||
     new Date(deadline).toISOString() !== terms.settlementDeadline ||
     deadline > Date.parse(settlementDeadline) ||
-    deadline - Date.now() <= minDeadlineMs
+    isReviewClosed(deadline)
   )
     throw new HttpError(409, 'The deadline is outside the review window. Review the pair again.');
+  return { requestId: id };
+}
+
+const createPendingError = (cause?: unknown) =>
+  new HttpError(503, 'The pool proposal is awaiting ledger verification', undefined, { cause });
+const createRejection = (cause?: unknown) =>
+  new HttpError(409, 'The pool proposal request was rejected', undefined, { cause });
+
+function isSameProposal(left: PoolProposalTerms, right: PoolProposalTerms) {
+  const { base, quote, ...settings } = left;
+  const { base: otherBase, quote: otherQuote, ...otherSettings } = right;
+  const isSameToken = (a: typeof base, b: typeof base) =>
+    isSameAmount(a.amount, b.amount) && isDeepStrictEqual({ ...a, amount: b.amount }, b);
+  return isSameToken(base, otherBase) && isSameToken(quote, otherQuote) && isDeepStrictEqual(settings, otherSettings);
+}
+
+export async function authorizePoolProposal(db: Db, caller: Caller, requestId: string, terms: PoolProposalTerms) {
+  const id = requestId.toLowerCase();
+  const { operatorLedger } = await import('./pools.js');
+  const seed = await import('./seed.js');
+  const loadCommand = async () => ({ commandId: randomUUID(), beginOffset: await operatorLedger.loadLedgerEnd() });
+  const authorized = await db.transaction().execute(async (tx) => {
+    const previous = await findSeedReservation(tx, id, terms.dvv);
+    const context = await requireProposalOperator(tx, caller, terms, true);
+    const userId = operatorLedger.identity.userId;
+    if (previous) {
+      if (previous.operator_account_id !== caller.account.id) throw new AccessDenied();
+      if (previous.ledger_user_id !== userId || !isSameProposal(previous.terms, terms))
+        throw new HttpError(409, 'The request ID belongs to another proposal');
+      if (previous.command_rejected) throw createRejection();
+      if (!previous.proposal_cid) throw createPendingError();
+      return { outcome: 'published' } as const;
+    }
+    await verifyProposalTerms(context, id, terms);
+    const funding = await seed.prepareSeed(id, terms);
+    const command = await loadCommand();
+    await saveSeedAuthorization(tx, id, caller.account.id, terms, userId, command);
+    return { outcome: 'reserved', funding, command } as const;
+  });
+  if (authorized.outcome === 'published') return { requestId: id };
+
+  async function submitCommands({ commandId, beginOffset }: PoolProposalCommand, commands: readonly Command[]) {
+    if (isReviewClosed(Date.parse(terms.settlementDeadline))) {
+      await saveProposalProgress(db, id, { command_rejected: true });
+      throw new HttpError(409, 'The review window closed before submission');
+    }
+    const submitted = await operatorLedger
+      .submit([terms.operator], [terms.dvv], commands, { commandId, deduplicationOffset: beginOffset })
+      .catch(async (cause: unknown) => {
+        if (!toLedgerRejection(cause)) throw createPendingError(cause);
+        await saveProposalProgress(db, id, { command_rejected: true });
+        throw createRejection(cause);
+      });
+    if (submitted.commandId !== commandId) throw createPendingError();
+    const history = await scanHistory(
+      operatorLedger,
+      beginOffset,
+      () => ({ scope: 'parties', parties: [terms.operator] }),
+      [],
+      (tx) => (tx.commandId === commandId && tx.updateId === submitted.updateId ? tx : undefined),
+    ).catch((cause: unknown) => {
+      throw createPendingError(cause);
+    });
+    if (history.outcome !== 'found') throw createPendingError();
+    return history.result;
+  }
+
+  const funded = await submitCommands(authorized.command, authorized.funding);
+  const { baseAllocation, quoteAllocation, outcome } = seed.getSeedAllocations(funded, terms);
+  await saveProposalProgress(db, id, {
+    base_allocation_cid: baseAllocation,
+    quote_allocation_cid: quoteAllocation,
+    command_rejected: outcome === 'rejected',
+  });
+  if (outcome === 'rejected') throw new HttpError(409, 'The token registry rejected the seed');
+  if (outcome !== 'funded') throw createPendingError();
+
+  const allocations = { baseAllocation, quoteAllocation };
+  await seed.verifySeedAllocations(id, terms, allocations);
+  const context = await requireProposalOperator(db, caller, terms, true);
+  await verifyProposalTerms(context, id, terms);
+  const proposal = await seed.prepareProposal(id, terms, allocations);
+  const proposalCommand = await loadCommand();
+  await saveProposalProgress(db, id, { proposal_command: JSON.stringify(proposalCommand) });
+  const proposed = await submitCommands(proposalCommand, [proposal]);
+  const cid = await seed.findProposalCid(proposed, terms);
+  if (!cid) throw createPendingError();
+  await saveProposalProgress(db, id, { proposal_cid: cid, status: 'PENDING' });
   return { requestId: id };
 }
 

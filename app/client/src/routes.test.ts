@@ -97,17 +97,20 @@ describe('pool proposals', () => {
     await expect(client.admin[method]()).rejects.toMatchObject({ kind: 'response' });
   });
 
-  it('loads options, reviews terms and lists pending proposals', async () => {
+  it('loads options, reviews and authorizes the same terms, then lists pending proposals', async () => {
     const proposals = [{ ...terms, requestId, status: 'PENDING' }];
     const { client, calls } = createClientAnswering(({ url }) =>
       createJsonResponse(200, url === route ? proposals : url.endsWith('/options') ? options : { requestId }),
     );
     await expect(client.admin.loadPoolProposalOptions()).resolves.toEqual(options);
-    await expect(client.admin.reviewPoolProposal(requestId.toUpperCase(), terms)).resolves.toEqual({ requestId });
+    const review = await client.admin.reviewPoolProposal(requestId.toUpperCase(), terms);
+    expect(review).toEqual({ requestId });
+    await expect(client.admin.authorizePoolProposal(review.requestId, terms)).resolves.toEqual({ requestId });
     await expect(client.admin.listPoolProposals()).resolves.toEqual(proposals);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ['GET', route + '/options', undefined],
       ['POST', route + '/' + requestId.toUpperCase() + '/review', JSON.stringify(terms)],
+      ['PUT', route + '/' + requestId + '/authorization', JSON.stringify(terms)],
       ['GET', route, undefined],
     ]);
   });
@@ -118,6 +121,7 @@ describe('pool proposals', () => {
   ] as const)('rejects %s', async (_label, body, status, kind) => {
     const { client } = createClientWith(body, status);
     await expect(client.admin.reviewPoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
+    await expect(client.admin.authorizePoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
   });
 });
 
