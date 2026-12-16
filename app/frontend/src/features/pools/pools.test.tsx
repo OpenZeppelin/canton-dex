@@ -1750,6 +1750,39 @@ it('resumes a pending swap after the deadline and checks it, waiting longer each
   expect(sessionStorage.length).toBe(0);
 });
 
+it('shows the swap recorded when a check from an earlier visit to the pool answers first', async () => {
+  sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  type Status = Awaited<ReturnType<typeof client.swaps.reconcileSwapRequest>>;
+  const earlier = Promise.withResolvers<Status>();
+  const later = Promise.withResolvers<Status>();
+  client.swaps.reconcileSwapRequest.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(later.promise);
+  renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await waitFor(() => {
+    expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await waitFor(() => {
+    expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
+  });
+
+  const confirmed = { outcome: 'confirmed', requestId: pendingSwapIntent.requestId } as const;
+  await act(async () => {
+    earlier.resolve(confirmed);
+    await earlier.promise;
+  });
+  await act(async () => {
+    later.resolve(confirmed);
+    await later.promise;
+  });
+  expect(await screen.findByText(confirmedSwapText)).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Review swap' })).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+});
+
 it('starts checking a pending swap only once the wallet answered the approval', async () => {
   const { client, approve, review } = await reviewAuthorizableSwap();
   const approval = Promise.withResolvers<undefined>();
