@@ -99,6 +99,9 @@ export function calculateDepositQuote(input: DepositQuoteInput, state: QuotableP
   if (enteredAmount % enteredStep !== 0n || shares === 0n) return { outcome: 'invalid-amount' };
   if (pairedAmount > MAX_DECIMAL_UNITS || (pairedAmount * supply) / pairedReserve > MAX_DECIMAL_UNITS)
     return { outcome: 'invalid-amount' };
+  // Settlement adds the deposit to the reserves and its shares to the supply.
+  const settled = [enteredReserve + enteredAmount, pairedReserve + pairedAmount, supply + shares];
+  if (settled.some((total) => total > MAX_DECIMAL_UNITS)) return { outcome: 'invalid-amount' };
   const amounts = {
     baseAmount: unitsToDecimal(fromBase ? enteredAmount : pairedAmount),
     quoteAmount: unitsToDecimal(fromBase ? pairedAmount : enteredAmount),
