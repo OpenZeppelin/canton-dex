@@ -75,11 +75,13 @@ function mockLedger(archived?: string, grantLookupError?: Error) {
 }
 
 it.each([
-  ['BaseToQuote', '5.86505'],
-  ['QuoteToBase', '0.660278'],
-] as const)('submits one %s swap priced against current reserves', async (direction, amountOut) => {
+  ['BaseToQuote swap priced against current reserves', { direction: 'BaseToQuote' }, '5.86505'],
+  ['QuoteToBase swap priced against current reserves', { direction: 'QuoteToBase' }, '0.660278'],
+  // The pool skips a zero output before the sum of reserve and input, on which it would abort.
+  ['swap that takes a reserve above the largest Decimal with a zero output', { amountIn: '9'.repeat(28) }, '0'],
+] as const)('submits one %s', async (_label, changes, amountOut) => {
   const submit = mockLedger();
-  const signed = { ...terms, direction };
+  const signed = { ...terms, ...changes };
   const revised = { ...request, terms: signed, swapId: toSwapSettlementId(signed) };
   await expect(swapSettlementLedger.submitSettlement({ ...attempt, requests: [revised] })).resolves.toEqual({
     outcome: 'submitted',
