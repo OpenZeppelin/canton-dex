@@ -16,7 +16,6 @@ import { registerVenueRoutes } from '../../../src/venue/route.js';
 import * as venueStore from '../../../src/venue/store.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 import { mockDepositReader } from '../../deposit-fixture.js';
-import { faucetTemplates } from '../../faucet-fixture.js';
 import { createActAs, createContract, createReadAs } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
@@ -378,6 +377,7 @@ it('uses the one synchronizer the venue joined when none is configured, and keep
 
 describe('pool proposals', () => {
   const { delegation, factory, pool, config, proposal } = venueTemplates;
+  const tokenRules = { id: 'registry:TokenRules', query: '#registry:TokenRules' };
   const parties = { dvv: 'dvv', venueOperator: 'operator' };
   const proposalOrigin = { factoryCid: 'factory', venueOperator: parties.venueOperator };
   const base = { admin: 'dvv', id: 'SILVER', decimals: 6, amount: '0.000001' };
@@ -408,7 +408,7 @@ describe('pool proposals', () => {
     const contracts = [
       createContract(delegation.id, 'delegation', parties),
       createContract(factory.id, 'factory', parties),
-      createContract(faucetTemplates.rules.id, 'rules', { config: { admin: 'dvv', maxTTL } }),
+      createContract(tokenRules.id, 'rules', { config: { admin: 'dvv', maxTTL } }),
       ...[base.id, quote.id].flatMap((id) => [
         createContract(pool.id, id, createPoolValue(id)),
         createContract(config.id, `config-${id}`, { ...parties, poolCid: id, factories }),
@@ -416,7 +416,7 @@ describe('pool proposals', () => {
       ...extra,
     ];
     mockDepositReader();
-    vi.spyOn(faucet, 'loadFaucetPackages').mockResolvedValue(faucetTemplates);
+    vi.spyOn(packageManifest, 'loadRegistryPackages').mockResolvedValue({ rules: tokenRules });
     const listContracts = vi.spyOn(catalogue.operatorLedger, 'listContracts').mockResolvedValue(contracts);
     return { contracts, listContracts, maxTTL, factories };
   }
@@ -446,7 +446,7 @@ describe('pool proposals', () => {
       pool,
       config,
       proposal,
-      faucetTemplates.rules,
+      tokenRules,
     ]);
     expect(options.settlementDeadline).toBe('1970-01-01T00:15:00.000Z');
     expect(options.reviewUntilMs).toBe(795_000);
@@ -460,7 +460,7 @@ describe('pool proposals', () => {
   it.each([
     ['delegation', createContract(delegation.id, 'second', parties), 403],
     ['factory', createContract(factory.id, 'second', parties), 409],
-    ['registry', createContract(faucetTemplates.rules.id, 'second', { config: { admin: 'dvv' } }), 409],
+    ['registry', createContract(tokenRules.id, 'second', { config: { admin: 'dvv' } }), 409],
   ] as const)('rejects an ambiguous %s', async (_, contract, status) => {
     mockProposalVenue(contract);
     await expect(loadProposalVenue('operator', 'dvv')).rejects.toMatchObject({ status });
@@ -556,6 +556,7 @@ describe('pool proposals', () => {
 
   const createAmounts = (a: string, b: string) => ({ base: { ...base, amount: a }, quote: { ...quote, amount: b } });
   it.each([
+    ['valid terms without a faucet', {}, 200],
     ['a different operator', { operator: 'other' }, 403],
     ['another DVV', { dvv: 'other' }, 403],
     ['another factory', { factoryCid: 'other' }, 409],
@@ -573,15 +574,18 @@ describe('pool proposals', () => {
     ['an expired deadline', { settlementDeadline: '2000-01-01T00:00:00.000Z' }, 409],
     ['a distant deadline', { settlementDeadline: '2100-01-01T00:00:00.000Z' }, 409],
     ['a listed pair', { quote: { ...quote, id: 'USD' } }, 409],
-  ] as const)('rejects %s', async (_label, change, status) => {
+  ] as const)('reviews %s', async (_label, change, status) => {
     mockProposalVenue();
+    const loadFaucet = vi.spyOn(faucet, 'loadFaucetPackages').mockResolvedValue(null);
     vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue('operator');
     const { app } = await createVenueApp(operator);
     try {
       const response = await app.inject(`${route}/options`);
+      expect(response.statusCode).toBe(200);
       const payload = { ...createProposalTerms(response.json<PoolProposalOptions>()), ...change };
       const result = await app.inject({ method: 'POST', url: `${route}/${randomUUID()}/review`, payload });
       expect(result.statusCode).toBe(status);
+      expect(loadFaucet).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
@@ -629,7 +633,7 @@ describe('pool proposals', () => {
         .insertInto('pool_proposals')
         .values({ ...row, request_id: randomUUID(), operator_account_id: other.id, status: 'REJECTED' })
         .execute();
-      vi.mocked(faucet.loadFaucetPackages).mockResolvedValue(null);
+      vi.mocked(packageManifest.loadRegistryPackages).mockRejectedValue(new Error('Registry unavailable'));
       expect(await listProposals()).toEqual([{ ...terms, requestId, status: 'PENDING' }]);
       await expect(insertProposal(randomUUID())).rejects.toMatchObject({ code: '23505' });
       const update = app.db.updateTable('pool_proposals').where('request_id', '=', requestId);

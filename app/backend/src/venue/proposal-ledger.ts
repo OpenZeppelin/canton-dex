@@ -1,7 +1,6 @@
 import type { PoolInstrument, PoolProposalOptions, PoolProposalTerms } from '@canton-dex/shared';
 import { ledgerTimeToleranceMs, requireObject, requireText, type JsonObject } from '../canton/helpers.js';
 import type { Contract, Template } from '../canton/ledger.js';
-import { loadFaucetPackages } from '../faucet/packages.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import {
   minDeadlineMs,
@@ -11,7 +10,7 @@ import {
   toPoolAccountId,
   toPoolPairKey,
 } from './helpers.js';
-import { loadPackages } from './packages.js';
+import { loadPackages, loadRegistryPackages } from './packages.js';
 import { getFactoryCids, operatorLedger, parseTokenDecimals } from './pools.js';
 
 const reviewWindowMs = 15 * 60_000;
@@ -60,8 +59,7 @@ export async function loadDelegatedContracts(operator: string, dvv: string, temp
 
 /** One snapshot covers even paused pools, other operators' pools and proposals created outside the app. */
 export async function loadProposalVenue(operator: string, dvv: string) {
-  const [templates, registry] = await Promise.all([loadPackages(), loadFaucetPackages()]);
-  if (!registry) throw new HttpError(503, 'No token registry is configured for pool proposals');
+  const [templates, registry] = await Promise.all([loadPackages(), loadRegistryPackages()]);
   const { factory, pool, config, proposal } = templates;
   const { contracts, getVenueContracts } = await loadDelegatedContracts(operator, dvv, [
     factory,
