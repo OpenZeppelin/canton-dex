@@ -115,24 +115,31 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
   const id = requestId.toLowerCase();
   const { operatorLedger } = await import('./pools.js');
   const seed = await import('./seed.js');
-  const authorized = await db.transaction().execute(async (tx) => {
-    const previous = await findSeedReservation(tx, id, terms.dvv);
-    const context = await requireProposalOperator(tx, caller, terms, true);
+  async function reserveSeed() {
+    const context = await requireProposalOperator(db, caller, terms, true);
     const userId = operatorLedger.identity.userId;
-    if (previous) {
-      if (previous.operator_account_id !== caller.account.id) throw new AccessDenied();
-      if (previous.ledger_user_id !== userId || !isSameProposal(previous.terms, terms))
-        throw new HttpError(409, 'The request ID belongs to another proposal');
-      if (previous.command_rejected) throw createRejection();
-      if (!previous.proposal_cid) throw createPendingError();
-      return { outcome: 'published' } as const;
+    let previous = await findSeedReservation(db, id);
+    if (!previous) {
+      try {
+        await verifyProposalTerms(context, id, terms);
+        const funding = await seed.prepareSeed(id, terms);
+        const command = await loadProposalCommand(operatorLedger);
+        await saveSeedAuthorization(db, id, caller.account.id, terms, userId, command);
+        return { outcome: 'reserved', funding, command } as const;
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status !== 409) throw error;
+        previous = await findSeedReservation(db, id);
+        if (!previous) throw error;
+      }
     }
-    await verifyProposalTerms(context, id, terms);
-    const funding = await seed.prepareSeed(id, terms);
-    const command = await loadProposalCommand(operatorLedger);
-    await saveSeedAuthorization(tx, id, caller.account.id, terms, userId, command);
-    return { outcome: 'reserved', funding, command } as const;
-  });
+    if (previous.operator_account_id !== caller.account.id) throw new AccessDenied();
+    if (previous.ledger_user_id !== userId || !isSameProposal(previous.terms, terms))
+      throw new HttpError(409, 'The request ID belongs to another proposal');
+    if (previous.command_rejected) throw createRejection();
+    if (!previous.proposal_cid) throw createPendingError();
+    return { outcome: 'published' } as const;
+  }
+  const authorized = await reserveSeed();
   if (authorized.outcome === 'published') return { requestId: id };
 
   async function submitCommands({ commandId, beginOffset }: PoolProposalCommand, commands: readonly Command[]) {
