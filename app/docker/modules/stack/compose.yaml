@@ -56,6 +56,7 @@ services:
       DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
       DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
       DEX_CONTRACT_DAR: ${DEX_CONTRACT_DAR}
+      DEX_RESERVE_INSTRUMENTS_FILE: /app/reserve-instruments.json
       DEX_SYNCHRONIZER_ID: ${DEX_SYNCHRONIZER_ID:-}
       DEX_REGISTRY_FACTORY_DISCLOSURES: ${DEX_REGISTRY_FACTORY_DISCLOSURES:-}
       DEX_FAUCET_DAR: ${DEX_FAUCET_DAR:-}
@@ -63,6 +64,7 @@ services:
     volumes:
       - ./backend/src:/app/backend/src:ro
       - ./backend/tsconfig.json:/app/backend/tsconfig.json:ro
+      - ${DEX_RESERVE_INSTRUMENTS_FILE}:/app/reserve-instruments.json:ro
       - contract-dars:/app/build/dars:ro
       - demo-dars:/app/build/demo-dars:ro
     ports:

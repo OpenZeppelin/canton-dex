@@ -1,17 +1,15 @@
 import type { PoolPause, PoolProposal, PoolProposalTerms, SeedRecovery } from '@canton-dex/shared';
-import { sql, type NotNull, type Selectable, type Transaction, type Updateable } from 'kysely';
+import { sql, type NotNull, type Selectable, type Updateable } from 'kysely';
 import type { Database, Db, PoolAcceptanceCommand, PoolCreation, PoolProposalCommand } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import { toPoolPairKey } from './helpers.js';
 
-/** Serialize the pair check and reservation for this DVV. The caller submits only after commit. */
-export async function findSeedReservation(db: Transaction<Database>, requestId: string, dvv: string) {
-  await sql`select pg_advisory_xact_lock(hashtext(current_schema()), hashtext(${dvv}))`.execute(db);
+export async function findSeedReservation(db: Db, requestId: string) {
   return db.selectFrom('pool_proposals').selectAll().where('request_id', '=', requestId).executeTakeFirst();
 }
 
 export async function saveSeedAuthorization(
-  db: Transaction<Database>,
+  db: Db,
   requestId: string,
   accountId: string,
   terms: PoolProposalTerms,

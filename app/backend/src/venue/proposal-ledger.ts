@@ -1,7 +1,7 @@
 import type { PoolInstrument, PoolProposalOptions, PoolProposalTerms } from '@canton-dex/shared';
 import { ledgerTimeToleranceMs, requireObject, requireText, type JsonObject } from '../canton/helpers.js';
 import { listActiveContracts, type Contract, type Ledger, type Template } from '../canton/ledger.js';
-import { loadFaucetPackages } from '../faucet/packages.js';
+import { reserveInstruments } from '../platform/config.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import {
   minDeadlineMs,
@@ -11,7 +11,7 @@ import {
   toPoolAccountId,
   toPoolPairKey,
 } from './helpers.js';
-import { loadPackages } from './packages.js';
+import { loadPackages, loadRegistryPackages } from './packages.js';
 import { getFactoryCids, operatorLedger, parseTokenDecimals } from './pools.js';
 
 const reviewWindowMs = 15 * 60_000;
@@ -25,36 +25,18 @@ export function getProposalFactories(config: Contract) {
   return getFactoryCids(config, ['base', 'quote', 'lp'], ['allocationFactory', 'settlementFactory']);
 }
 
-function getProposalTokens(
-  pools: readonly Contract[],
-  configs: readonly Contract[],
-  proposals: readonly Contract[],
-  { operator, dvv, registryCid }: Pick<PoolProposalOptions, 'operator' | 'dvv' | 'registryCid'>,
-) {
-  const byPool = Map.groupBy(configs, (c) => requireText(c.value.poolCid));
-  const lpIds = new Set(pools.map(({ value }) => parsePoolInstrument(value.lpToken).id));
-  for (const { value } of proposals) lpIds.add(toLpSymbol(requireText(requireObject(value.settings).poolId)));
-  const tokens = new Map<string, PoolProposalOptions['tokens'][number]>();
-  const eligible = new Set<string>();
-  for (const { contractId, value } of pools) {
-    const [config, duplicate] = byPool.get(contractId) ?? [];
-    if (duplicate) throw new HttpError(409, 'Ambiguous pool configuration');
-    const delegated = config?.value.venueOperator === operator;
-    if (delegated) {
-      const factories = getProposalFactories(config);
-      if (factories.some((cid) => cid !== registryCid)) throw new HttpError(409, 'Unrecognized token registry');
-    }
+function getProposalTokens(pools: readonly Contract[], proposals: readonly Contract[], dvv: string) {
+  const tokens = new Map(reserveInstruments);
+  for (const { value } of pools) {
+    tokens.delete(parsePoolInstrument(value.lpToken).id);
     for (const token of [value.baseToken, value.quoteToken]) {
       const { admin, id } = parsePoolInstrument(token);
-      if (admin !== dvv || lpIds.has(id)) continue;
-      const decimals = parseTokenDecimals(token);
-      const previous = tokens.get(id);
-      if (previous && previous.decimals !== decimals) throw new HttpError(409, 'Ambiguous token precision');
-      tokens.set(id, { admin, id, decimals });
-      if (delegated) eligible.add(id);
+      const decimals = tokens.get(id);
+      if (admin === dvv && decimals !== undefined && decimals !== parseTokenDecimals(token)) tokens.delete(id);
     }
   }
-  return [...tokens.values()].filter(({ id }) => eligible.has(id));
+  for (const { value } of proposals) tokens.delete(toLpSymbol(requireText(requireObject(value.settings).poolId)));
+  return Array.from(tokens, ([id, decimals]) => ({ admin: dvv, id, decimals }));
 }
 
 export async function loadDelegatedContracts(
@@ -77,13 +59,12 @@ export async function loadDelegatedContracts(
 
 /** One snapshot covers even paused pools, other operators' pools and proposals created outside the app. */
 export async function loadProposalVenue(operator: string, dvv: string, snapshot?: DvvSnapshot) {
-  const [templates, registry] = await Promise.all([loadPackages(), loadFaucetPackages()]);
-  if (!registry) throw new HttpError(503, 'No token registry is configured for pool proposals');
-  const { factory, pool, config, proposal } = templates;
+  const [templates, registry] = await Promise.all([loadPackages(), loadRegistryPackages()]);
+  const { factory, pool, proposal } = templates;
   const { contracts, getVenueContracts } = await loadDelegatedContracts(
     operator,
     dvv,
-    [factory, pool, config, proposal, registry.rules],
+    [factory, pool, proposal, registry.rules],
     snapshot,
   );
   const [current, other] = getVenueContracts(factory);
@@ -101,25 +82,29 @@ export async function loadProposalVenue(operator: string, dvv: string, snapshot?
   const proposals = contracts.filter(
     (c) => c.templateId === proposal.id && requireObject(c.value.settings).dvv === dvv,
   );
+  const currentProposals = proposals.filter(
+    ({ value }) => value.factoryCid === current.contractId && value.venueOperator === operator,
+  );
   const venue = { operator, dvv, registryCid: rules.contractId };
   const options: PoolProposalOptions = {
     ...venue,
     factoryCid: current.contractId,
     settlementDeadline: new Date(deadline).toISOString(),
     reviewUntilMs: deadline - minDeadlineMs,
-    tokens: getProposalTokens(pools, getVenueContracts(config), proposals, venue),
+    tokens: getProposalTokens(pools, currentProposals, dvv),
   };
-  return { options, pools, proposals };
+  return { options, pools, proposals, currentProposals };
 }
 
 export function verifyPoolAvailable(
-  { options, pools, proposals }: Awaited<ReturnType<typeof loadProposalVenue>>,
+  { options, pools, currentProposals }: Awaited<ReturnType<typeof loadProposalVenue>>,
   requestId: string,
   terms: Pick<PoolProposalTerms, 'base' | 'quote'>,
   proposalCid?: string,
 ) {
   const pair = toPoolPairKey(terms.base, terms.quote);
   const lpId = toLpSymbol(requestId);
+  if (reserveInstruments.has(lpId)) throw new HttpError(409, 'The LP instrument is a listed reserve');
   const accountId = toPoolAccountId(requestId);
   const isNewLp = ({ admin, id }: PoolInstrument) => admin === options.dvv && id === lpId;
   const hasReserveConflict = (value: JsonObject) => {
@@ -136,7 +121,7 @@ export function verifyPoolAvailable(
     )
       throw new HttpError(409, 'An active pool already uses this ID, LP instrument or pair');
   }
-  for (const { contractId, value } of proposals) {
+  for (const { contractId, value } of currentProposals) {
     if (contractId === proposalCid) continue;
     const settings = requireObject(value.settings);
     if (settings.poolId === requestId || hasReserveConflict(settings))
