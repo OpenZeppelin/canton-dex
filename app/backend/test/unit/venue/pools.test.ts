@@ -10,7 +10,6 @@ import * as accounts from '../../../src/iam/store.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as platformConfig from '../../../src/platform/config.js';
 import { AccessDenied } from '../../../src/platform/errors.js';
-import { runWithSettlementPoolLock } from '../../../src/settlements/store.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { minDeadlineMs, toLpSymbol, toPoolAccountId, toPoolPairKey } from '../../../src/venue/helpers.js';
 import { loadProposalVenue, verifyPoolAvailable } from '../../../src/venue/proposal-ledger.js';
@@ -733,13 +732,15 @@ describe('pool proposals', () => {
       });
     }
 
-    it('keeps a DVV reservation independent of settlement for a pool with the same ID', async () => {
-      const settle = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
-      await app.db.transaction().execute(async (tx) => {
-        await venueStore.findSeedReservation(tx, randomUUID(), terms.dvv);
-        await runWithSettlementPoolLock(app.db, terms.dvv, settle);
+    it('honors a reservation made by a concurrent retry during seed preparation', async () => {
+      const requestId = randomUUID();
+      const submit = mockSeed(loseResponse);
+      vi.mocked(seed.prepareSeed).mockImplementationOnce(async () => {
+        expect((await authorizeProposal(requestId)).statusCode).toBe(503);
+        return [];
       });
-      expect(settle).toHaveBeenCalledOnce();
+      expect((await authorizeProposal(requestId)).statusCode).toBe(503);
+      expect(submit).toHaveBeenCalledOnce();
     });
 
     it('commits each command before submission and publishes a single pending proposal', async () => {
