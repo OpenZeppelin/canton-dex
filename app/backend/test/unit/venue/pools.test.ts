@@ -379,6 +379,7 @@ it('uses the one synchronizer the venue joined when none is configured, and keep
 describe('pool proposals', () => {
   const { delegation, factory, pool, config, proposal } = venueTemplates;
   const parties = { dvv: 'dvv', venueOperator: 'operator' };
+  const proposalOrigin = { factoryCid: 'factory', venueOperator: parties.venueOperator };
   const base = { admin: 'dvv', id: 'SILVER', decimals: 6, amount: '0.000001' };
   const quote = { ...base, id: 'GOLD' };
 
@@ -434,7 +435,7 @@ describe('pool proposals', () => {
         baseToken: createPoolToken('lp:SILVER', '10'),
         quoteToken: createPoolToken('lp:other', '10'),
       }),
-      createContract(proposal.id, 'pending', { factoryCid: 'factory', settings }),
+      createContract(proposal.id, 'pending', { ...proposalOrigin, settings }),
       createContract(config.id, 'config-other', { ...parties, poolCid: 'other', factories }),
     );
     vi.spyOn(Date, 'now').mockReturnValue(0);
@@ -494,11 +495,11 @@ describe('pool proposals', () => {
       'a reserve using the new LP instrument',
       createContract(pool.id, 'other', { ...otherPool, baseToken: createPoolToken('lp:new') }),
     ],
-    ['a reversed proposal', createContract(proposal.id, 'pending', { factoryCid: 'factory', settings })],
+    ['a reversed proposal', createContract(proposal.id, 'pending', { ...proposalOrigin, settings })],
     [
       'an active proposal past its seed deadline',
       createContract(proposal.id, 'expired', {
-        factoryCid: 'factory',
+        ...proposalOrigin,
         settings,
         seed: { terms: { settlementDeadline: '2000-01-01T00:00:00.000Z' } },
       }),
@@ -506,13 +507,13 @@ describe('pool proposals', () => {
     [
       'a proposed reserve using the new LP instrument',
       createContract(proposal.id, 'pending', {
-        factoryCid: 'factory',
+        ...proposalOrigin,
         settings: { ...settings, quoteToken: createPoolToken('lp:new') },
       }),
     ],
     [
       'a proposed ID',
-      createContract(proposal.id, 'pending', { factoryCid: 'factory', settings: { ...otherPool, poolId: 'new' } }),
+      createContract(proposal.id, 'pending', { ...proposalOrigin, settings: { ...otherPool, poolId: 'new' } }),
     ],
   ] as const)('rejects a collision with %s', async (_, contract) => {
     await expect(verifyPair(contract)).rejects.toMatchObject({ status: 409 });
@@ -520,7 +521,7 @@ describe('pool proposals', () => {
 
   it('distinguishes venues and instruments with the same symbol but different admins', async () => {
     await verifyPair(
-      createContract(proposal.id, 'pending', { factoryCid: 'factory', settings: { ...settings, dvv: 'other' } }),
+      createContract(proposal.id, 'pending', { ...proposalOrigin, settings: { ...settings, dvv: 'other' } }),
       createContract(pool.id, 'other', {
         ...otherPool,
         ...settings,
@@ -529,11 +530,21 @@ describe('pool proposals', () => {
     );
   });
 
-  it('keeps the pair occupied after the previous factory is archived', async () => {
-    vi.spyOn(canton, 'findArchivedContractOffset').mockResolvedValue(100);
-    await expect(
-      verifyPair(createContract(proposal.id, 'pending', { factoryCid: 'old', settings })),
-    ).rejects.toMatchObject({ status: 409 });
+  it.each([
+    ['another operator', { ...proposalOrigin, venueOperator: 'other' }],
+    ['a previous factory', { ...proposalOrigin, factoryCid: 'old' }],
+  ])('ignores proposals from %s when checking the pair and eligible tokens', async (_, origin) => {
+    const { contracts, factories } = mockProposalVenue(
+      createContract(proposal.id, 'pending', { ...origin, settings }, [origin.venueOperator]),
+    );
+    const lpId = toLpSymbol(settings.poolId);
+    contracts.push(
+      createContract(pool.id, 'extra', createPoolValue(lpId)),
+      createContract(config.id, 'extra-config', { ...parties, poolCid: 'extra', factories }),
+    );
+    const venue = await loadProposalVenue('operator', 'dvv');
+    verifyPoolAvailable(venue, 'new', { base, quote });
+    expect(venue.options.tokens.map(({ id }) => id)).toContain(lpId);
   });
 
   const route = '/v1/admin/pool-proposals';

@@ -83,7 +83,10 @@ export async function loadProposalVenue(operator: string, dvv: string) {
   const deadline = Date.now() + windowMs;
   const pools = getVenueContracts(pool);
   const proposals = contracts
-    .filter((c) => c.templateId === proposal.id)
+    .filter(
+      ({ templateId, value }) =>
+        templateId === proposal.id && value.factoryCid === current.contractId && value.venueOperator === operator,
+    )
     .map(({ value }) => requireObject(value.settings))
     .filter((settings) => settings.dvv === dvv);
   const venue = { operator, dvv, registryCid: rules.contractId };
