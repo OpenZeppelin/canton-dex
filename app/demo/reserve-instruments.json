@@ -1,0 +1,5 @@
+[
+  { "id": "dCBTC", "decimals": 6 },
+  { "id": "cUSDC", "decimals": 6 },
+  { "id": "deXAU", "decimals": 6 }
+]
