@@ -12,6 +12,8 @@ import type {
   PartyRegistrationBlock,
   PartyStatus,
   PartyTopology,
+  PoolProposal,
+  PoolProposalTerms,
   Role,
   SettlementId,
   SnapPreparation,
@@ -249,6 +251,13 @@ export interface Database {
   swap_history_cursors: { dvv: string; ledger_offset: string };
   withdrawal_requests: WithdrawalRequestsTable;
   paused_pools: PausedPoolsTable;
+  pool_proposals: {
+    request_id: string;
+    operator_account_id: string;
+    terms: Json<PoolProposalTerms>;
+    pair: string;
+    status: Generated<PoolProposal['status']>;
+  };
 }
 
 export type Db = Kysely<Database>;

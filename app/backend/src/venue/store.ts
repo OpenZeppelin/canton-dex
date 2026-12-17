@@ -1,6 +1,22 @@
-import type { PoolPause } from '@canton-dex/shared';
+import type { PoolPause, PoolProposal } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import type { Db } from '../platform/database.js';
+
+export async function listOperatorProposals(
+  db: Db,
+  accountId: string,
+  operator: string,
+  dvv: string,
+): Promise<PoolProposal[]> {
+  const rows = await db
+    .selectFrom('pool_proposals')
+    .select(['request_id', 'terms', 'status'])
+    .where('operator_account_id', '=', accountId)
+    .where(sql<boolean>`terms->>'operator' = ${operator} and terms->>'dvv' = ${dvv}`)
+    .orderBy(sql`terms->>'settlementDeadline'`, 'desc')
+    .execute();
+  return rows.map(({ request_id, terms, status }) => ({ ...terms, requestId: request_id, status }));
+}
 
 /** Saves the pool's pause and returns it. */
 export async function savePoolPause(db: Db, pause: PoolPause): Promise<PoolPause> {

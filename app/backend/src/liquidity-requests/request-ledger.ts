@@ -23,6 +23,7 @@ import type { Caller } from '../iam/authentication.js';
 import type { VerifiedParty } from '../onboarding/workflow.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
+import { parsePoolInstrument } from '../venue/helpers.js';
 import { loadPackages } from '../venue/packages.js';
 import {
   getFactoryCids,
@@ -60,19 +61,15 @@ async function findRequestPool(partyId: string, poolId: string) {
   const poolState = findUniqueContract(state.id);
   if (!selected || !configuration || !poolState || configuration.value.venueOperator !== poolState.value.venueOperator)
     throw new HttpError(409, 'The venue cannot identify the current pool configuration and reserves');
-  const parseInstrument = (token: unknown) => {
-    const { admin, id } = requireObject(requireObject(token).instrument);
-    return { admin: requireText(admin), id: requireText(id) };
-  };
   const { baseToken, quoteToken, lpToken } = selected.value;
   return {
     dvv,
     grant,
     pool: selected,
     config: configuration,
-    base: parseInstrument(baseToken),
-    quote: parseInstrument(quoteToken),
-    lp: parseInstrument(lpToken),
+    base: parsePoolInstrument(baseToken),
+    quote: parsePoolInstrument(quoteToken),
+    lp: parsePoolInstrument(lpToken),
     state: poolState,
     // With the reserves, the precisions make the pool quotable by the shared quote functions.
     baseDecimals: parseTokenDecimals(baseToken),

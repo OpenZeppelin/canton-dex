@@ -1,5 +1,6 @@
 import { requireObject } from '../backend/src/canton/helpers.js';
 import type { Contract } from '../backend/src/canton/ledger.js';
+import { toLpSymbol, toPoolAccountId } from '../backend/src/venue/helpers.js';
 
 /** Seed reserves that open each pool near its market price: 100,000 per bitcoin and 4,000 per ounce of gold. */
 const demoReserves = [
@@ -11,10 +12,10 @@ const demoReserves = [
 export const demoQuoteInstrumentId = 'cUSDC';
 
 /** The LP instrument the pool factory issues for a pool. */
-export const toLpSymbol = (poolId: string): `lp:${string}` => `lp:${poolId}`;
+export { toLpSymbol };
 
 /** The registry account the pool factory opens for a pool's reserves. */
-export const toPoolAccountId = (poolId: string): `pool:${string}` => `pool:${poolId}`;
+export { toPoolAccountId };
 
 export function createDemoPoolSpecs(prefix: string) {
   return demoReserves.map((reserves) => ({

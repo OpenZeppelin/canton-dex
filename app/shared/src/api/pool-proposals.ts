@@ -1,0 +1,64 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
+import { decimalToUnits, isPositiveDecimal, isQuantized, positiveAmount, tokenPrecision } from './amounts.js';
+import { contractIdText } from './helpers.js';
+import { BASIS_POINTS } from './liquidity.js';
+
+const venue = {
+  operator: contractIdText,
+  dvv: contractIdText,
+  factoryCid: contractIdText,
+  registryCid: contractIdText,
+  settlementDeadline: Type.String(),
+};
+const token = Type.Object({ admin: contractIdText, id: contractIdText, decimals: tokenPrecision });
+const seedToken = Type.Object({ ...token.properties, amount: positiveAmount }, { additionalProperties: false });
+
+export const PoolProposalOptions = Type.Object({
+  ...venue,
+  tokens: Type.Array(token),
+  reviewUntilMs: Type.Integer(),
+});
+export type PoolProposalOptions = Static<typeof PoolProposalOptions>;
+
+const terms = {
+  ...venue,
+  base: seedToken,
+  quote: seedToken,
+  feeBps: Type.Integer({ minimum: 0, exclusiveMaximum: BASIS_POINTS }),
+};
+export const PoolProposalTerms = Type.Object(
+  { ...terms, settlementDeadline: Type.String({ format: 'date-time' }) },
+  { additionalProperties: false },
+);
+export type PoolProposalTerms = Static<typeof PoolProposalTerms>;
+export const PoolProposal = Type.Object({
+  ...terms,
+  requestId: contractIdText,
+  status: Type.Union([
+    Type.Literal('PENDING'),
+    Type.Literal('CREATED'),
+    Type.Literal('REJECTED'),
+    Type.Literal('WITHDRAWN'),
+    Type.Literal('EXPIRED'),
+  ]),
+});
+export type PoolProposal = Static<typeof PoolProposal>;
+
+export function getPoolProposalError(terms: PoolProposalTerms, options: PoolProposalOptions) {
+  const { base, quote, feeBps } = terms;
+  if (base.id === quote.id && base.admin === quote.admin) return 'Choose two different tokens.';
+  if (!Value.Check(PoolProposalTerms.properties.feeBps, feeBps))
+    return 'Enter a whole fee from 0 to 9999 basis points.';
+  for (const { id, admin, decimals, amount } of [base, quote]) {
+    const token = options.tokens.find((t) => t.id === id && t.admin === admin);
+    if (!token || token.decimals !== decimals) return 'The venue tokens changed. Review the pair again.';
+    if (!isPositiveDecimal(amount) || !isQuantized(amount, decimals))
+      return `Enter a positive ${id} amount with at most ${String(decimals)} decimal places.`;
+  }
+  // Lib.Math.initialLpSupply compares the product rounded to 10 decimals. A half unit rounds up at 10^18.
+  const a = decimalToUnits(base.amount);
+  const b = decimalToUnits(quote.amount);
+  if (a >= 10n ** 24n || b >= 10n ** 24n || a * b >= 10n ** 38n - 5_000_000_000n)
+    return 'The initial deposit is too large.';
+}

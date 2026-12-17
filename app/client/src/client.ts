@@ -5,6 +5,8 @@ import {
   isSwapSnapshotFor,
   isVenueTime,
   LiquidityRequestStatus,
+  PoolProposal,
+  PoolProposalOptions,
   SwapRequestStatus,
   SwapSnapshot,
   verifyDepositLimits,
@@ -21,6 +23,7 @@ import type {
   FaucetRequest,
   FaucetSubmission,
   LiquidityRequestListQuery,
+  LiquidityRequestPath,
   LiquidityRequestSubmission,
   Onboarding,
   OnboardingApplication,
@@ -32,6 +35,7 @@ import type {
   PartyKey,
   PartySubmission,
   PoolPause,
+  PoolProposalTerms,
   PoolSummary,
   Position,
   ProblemCode,
@@ -298,6 +302,9 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     return sendVerified(path, replyAbout(requestId, schema, liquidityMessage), options, { method: 'PUT', body: quote });
   }
   const depositRoute = '/v1/deposit-requests';
+  const proposalRoute = '/v1/admin/pool-proposals';
+  const hasValidDeadline = ({ settlementDeadline }: Pick<PoolProposalTerms, 'settlementDeadline'>) =>
+    Number.isFinite(Date.parse(settlementDeadline));
   const swapRoute = '/v1/swap-requests';
   const swapPath = (id: string, action: string) => `${swapRoute}/${encodePathSegment(id)}${action}`;
   const recoveryRoute = `${swapRoute}/recovery`;
@@ -480,6 +487,36 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         loadRequestPage<WithdrawalRequestPage>(withdrawalRoute, query),
     },
     admin: {
+      loadPoolProposalOptions: (options?: RequestOptions) =>
+        sendVerified(
+          `${proposalRoute}/options`,
+          {
+            schema: PoolProposalOptions,
+            isExpected: hasValidDeadline,
+            message: 'The venue returned invalid pool settings.',
+          },
+          options,
+        ),
+      reviewPoolProposal: (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
+        sendVerified(
+          `${proposalRoute}/${encodePathSegment(requestId)}/review`,
+          {
+            schema: replyFor<LiquidityRequestPath>({ requestId: requestId.toLowerCase() }),
+            message: 'The venue returned another pool proposal.',
+          },
+          options,
+          { body: terms },
+        ),
+      listPoolProposals: (options?: RequestOptions) =>
+        sendVerified(
+          proposalRoute,
+          {
+            schema: Type.Array(PoolProposal),
+            isExpected: (proposals) => proposals.every(hasValidDeadline),
+            message: 'The venue returned invalid pool proposals.',
+          },
+          options,
+        ),
       /** All onboardings, oldest first. */
       listOnboardings: async (options?: RequestOptions) => send<Onboarding[]>('/v1/admin/onboardings', options),
       /** An identical repeat by the same operator returns the saved review; a different one fails with HTTP 409. */

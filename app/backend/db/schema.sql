@@ -155,6 +155,18 @@ CREATE TABLE IF NOT EXISTS paused_pools (
     pool_id TEXT PRIMARY KEY
 );
 
+CREATE TABLE IF NOT EXISTS pool_proposals (
+    request_id UUID PRIMARY KEY,
+    operator_account_id UUID NOT NULL REFERENCES accounts(id),
+    terms JSONB NOT NULL,
+    pair TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'CREATED', 'REJECTED', 'WITHDRAWN', 'EXPIRED'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS pool_proposals_open_pair
+    ON pool_proposals ((terms->>'dvv'), pair) WHERE status IN ('PENDING', 'EXPIRED');
+
 -- The transaction the venue prepared for a Snap to sign, once per request ID.
 CREATE TABLE IF NOT EXISTS swap_snap_preparations (
     trader_party TEXT NOT NULL,

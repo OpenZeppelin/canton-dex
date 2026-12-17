@@ -232,8 +232,7 @@ export type OperatorPools = (operator: Caller) => Promise<OperatorPoolsResult>;
 
 /** Loads the pools the operator can review, if the venue has delegated to the service's operator party. */
 export async function loadOperatorPools(db: Db, caller: Caller): Promise<OperatorPoolsResult> {
-  const party = await loadAccountParty(db, caller.account.id);
-  if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
+  const party = await requireOperatorParty(db, caller);
   const [catalogue, pausedPoolIds] = await Promise.all([
     loadVenueCatalogue(party, { includePoolState: true }),
     loadPausedPoolIds(db),
@@ -245,6 +244,12 @@ export async function loadOperatorPools(db: Db, caller: Caller): Promise<Operato
     toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId), pausedPoolIds),
   );
   return { outcome: 'delegated', pools };
+}
+
+export async function requireOperatorParty(db: Db, caller: Caller) {
+  const party = await loadAccountParty(db, caller.account.id);
+  if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
+  return party;
 }
 
 export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
