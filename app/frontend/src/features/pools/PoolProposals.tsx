@@ -246,7 +246,8 @@ export function PoolProposals({ admin }: { admin: Admin }) {
   const proposals = useAsync((signal) => admin.listPoolProposals({ signal }), { pollWhile: () => true });
   const seeds = useAsync((signal) => admin.listPoolSeeds({ signal }), { pollWhile: () => true });
   const funds = new Map(seeds.error ? [] : seeds.data?.map((seed) => [seed.requestId, seed]));
-  const listed = proposals.error ? [] : (proposals.data ?? []);
+  const listed = new Map(proposals.error ? [] : proposals.data?.map((proposal) => [proposal.requestId, proposal]));
+  const unlisted = [...funds.values()].filter(({ requestId }) => !listed.has(requestId));
 
   function onChange() {
     proposals.reload();
@@ -269,24 +270,23 @@ export function PoolProposals({ admin }: { admin: Admin }) {
       </div>
       {creating && <NewPool admin={admin} onClose={onClose} onChange={onChange} proposals={proposals.data} />}
       <ErrorBanner error={seeds.error} title="Could not load seed funds" onRetry={seeds.reload} />
-      {[...funds.values()]
-        .filter((seed) => !listed.some((p) => p.requestId === seed.requestId))
-        .map((seed) => (
-          <Card key={seed.requestId} className="pool-catalogue-card">
-            <h3>
-              Seed funds · <LocalTime time={seed.settlementDeadline} />
-            </h3>
-            <SeedFunds admin={admin} seed={seed} onChange={onChange} />
-          </Card>
-        ))}
       <ErrorBanner error={proposals.error} title={proposalLoadError} onRetry={proposals.reload} />
-      {listed.map((proposal) => {
-        const seed = funds.get(proposal.requestId);
+      {[...unlisted, ...listed.values()].map(({ requestId, settlementDeadline }) => {
+        const proposal = listed.get(requestId);
+        const seed = funds.get(requestId);
         return (
-          <Card key={proposal.requestId} className="pool-catalogue-card">
-            <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposal.status}`}</h3>
-            <ProposalTerms terms={proposal} />
-            {seed && proposal.status !== 'CREATED' && <SeedFunds admin={admin} seed={seed} onChange={onChange} />}
+          <Card key={requestId} className="pool-catalogue-card">
+            {proposal ? (
+              <>
+                <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposal.status}`}</h3>
+                <ProposalTerms terms={proposal} />
+              </>
+            ) : (
+              <h3>
+                Seed funds · <LocalTime time={settlementDeadline} />
+              </h3>
+            )}
+            {seed && proposal?.status !== 'CREATED' && <SeedFunds admin={admin} seed={seed} onChange={onChange} />}
           </Card>
         );
       })}

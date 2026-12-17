@@ -1941,19 +1941,49 @@ describe('pool proposals', () => {
     expect(client.admin.authorizePoolProposal).toHaveBeenCalledOnce();
   });
 
+  const seed = {
+    requestId: 'expired',
+    settlementDeadline: new Date(0).toISOString(),
+    base: { ...terms.base, recovered: false },
+    quote: { ...terms.quote, recovered: false },
+    canWithdrawProposal: true,
+    recoverAfterMs: 60_000,
+    canRecover: true,
+  };
+
+  it.each([
+    ['the proposal refresh fails', true],
+    ['the proposal appears', false],
+  ] as const)('preserves the pending seed recovery and its error when %s', async (_, fails) => {
+    const client = createClientForTest();
+    const { listPoolProposals, listPoolSeeds, recoverPoolSeed } = client.admin;
+    const { requestId, settlementDeadline } = seed;
+    const expired = { ...terms, requestId, settlementDeadline, status: 'EXPIRED' } as const;
+    const recovery = Promise.withResolvers<{ requestId: string }>();
+    client.pools.listPools.mockResolvedValue([]);
+    listPoolSeeds.mockResolvedValue([seed]);
+    if (fails) listPoolProposals.mockResolvedValueOnce([expired]).mockRejectedValue(new Error('Refresh failed'));
+    else listPoolProposals.mockResolvedValueOnce([]).mockResolvedValue([expired]);
+    recoverPoolSeed.mockReturnValueOnce(recovery.promise);
+    render(<VenuePools client={client} role="OPERATOR" />);
+    await clickButton('Recover deXAU');
+    fireEvent(document, new Event('visibilitychange'));
+    await screen.findByText(fails ? /Refresh failed/ : 'dCBTC/deXAU · EXPIRED');
+    const recover = screen.getByRole<HTMLButtonElement>('button', { name: 'Recover deXAU' });
+    expect(recover.disabled).toBe(true);
+    fireEvent.click(recover);
+    expect(recoverPoolSeed).toHaveBeenCalledOnce();
+    await act(async () => {
+      recovery.reject(new Error('Recovery failed'));
+      await recovery.promise.catch(() => undefined);
+    });
+    await screen.findByText(/Recovery failed/);
+  });
+
   it('recovers each seed separately from closing the expired proposal', async () => {
     const client = createClientForTest();
     const { listPoolSeeds, recoverPoolSeed, withdrawPoolProposal } = client.admin;
-    const requestId = 'expired';
-    const seed = {
-      requestId,
-      settlementDeadline: new Date(0).toISOString(),
-      base: { ...terms.base, recovered: false },
-      quote: { ...terms.quote, recovered: false },
-      canWithdrawProposal: true,
-      recoverAfterMs: 60_000,
-      canRecover: true,
-    };
+    const { requestId } = seed;
     client.pools.listPools.mockResolvedValue([]);
     const withdrawn = { ...seed, canWithdrawProposal: false };
     listPoolSeeds
