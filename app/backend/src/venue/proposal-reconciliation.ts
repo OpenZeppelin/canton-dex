@@ -52,7 +52,7 @@ async function reconcileProposal(db: Db, row: ProposalRow & { revision: string }
   const { terms, seed_command: seed, proposal_command: publication } = row;
   const { factory, proposal, pool, config, state, receipt } = await loadPackages();
   const templates = [factory, proposal, pool, config, state, receipt].map((t) => t.query);
-  const begin = offset ?? publication?.beginOffset ?? seed.beginOffset;
+  const begin = offset ?? (row.proposal_cid && publication ? publication.beginOffset : seed.beginOffset);
   const changes: ProposalProgress = {};
   // Absence can close an unpublished request only after a scan started past the last possible record time.
   const needsExpiry = row.status === 'PENDING' || (!row.status && !row.command_rejected);

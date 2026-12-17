@@ -712,15 +712,19 @@ describe('pool proposals', () => {
       options: Parameters<canton.Ledger['submit']>[3],
       events: readonly object[] = [],
       reader = catalogue.operatorLedger,
+      firstScanFrom?: number,
     ) {
       const { commandId, deduplicationOffset: begin = 0 } = options ?? {};
       const tx = { commandId, updateId: randomUUID(), offset: begin + 10 };
       vi.spyOn(reader, 'loadLedgerEnd').mockResolvedValue(tx.offset);
-      vi.spyOn(reader.api, 'post').mockResolvedValue({
+      const page = {
         lowestPageOffsetExclusive: begin,
         highestPageOffsetInclusive: tx.offset,
         updates: [{ update: { Transaction: { value: { ...tx, events } } } }],
-      });
+      };
+      const post = vi.spyOn(reader.api, 'post').mockResolvedValue(page);
+      if (firstScanFrom !== undefined)
+        post.mockResolvedValueOnce({ ...page, lowestPageOffsetExclusive: firstScanFrom });
       return tx as canton.Transaction;
     }
 
@@ -925,6 +929,28 @@ describe('pool proposals', () => {
       };
     }
 
+    it('releases the pair when the DVV cancels the seed before publication', async () => {
+      mockSeed((attempt) => {
+        if (attempt === 2) throw createCantonError({ code: 'INVALID_ARGUMENT' });
+      });
+      vi.mocked(seed.verifySeedAllocations).mockImplementationOnce(async () => {
+        const { seed_command } = await loadProposal();
+        mockSeedTransaction(
+          { deduplicationOffset: 20 },
+          [seedReturn('base', true), seedReturn('quote', true)],
+          catalogue.operatorLedger,
+          seed_command.beginOffset,
+        );
+      });
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(409);
+      expect((await loadProposal()).proposal_command?.beginOffset).toBe(30);
+      const row = await reconcile();
+      expect(row.base_recovery_update_id).toBeTypeOf('string');
+      expect(row.quote_recovery_update_id).toBe(row.base_recovery_update_id);
+      vi.spyOn(seed, 'findProposalCid').mockResolvedValueOnce('published');
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(200);
+    });
+
     it('recovers an unpublished seed after a lost response without releasing a funded pair early', async () => {
       const id = randomUUID();
       const submit = mockSeed().mockRejectedValueOnce(new Error('Lost response'));
@@ -1008,10 +1034,15 @@ describe('pool proposals', () => {
         if (attempt === 2) loseResponse();
       });
       expect((await authorizeProposal(randomUUID())).statusCode).toBe(503);
-      const command = (await loadProposal()).proposal_command;
+      const { seed_command, proposal_command: command } = await loadProposal();
       if (!command) throw new Error('Expected a recorded proposal command');
       vi.spyOn(seed, 'findProposalCid').mockResolvedValue('published');
-      mockSeedTransaction({ commandId: command.commandId, deduplicationOffset: command.beginOffset });
+      mockSeedTransaction(
+        { commandId: command.commandId, deduplicationOffset: command.beginOffset },
+        [],
+        catalogue.operatorLedger,
+        seed_command.beginOffset,
+      );
       expect((await reconcile()).status).toBe('PENDING');
       await reconcile();
       const rejected = mockSeedTransaction({ deduplicationOffset: 30 }, [
