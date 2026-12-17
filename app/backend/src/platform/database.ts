@@ -236,6 +236,11 @@ interface PausedPoolsTable {
   pool_id: string;
 }
 
+export interface PoolProposalCommand {
+  commandId: string;
+  beginOffset: number;
+}
+
 export interface Database {
   accounts: AccountsTable;
   swap_snap_preparations: {
@@ -256,7 +261,14 @@ export interface Database {
     operator_account_id: string;
     terms: Json<PoolProposalTerms>;
     pair: string;
-    status: Generated<PoolProposal['status']>;
+    ledger_user_id: string;
+    seed_command: Json<PoolProposalCommand>;
+    base_allocation_cid: Nullable<string>;
+    quote_allocation_cid: Nullable<string>;
+    proposal_command: NullableJson<PoolProposalCommand>;
+    command_rejected: Generated<boolean>;
+    proposal_cid: Nullable<string>;
+    status: Nullable<PoolProposal['status']>;
   };
 }
 

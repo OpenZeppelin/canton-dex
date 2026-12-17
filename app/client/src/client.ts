@@ -303,6 +303,17 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
   }
   const depositRoute = '/v1/deposit-requests';
   const proposalRoute = '/v1/admin/pool-proposals';
+  const sendProposalTerms =
+    (action: 'review' | 'authorization') => (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
+      sendVerified(
+        `${proposalRoute}/${encodePathSegment(requestId)}/${action}`,
+        {
+          schema: replyFor<LiquidityRequestPath>({ requestId: requestId.toLowerCase() }),
+          message: 'The venue returned another pool proposal.',
+        },
+        options,
+        { method: action === 'authorization' ? 'PUT' : 'POST', body: terms },
+      );
   const hasValidDeadline = ({ settlementDeadline }: Pick<PoolProposalTerms, 'settlementDeadline'>) =>
     Number.isFinite(Date.parse(settlementDeadline));
   const swapRoute = '/v1/swap-requests';
@@ -497,16 +508,8 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
           },
           options,
         ),
-      reviewPoolProposal: (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
-        sendVerified(
-          `${proposalRoute}/${encodePathSegment(requestId)}/review`,
-          {
-            schema: replyFor<LiquidityRequestPath>({ requestId: requestId.toLowerCase() }),
-            message: 'The venue returned another pool proposal.',
-          },
-          options,
-          { body: terms },
-        ),
+      reviewPoolProposal: sendProposalTerms('review'),
+      authorizePoolProposal: sendProposalTerms('authorization'),
       listPoolProposals: (options?: RequestOptions) =>
         sendVerified(
           proposalRoute,

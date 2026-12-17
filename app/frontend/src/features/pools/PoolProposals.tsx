@@ -36,19 +36,25 @@ function ProposalTerms({ terms }: { terms: PoolProposalTerms }) {
   );
 }
 
-function NewPool({ admin, onClose }: { admin: Admin; onClose: () => void }) {
-  const [review, setReview] = useState<PoolProposalTerms>();
+function NewPool({ admin, onClose, onProposed }: { admin: Admin; onClose: () => void; onProposed: () => void }) {
+  const [review, setReview] = useState<{ requestId: string; terms: PoolProposalTerms }>();
   const check = useAction((terms: PoolProposalTerms, settings: PoolProposalOptions) => {
     const message = getPoolProposalError(terms, settings);
     if (message) throw new Error(message);
-    return admin.reviewPoolProposal(crypto.randomUUID(), terms).then(() => {
-      setReview(terms);
+    return admin.reviewPoolProposal(crypto.randomUUID(), terms).then(({ requestId }) => {
+      setReview({ requestId, terms });
     });
   });
   const options = useAsync((signal) => admin.loadPoolProposalOptions({ signal }), {
     enabled: !review && !check.pending,
   });
   const expired = useTimeReached(options.data?.reviewUntilMs);
+  const authorize = useAction(async () => {
+    if (!review || !options.data || Date.now() >= options.data.reviewUntilMs) return;
+    await admin.authorizePoolProposal(review.requestId, review.terms);
+    onProposed();
+    onClose();
+  });
 
   function onReview(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -70,6 +76,7 @@ function NewPool({ admin, onClose }: { admin: Admin; onClose: () => void }) {
   }
 
   function onEditTerms() {
+    authorize.clearError();
     setReview(undefined);
   }
 
@@ -77,7 +84,7 @@ function NewPool({ admin, onClose }: { admin: Admin; onClose: () => void }) {
     <Card className="pool-catalogue-card">
       <div className="flex items-center justify-between">
         <h3>{review ? 'Review pool' : 'New pool'}</h3>
-        <Button variant="ghost" disabled={check.pending} onClick={onClose}>
+        <Button variant="ghost" disabled={check.pending || authorize.pending} onClick={onClose}>
           Cancel
         </Button>
       </div>
@@ -120,13 +127,20 @@ function NewPool({ admin, onClose }: { admin: Admin; onClose: () => void }) {
       )}
       {review && (
         <>
-          <ProposalTerms terms={review} />
+          <ProposalTerms terms={review.terms} />
           <p className="text-sm">
+            Funding happens before submission. If it fails, you can withdraw any locked funds only after the deadline.
             If the DVV accepts, both amounts stay locked permanently. The operator receives no LP tokens.
           </p>
-          <Button variant="outline" onClick={onEditTerms}>
-            Edit terms
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={authorize.pending} onClick={onEditTerms}>
+              Edit terms
+            </Button>
+            <LoadingButton loading={authorize.pending} disabled={expired} onClick={() => void authorize.perform()}>
+              Fund and propose
+            </LoadingButton>
+          </div>
+          <ErrorBanner error={authorize.error} title="Could not confirm the proposal" />
         </>
       )}
       {expired && (
@@ -163,7 +177,7 @@ export function PoolProposals({ admin }: { admin: Admin }) {
         <h2>Pool proposals</h2>
         {!creating && <Button onClick={onNewPool}>New pool</Button>}
       </div>
-      {creating && <NewPool admin={admin} onClose={onClose} />}
+      {creating && <NewPool admin={admin} onClose={onClose} onProposed={proposals.reload} />}
       <ErrorBanner error={proposals.error} title="Could not load pool proposals" onRetry={proposals.reload} />
       {!proposals.error &&
         proposals.data?.map((proposal) => (

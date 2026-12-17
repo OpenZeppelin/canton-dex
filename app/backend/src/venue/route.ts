@@ -2,6 +2,7 @@ import { LiquidityRequestPath, PoolProposalTerms, PoolReference } from '@canton-
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
 import {
+  authorizePoolProposal,
   listPoolProposals,
   listPools,
   loadPoolProposalOptions,
@@ -20,10 +21,16 @@ export function registerVenueRoutes(app: FastifyInstance, services: VenueService
     loadPoolProposalOptions(services.db, requireCaller(request)),
   );
   app.get(proposals, { config: operator }, (request) => listPoolProposals(services.db, requireCaller(request)));
+  const proposalOptions = { config: operator, schema: { params: LiquidityRequestPath, body: PoolProposalTerms } };
   app.post<{ Params: LiquidityRequestPath; Body: PoolProposalTerms }>(
     `${proposals}/:requestId/review`,
-    { config: operator, schema: { params: LiquidityRequestPath, body: PoolProposalTerms } },
+    proposalOptions,
     (request) => reviewPoolProposal(services.db, requireCaller(request), request.params.requestId, request.body),
+  );
+  app.put<{ Params: LiquidityRequestPath; Body: PoolProposalTerms }>(
+    `${proposals}/:requestId/authorization`,
+    proposalOptions,
+    (request) => authorizePoolProposal(services.db, requireCaller(request), request.params.requestId, request.body),
   );
 
   app.get('/v1/pools', { config: { access: 'authenticated' } }, (request) =>

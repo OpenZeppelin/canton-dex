@@ -1889,17 +1889,35 @@ describe('pool proposals', () => {
     expect(client.admin.reviewPoolProposal).toHaveBeenCalledExactlyOnceWith(expect.any(String), terms);
     await screen.findByText('25 deXAU per dCBTC');
     expect(screen.getByText(/locked permanently.*no LP tokens/)).toBeDefined();
-    expect(screen.queryByRole('button', { name: /fund|sign|submit|propose/i })).toBeNull();
     expect(screen.getByText(venue.operator)).toBeDefined();
     expect(screen.getByText('30 bps (0.3%)')).toBeDefined();
     expect(document.querySelector('time')?.dateTime).toBe(venue.settlementDeadline);
     await clickButton('Cancel');
     expect(screen.queryByText('25 deXAU per dCBTC')).toBeNull();
+    expect(client.admin.authorizePoolProposal).not.toHaveBeenCalled();
+  });
+
+  it('ignores a double click and retries the same authorization after a lost response', async () => {
+    const { client } = await reviewPair();
+    const { authorizePoolProposal, listPoolProposals } = client.admin;
+    authorizePoolProposal.mockRejectedValueOnce(new Error('Response lost')).mockResolvedValue({ requestId: 'review' });
+    const confirm = await screen.findByRole('button', { name: 'Fund and propose' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await screen.findByText(/Response lost/);
+    expect(authorizePoolProposal).toHaveBeenCalledExactlyOnceWith('review', terms);
+
+    listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING' }]);
+    await clickButton('Fund and propose');
+    await screen.findByText('dCBTC/deXAU · PENDING');
+    expect(authorizePoolProposal).toHaveBeenLastCalledWith('review', terms);
+    expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
   });
 
   it('requires another review after editing and rejects amounts beyond the token precision', async () => {
     const { client } = await reviewPair();
     await clickButton('Edit terms');
+    expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
     client.admin.loadPoolProposalOptions.mockClear();
     fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: '0.0000001' } });
     await clickButton('Review terms');
@@ -1925,6 +1943,7 @@ describe('pool proposals', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: options.reviewUntilMs });
     view.rerender(<OperatorPools client={client} />);
     expect(screen.getByText(/review window has closed/)).toBeDefined();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Fund and propose' }).disabled).toBe(true);
   });
 
   it('shows the recorded status even after the settlement deadline', async () => {
