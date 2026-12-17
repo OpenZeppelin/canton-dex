@@ -8,6 +8,7 @@ import type { Caller } from '../../../src/iam/authentication.js';
 import * as ledgerUser from '../../../src/iam/ledger-user.js';
 import * as accounts from '../../../src/iam/store.js';
 import * as packageManifest from '../../../src/venue/packages.js';
+import * as platformConfig from '../../../src/platform/config.js';
 import { AccessDenied } from '../../../src/platform/errors.js';
 import { runWithSettlementPoolLock } from '../../../src/settlements/store.js';
 import * as catalogue from '../../../src/venue/pools.js';
@@ -18,7 +19,6 @@ import * as seed from '../../../src/venue/seed.js';
 import * as venueStore from '../../../src/venue/store.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 import { mockDepositReader } from '../../deposit-fixture.js';
-import { faucetTemplates } from '../../faucet-fixture.js';
 import { createActAs, createCantonError, createContract, createReadAs } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
@@ -380,7 +380,9 @@ it('uses the one synchronizer the venue joined when none is configured, and keep
 
 describe('pool proposals', () => {
   const { delegation, factory, pool, config, proposal } = venueTemplates;
+  const tokenRules = { id: 'registry:TokenRules', query: '#registry:TokenRules' };
   const parties = { dvv: 'dvv', venueOperator: 'operator' };
+  const proposalOrigin = { factoryCid: 'factory', venueOperator: parties.venueOperator };
   const base = { admin: 'dvv', id: 'SILVER', decimals: 6, amount: '0.000001' };
   const quote = { ...base, id: 'GOLD' };
 
@@ -401,25 +403,26 @@ describe('pool proposals', () => {
     };
   }
   const otherPool = { ...createPoolValue('other'), venueOperator: 'other' };
+  const silverPool = createContract(pool.id, base.id, createPoolValue(base.id));
 
   function mockProposalVenue(...extra: readonly canton.Contract[]) {
     const maxTTL = { microseconds: '86400000000' };
-    const registry = { allocationFactory: 'rules', settlementFactory: 'rules' };
-    const factories = { base: registry, quote: registry, lp: registry };
+    const instruments = new Map([
+      [base.id, base.decimals],
+      ['USD', 6],
+      [quote.id, quote.decimals],
+    ]);
+    vi.spyOn(platformConfig, 'reserveInstruments', 'get').mockReturnValue(instruments);
     const contracts = [
       createContract(delegation.id, 'delegation', parties),
       createContract(factory.id, 'factory', parties),
-      createContract(faucetTemplates.rules.id, 'rules', { config: { admin: 'dvv', maxTTL } }),
-      ...[base.id, quote.id].flatMap((id) => [
-        createContract(pool.id, id, createPoolValue(id)),
-        createContract(config.id, `config-${id}`, { ...parties, poolCid: id, factories }),
-      ]),
+      createContract(tokenRules.id, 'rules', { config: { admin: 'dvv', maxTTL } }),
       ...extra,
     ];
     mockDepositReader();
-    vi.spyOn(faucet, 'loadFaucetPackages').mockResolvedValue(faucetTemplates);
+    vi.spyOn(packageManifest, 'loadRegistryPackages').mockResolvedValue({ rules: tokenRules });
     const listContracts = vi.spyOn(catalogue.operatorLedger, 'listContracts').mockResolvedValue(contracts);
-    return { contracts, listContracts, maxTTL, factories };
+    return { instruments, listContracts, maxTTL };
   }
 
   async function verifyPair(...contracts: readonly canton.Contract[]) {
@@ -428,27 +431,15 @@ describe('pool proposals', () => {
     verifyPoolAvailable(venue, 'new', { base, quote });
   }
 
-  it('derives reserve instruments and the deadline from a single DVV snapshot, excluding LP tokens', async () => {
-    const { listContracts, contracts, factories } = mockProposalVenue();
-    contracts.push(
-      createContract(pool.id, 'other', {
-        ...createPoolValue('extra'),
-        baseToken: createPoolToken('lp:SILVER', '10'),
-        quoteToken: createPoolToken('lp:other', '10'),
-      }),
-      createContract(proposal.id, 'pending', { factoryCid: 'factory', settings }),
-      createContract(config.id, 'config-other', { ...parties, poolCid: 'other', factories }),
+  it('offers configured reserves without the LP instruments of existing and proposed pools', async () => {
+    const { listContracts, instruments } = mockProposalVenue(
+      silverPool,
+      createContract(proposal.id, 'pending', { ...proposalOrigin, settings }),
     );
+    instruments.set('lp:SILVER', 10).set('lp:other', 10);
     vi.spyOn(Date, 'now').mockReturnValue(0);
     const { options } = await loadProposalVenue('operator', 'dvv');
-    expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [
-      delegation,
-      factory,
-      pool,
-      config,
-      proposal,
-      faucetTemplates.rules,
-    ]);
+    expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, factory, pool, proposal, tokenRules]);
     expect(options.settlementDeadline).toBe('1970-01-01T00:15:00.000Z');
     expect(options.reviewUntilMs).toBe(795_000);
     expect(options.tokens).toEqual([
@@ -461,26 +452,31 @@ describe('pool proposals', () => {
   it.each([
     ['delegation', createContract(delegation.id, 'second', parties), 403],
     ['factory', createContract(factory.id, 'second', parties), 409],
-    ['registry', createContract(faucetTemplates.rules.id, 'second', { config: { admin: 'dvv' } }), 409],
+    ['registry', createContract(tokenRules.id, 'second', { config: { admin: 'dvv' } }), 409],
   ] as const)('rejects an ambiguous %s', async (_, contract, status) => {
     mockProposalVenue(contract);
     await expect(loadProposalVenue('operator', 'dvv')).rejects.toMatchObject({ status });
   });
 
-  it('requires the LP settlement factory to belong to the DVV registry too', async () => {
-    const { factories } = mockProposalVenue();
-    factories.lp = { ...factories.lp, settlementFactory: 'another' };
-    await expect(loadProposalVenue('operator', 'dvv')).rejects.toMatchObject({ status: 409 });
+  it('rejects a new LP instrument that is a configured reserve without a pool', async () => {
+    const { instruments } = mockProposalVenue();
+    instruments.set('lp:new', 6);
+    const venue = await loadProposalVenue('operator', 'dvv');
+    expect(() => {
+      verifyPoolAvailable(venue, 'new', { base, quote });
+    }).toThrow(expect.objectContaining({ status: 409 }));
   });
 
-  it.each(['operator', 'other'])('rejects inconsistent reserve precision under %s', async (venueOperator) => {
-    const { contracts, factories } = mockProposalVenue();
-    contracts.push(
-      createContract(pool.id, 'other', { ...otherPool, baseToken: createPoolToken(base.id, '8') }),
-      createContract(config.id, 'adopted', { ...parties, venueOperator, poolCid: 'other', factories }),
-    );
-    await expect(loadProposalVenue('operator', 'dvv')).rejects.toMatchObject({ status: 409 });
-  });
+  it.each(['operator', 'other'])(
+    'excludes only the reserve with conflicting precision under %s',
+    async (venueOperator) => {
+      mockProposalVenue(
+        createContract(pool.id, 'other', { ...otherPool, venueOperator, baseToken: createPoolToken(base.id, '8') }),
+      );
+      const { options } = await loadProposalVenue('operator', 'dvv');
+      expect(options.tokens.map(({ id }) => id)).toEqual(['USD', quote.id]);
+    },
+  );
 
   it('requires enough time to review under the registry maximum TTL', async () => {
     const { maxTTL } = mockProposalVenue();
@@ -496,11 +492,11 @@ describe('pool proposals', () => {
       'a reserve using the new LP instrument',
       createContract(pool.id, 'other', { ...otherPool, baseToken: createPoolToken('lp:new') }),
     ],
-    ['a reversed proposal', createContract(proposal.id, 'pending', { factoryCid: 'factory', settings })],
+    ['a reversed proposal', createContract(proposal.id, 'pending', { ...proposalOrigin, settings })],
     [
       'an active proposal past its seed deadline',
       createContract(proposal.id, 'expired', {
-        factoryCid: 'factory',
+        ...proposalOrigin,
         settings,
         seed: { terms: { settlementDeadline: '2000-01-01T00:00:00.000Z' } },
       }),
@@ -508,13 +504,13 @@ describe('pool proposals', () => {
     [
       'a proposed reserve using the new LP instrument',
       createContract(proposal.id, 'pending', {
-        factoryCid: 'factory',
+        ...proposalOrigin,
         settings: { ...settings, quoteToken: createPoolToken('lp:new') },
       }),
     ],
     [
       'a proposed ID',
-      createContract(proposal.id, 'pending', { factoryCid: 'factory', settings: { ...otherPool, poolId: 'new' } }),
+      createContract(proposal.id, 'pending', { ...proposalOrigin, settings: { ...otherPool, poolId: 'new' } }),
     ],
   ] as const)('rejects a collision with %s', async (_, contract) => {
     await expect(verifyPair(contract)).rejects.toMatchObject({ status: 409 });
@@ -522,7 +518,7 @@ describe('pool proposals', () => {
 
   it('distinguishes venues and instruments with the same symbol but different admins', async () => {
     await verifyPair(
-      createContract(proposal.id, 'pending', { factoryCid: 'factory', settings: { ...settings, dvv: 'other' } }),
+      createContract(proposal.id, 'pending', { ...proposalOrigin, settings: { ...settings, dvv: 'other' } }),
       createContract(pool.id, 'other', {
         ...otherPool,
         ...settings,
@@ -531,11 +527,18 @@ describe('pool proposals', () => {
     );
   });
 
-  it('keeps the pair occupied after the previous factory is archived', async () => {
-    vi.spyOn(canton, 'findArchivedContractOffset').mockResolvedValue(100);
-    await expect(
-      verifyPair(createContract(proposal.id, 'pending', { factoryCid: 'old', settings })),
-    ).rejects.toMatchObject({ status: 409 });
+  it.each([
+    ['another operator', { ...proposalOrigin, venueOperator: 'other' }],
+    ['a previous factory', { ...proposalOrigin, factoryCid: 'old' }],
+  ])('ignores proposals from %s when checking the pair and eligible tokens', async (_, origin) => {
+    const { instruments } = mockProposalVenue(
+      createContract(proposal.id, 'pending', { ...origin, settings }, [origin.venueOperator]),
+    );
+    const lpId = toLpSymbol(settings.poolId);
+    instruments.set(lpId, 6);
+    const venue = await loadProposalVenue('operator', 'dvv');
+    verifyPoolAvailable(venue, 'new', { base, quote });
+    expect(venue.options.tokens.map(({ id }) => id)).toContain(lpId);
   });
 
   const route = '/v1/admin/pool-proposals';
@@ -546,7 +549,26 @@ describe('pool proposals', () => {
   }
 
   const createAmounts = (a: string, b: string) => ({ base: { ...base, amount: a }, quote: { ...quote, amount: b } });
-  it.each([
+  const registry = { allocationFactory: 'other', settlementFactory: 'other' };
+  it.each<[string, Partial<PoolProposalTerms>, number, ...canton.Contract[]]>([
+    ['a first pool without a faucet', {}, 200],
+    [
+      'a new reserve alongside a pool using another registry',
+      {},
+      200,
+      silverPool,
+      createContract(config.id, 'config', {
+        ...parties,
+        poolCid: base.id,
+        factories: { base: registry, quote: registry, lp: registry },
+      }),
+    ],
+    [
+      'an unlisted reserve used in a pool',
+      { quote: { ...quote, id: 'other' } },
+      400,
+      createContract(pool.id, 'other', otherPool),
+    ],
     ['a different operator', { operator: 'other' }, 403],
     ['another DVV', { dvv: 'other' }, 403],
     ['another factory', { factoryCid: 'other' }, 409],
@@ -563,16 +585,19 @@ describe('pool proposals', () => {
     ['a fee of 100%', { feeBps: 10000 }, 400],
     ['an expired deadline', { settlementDeadline: '2000-01-01T00:00:00.000Z' }, 409],
     ['a distant deadline', { settlementDeadline: '2100-01-01T00:00:00.000Z' }, 409],
-    ['a listed pair', { quote: { ...quote, id: 'USD' } }, 409],
-  ] as const)('rejects %s', async (_label, change, status) => {
-    mockProposalVenue();
+    ['a listed pair', { quote: { ...quote, id: 'USD' } }, 409, silverPool],
+  ])('reviews %s', async (_label, change, status, ...contracts) => {
+    mockProposalVenue(...contracts);
+    const loadFaucet = vi.spyOn(faucet, 'loadFaucetPackages').mockResolvedValue(null);
     vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue('operator');
     const { app } = await createVenueApp(operator);
     try {
       const response = await app.inject(`${route}/options`);
+      expect(response.statusCode).toBe(200);
       const payload = { ...createProposalTerms(response.json<PoolProposalOptions>()), ...change };
       const result = await app.inject({ method: 'POST', url: `${route}/${randomUUID()}/review`, payload });
       expect(result.statusCode).toBe(status);
+      expect(loadFaucet).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
@@ -627,7 +652,7 @@ describe('pool proposals', () => {
           .execute();
       await insertProposal(requestId);
       await insertProposal(randomUUID(), other.id, 'REJECTED');
-      vi.mocked(faucet.loadFaucetPackages).mockResolvedValue(null);
+      vi.mocked(packageManifest.loadRegistryPackages).mockRejectedValue(new Error('Registry unavailable'));
       expect(await listProposals()).toEqual([{ ...terms, requestId, status: 'PENDING' }]);
       await expect(insertProposal(randomUUID())).rejects.toMatchObject({ code: '23505' });
       const update = app.db.updateTable('pool_proposals').where('request_id', '=', requestId);

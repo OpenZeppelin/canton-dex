@@ -1,6 +1,9 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { PoolProposalOptions } from '@canton-dex/shared';
+import { Type } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 
 const DEFAULT_BACKEND_HOST = '127.0.0.1';
 const appDirectory = new URL('../../../', import.meta.url);
@@ -65,6 +68,16 @@ export const operatorCredentials = {
 };
 /** The logical ID of this network's Global Synchronizer. Unset, the venue uses the one its participant is connected to. */
 export const configuredSynchronizerId = process.env.DEX_SYNCHRONIZER_ID || undefined;
+
+const reserveInstrumentsFile = process.env.DEX_RESERVE_INSTRUMENTS_FILE;
+const instruments: unknown = reserveInstrumentsFile
+  ? JSON.parse(readFileSync(new URL(reserveInstrumentsFile, appDirectory), 'utf8'))
+  : [];
+Value.Assert(Type.Array(Type.Omit(PoolProposalOptions.properties.tokens.items, ['admin'])), instruments);
+export const reserveInstruments: ReadonlyMap<string, number> = new Map(
+  instruments.map(({ id, decimals }) => [id, decimals]),
+);
+
 export const contractDarPath = fileURLToPath(new URL(requireEnv('DEX_CONTRACT_DAR'), appDirectory));
 /** Set on development networks only. Without it the venue has no test-token faucet. */
 export const faucetDarPath =
