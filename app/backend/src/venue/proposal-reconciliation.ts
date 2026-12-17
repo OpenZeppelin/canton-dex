@@ -100,6 +100,9 @@ async function reconcileProposal(db: Db, row: ProposalRow & { revision: string }
   if (expired && history.outcome === 'absent' && !fundingCheck.pending) {
     if (status === 'PENDING') changes.status = 'EXPIRED';
     if (!status && !row.command_rejected) changes.command_rejected = true;
+  } else if (expired && history.outcome === 'incomplete' && status === 'PENDING' && row.proposal_cid) {
+    const active = await operatorLedger.listContracts(terms.operator, [proposal]);
+    if (active.some(({ contractId }) => contractId === row.proposal_cid)) changes.status = 'EXPIRED';
   }
   if (Object.keys(changes).length) await saveProposalProgress(db, row.request_id, changes, row.revision);
   else if (!fundingCheck.pending && history.outcome === 'absent') return history.end;

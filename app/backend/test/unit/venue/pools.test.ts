@@ -1059,6 +1059,36 @@ describe('pool proposals', () => {
       expect(submit).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+      ['the proposal is active', 'published', true, 'EXPIRED'],
+      ['record time has not passed the deadline', 'published', false, 'PENDING'],
+      ['only another proposal is active', 'other', true, 'PENDING'],
+      ['no proposal is visible', null, true, 'PENDING'],
+    ] as const)('reconciles pruned history after a restart when %s', async (_, cid, past, status) => {
+      const id = randomUUID();
+      const submit = mockSeed();
+      vi.spyOn(seed, 'findProposalCid').mockResolvedValueOnce('published');
+      expect((await authorizeProposal(id)).statusCode).toBe(200);
+      const checkpoint = await expireSeed();
+      checkpoint.mockResolvedValue(false);
+      await reconcile();
+      await app.restart();
+      offsets.clear();
+      checkpoint.mockResolvedValue(past);
+      const ledger = catalogue.operatorLedger;
+      const end = await ledger.loadLedgerEnd();
+      vi.mocked(ledger.api.get).mockResolvedValue({ participantPrunedUpToInclusive: end });
+      vi.spyOn(ledger, 'listContracts').mockResolvedValue(cid ? [createContract(proposal.id, cid, settings)] : []);
+      expect((await reconcile()).status).toBe(status);
+      const events = [closure('PoolProposal_Withdraw', 'operator')];
+      submit.mockImplementationOnce((_actors, _readers, _commands, options) =>
+        Promise.resolve(mockSeedTransaction({ ...options, deduplicationOffset: end }, events)),
+      );
+      const withdrawal = await app.request('operator', 'POST', `${route}/${id}/withdraw`);
+      expect(withdrawal.statusCode).toBe(status === 'EXPIRED' ? 200 : 409);
+      expect((await loadProposal()).status).toBe(status === 'EXPIRED' ? 'WITHDRAWN' : 'PENDING');
+    });
+
     it('withdraws only an expired proposal and records a lost response independently of both funds', async () => {
       const id = randomUUID();
       const withdraw = () => app.request('operator', 'POST', `${route}/${id}/withdraw`);
