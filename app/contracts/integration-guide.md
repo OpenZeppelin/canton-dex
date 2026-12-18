@@ -36,8 +36,8 @@ explicit disclosures.
 | `PoolProposal_Accept` | the reserve registries' rules contracts | the reserve registrars, for the registries' factories |
 | `PoolProposal_Reject` | nothing | nothing; the rejection reads no other contract |
 | `PoolAccess_Request*` | the three registries' rules, `Pool`, `PoolConfig` | the trader alone |
-| `VenueDelegation_Settle*` | the three registries' rules, `Pool`, `PoolConfig`, the two reserve holdings of the cited `PoolState` | `dvv`, for the traders' allocations and the registries' locked holdings |
-| `VenueDelegation_CancelRequest` | the three registries' rules, `Pool`, `PoolConfig` | `dvv` |
+| `VenueDelegation_Settle*` | the three registries' rules, `Pool`, `PoolConfig`, the two reserve holdings of the cited `PoolState` and any locked holdings the DVV cannot read | `dvv`, for the traders' allocations |
+| `VenueDelegation_CancelRequest` | the three registries' rules, `Pool`, `PoolConfig` and any locked holdings the DVV cannot read | `dvv` |
 | `VenueDelegation_GrantPoolAccess`, `_RevokePoolAccess` | nothing further; the operator observes the configuration | `dvv` |
 
 Disclose current contracts only: a command that discloses a reserve holding a previous batch
