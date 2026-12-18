@@ -1,4 +1,5 @@
 import type { DexClient, PoolSummary } from '@canton-dex/client';
+import { listCip103Balances } from '@canton-dex/client/wallets';
 import {
   Button,
   Card,
@@ -9,10 +10,11 @@ import {
   TabsList,
   TabsTrigger,
 } from '@openzeppelin/ui-components';
-import { useEffect, useId, useRef, useState } from 'react';
-import { useAsync } from '../../app/async';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { ErrorBanner, useAsync } from '../../app/async';
+import { useWalletConnection } from '../../app/walletConnection';
 import { DepositTicket } from './DepositTicket';
-import { getPositionRead } from './helpers';
+import { getPositionRead, type PoolBalances } from './helpers';
 import { PositionCard } from './PositionCard';
 import { SwapTicket } from './SwapTicket';
 import { TokenPair } from './TokenPair';
@@ -38,6 +40,26 @@ export function TraderPoolPage({
   // The page is mounted only while its pool is open, so a reopened pool reads its position afresh.
   const positions = useAsync((signal) => client.positions.listPositions({ signal }), { pollWhile: () => true });
   const positionRead = getPositionRead(positions, pool.poolId);
+  const { cip103Wallet, snapSession } = useWalletConnection();
+  const wallet = cip103Wallet ?? snapSession;
+  const holdings = useAsync(
+    async (signal) => {
+      if (!cip103Wallet) return { wallet, balances: await client.faucet.listBalances({ signal }) };
+      const party = await client.onboarding.loadOwnOnboarding({ signal });
+      if (!party?.verifiedPartyId) throw new Error('Your account needs a verified party.');
+      return { wallet, balances: await listCip103Balances(cip103Wallet, party.verifiedPartyId) };
+    },
+    { enabled: !!wallet && canRequest, reloadKey: wallet, pollWhile: () => true },
+  );
+  const balances: PoolBalances = !wallet
+    ? 'disconnected'
+    : !holdings.error && holdings.data?.wallet === wallet
+      ? holdings.data.balances
+      : 'unavailable';
+  const onFinished = useCallback(() => {
+    positions.reload();
+    holdings.reload();
+  }, [positions.reload, holdings.reload]);
   const heading = useRef<HTMLHeadingElement>(null);
   const statusId = useId();
   const poolNameId = useId();
@@ -48,7 +70,16 @@ export function TraderPoolPage({
   }, []);
 
   const panels = {
-    Swap: <SwapTicket client={client} pool={pool} canSwap={canRequest} statusId={statusId} />,
+    Swap: (
+      <SwapTicket
+        client={client}
+        pool={pool}
+        balances={balances}
+        onFinished={holdings.reload}
+        canSwap={canRequest}
+        statusId={statusId}
+      />
+    ),
     Deposit: (
       <DepositTicket
         pool={pool}
@@ -56,7 +87,8 @@ export function TraderPoolPage({
         canDeposit={canRequest}
         statusId={statusId}
         client={client}
-        onFinished={positions.reload}
+        balances={balances}
+        onFinished={onFinished}
       />
     ),
     Withdraw: (
@@ -66,7 +98,8 @@ export function TraderPoolPage({
         positionRead={positionRead}
         canWithdraw={canRequest}
         statusId={statusId}
-        onFinished={positions.reload}
+        balances={balances}
+        onFinished={onFinished}
       />
     ),
   };
@@ -113,6 +146,9 @@ export function TraderPoolPage({
           <PositionCard pool={pool} positionRead={positionRead} onRetry={positions.reload} />
         </div>
         <Card className="liquidity-create-ticket">
+          {wallet && canRequest && (
+            <ErrorBanner error={holdings.error} title="Could not check balances" onRetry={holdings.reload} />
+          )}
           <Tabs value={operation} onValueChange={setOperation} className="gap-[18px]">
             <TabsList aria-label="Pool operations">
               {operations.map((name) => (

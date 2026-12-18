@@ -104,6 +104,8 @@ describe('reviewing an application', () => {
       name: `Pool ${String(index)}`,
       baseSymbol: 'USD',
       quoteSymbol: 'EUR',
+      baseAdmin: 'dvv',
+      quoteAdmin: 'dvv',
       baseDecimals: 2,
       quoteDecimals: 2,
       spotPrice: null,

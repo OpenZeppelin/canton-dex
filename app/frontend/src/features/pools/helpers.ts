@@ -1,5 +1,6 @@
 import {
   DexClientError,
+  type Balance,
   type CancelReason,
   type LiquidityRequestState,
   type LiquidityRequestSummary,
@@ -26,6 +27,25 @@ export const poolPausedMessage = 'The operator paused this pool, so it settles n
 export const TOLERANCE_PRESETS_BPS = [10, 50, 100] as const;
 /** The tolerance a ticket starts with, in basis points. */
 export const DEFAULT_TOLERANCE_BPS = 50;
+
+/** A disconnected trader can review a quote. Once connected, wait for that wallet's holdings. */
+export type PoolBalances = 'disconnected' | 'unavailable' | readonly Balance[];
+
+export function getBalance(balances: PoolBalances, admin: string, symbol: string) {
+  if (typeof balances === 'string') return balances;
+  return (
+    balances.find((b) => b.admin === admin && b.instrumentId === symbol) ?? { available: '0', largestUnlocked: '0' }
+  );
+}
+
+export function getBalanceError(balance: ReturnType<typeof getBalance>, amount: string, symbol: string) {
+  if (typeof balance === 'string') return;
+  const units = decimalToUnits(amount);
+  if (units > decimalToUnits(balance.available))
+    return `Insufficient ${symbol} balance. Available: ${balance.available}.`;
+  if (units > decimalToUnits(balance.largestUnlocked))
+    return `Use at most ${balance.largestUnlocked} ${symbol} from one unlocked holding.`;
+}
 
 /** The trader's status line for the pool: their access, then the operator's pause. */
 export function getPoolStatusLabel({ hasPoolAccess, paused }: PoolSummary, catalogueError?: Error) {

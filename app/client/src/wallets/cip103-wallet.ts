@@ -17,6 +17,7 @@ import {
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
   findHolding,
+  sumHoldings,
   type SwapAuthorization,
   swapDeadlineMessage,
   type SwapRecovery,
@@ -167,6 +168,12 @@ async function requireWalletParty(wallet: Cip103Wallet, partyId: string) {
   const accounts = await wallet.listAccounts();
   if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
     throw new Error('Select the linked party in your wallet before approving this request.');
+}
+
+/** Reads the same holdings that the wallet selects from at approval. */
+export async function listCip103Balances(wallet: Cip103Wallet, partyId: string) {
+  await requireWalletParty(wallet, partyId);
+  return sumHoldings(await wallet.listHoldings(partyId), partyId);
 }
 
 /**

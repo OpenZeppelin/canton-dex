@@ -394,9 +394,9 @@ describe('reading balances', () => {
       ],
     ]);
     expect(await faucetLedger.listBalances(trader, TRADER)).toEqual([
-      { admin: DVV, instrumentId: 'BASE', available: '1000.5', locked: '119' },
-      { admin: DVV, instrumentId: 'QUOTE', available: '10', locked: '0' },
-      { admin: 'other::1220', instrumentId: 'BASE', available: '5', locked: '0' },
+      { admin: DVV, instrumentId: 'BASE', available: '1000.5', locked: '119', largestUnlocked: '1000' },
+      { admin: DVV, instrumentId: 'QUOTE', available: '10', locked: '0', largestUnlocked: '7' },
+      { admin: 'other::1220', instrumentId: 'BASE', available: '5', locked: '0', largestUnlocked: '5' },
     ]);
     expect(ledger.forCaller).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'trader-token');
     expect(ledger.readPages()).toMatchObject([
@@ -405,11 +405,26 @@ describe('reading balances', () => {
     ]);
   });
 
+  it('limits a request to a single unlocked holding in the basic account', async () => {
+    mockTraderHoldings([
+      [
+        createHolding('BASE', '10'),
+        createHolding('BASE', '10.0000000001'),
+        createHolding('BASE', '25', { lock: { holders: [DVV] } }),
+        createHolding('BASE', '50', { account: { owner: TRADER, provider: null, id: 'savings' } }),
+        createHolding('BASE', '75', { account: { owner: TRADER, provider: DVV, id: '' } }),
+      ],
+    ]);
+    expect(await faucetLedger.listBalances(trader, TRADER)).toEqual([
+      { admin: DVV, instrumentId: 'BASE', available: '145.0000000001', locked: '25', largestUnlocked: '10.0000000001' },
+    ]);
+  });
+
   it('totals more holdings than the participant answers in one list', async () => {
     const many = Array.from({ length: 250 }, (_, index) => createHolding('BASE', `${String(index + 1)}.0000000000`));
     mockTraderHoldings([many.slice(0, 200), many.slice(200)]);
     expect(await faucetLedger.listBalances(trader, TRADER)).toEqual([
-      { admin: DVV, instrumentId: 'BASE', available: '31375', locked: '0' },
+      { admin: DVV, instrumentId: 'BASE', available: '31375', locked: '0', largestUnlocked: '250' },
     ]);
   });
 
@@ -437,8 +452,8 @@ describe('reading balances', () => {
       createRegistryHolding('QUOTE', '900.0000000000', { account: { owner: 'someone::1220', provider: null, id: '' } }),
     ]);
     expect(await faucetLedger.listLinkedBalances(trader, TRADER)).toEqual([
-      { admin: DVV, instrumentId: 'BASE', available: '1000', locked: '20' },
-      { admin: DVV, instrumentId: 'QUOTE', available: '3', locked: '0' },
+      { admin: DVV, instrumentId: 'BASE', available: '1000', locked: '20', largestUnlocked: '1000' },
+      { admin: DVV, instrumentId: 'QUOTE', available: '3', locked: '0', largestUnlocked: '3' },
     ]);
     expect(read).toHaveBeenCalledExactlyOnceWith(DVV, [faucetTemplates.holding]);
     expect(ledger.readPages()).toEqual([]);
@@ -451,8 +466,8 @@ describe('reading balances', () => {
       [createActAs(TRADER)],
     );
     expect(await faucetLedger.listLinkedBalances(trader, TRADER)).toEqual([
-      { admin: DVV, instrumentId: 'BASE', available: '4', locked: '0' },
-      { admin: DVV, instrumentId: 'QUOTE', available: '2', locked: '0' },
+      { admin: DVV, instrumentId: 'BASE', available: '4', locked: '0', largestUnlocked: '4' },
+      { admin: DVV, instrumentId: 'QUOTE', available: '2', locked: '0', largestUnlocked: '2' },
     ]);
     expect(ledger.readPages()).toHaveLength(2);
     expect(read).not.toHaveBeenCalled();

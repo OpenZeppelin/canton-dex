@@ -13,7 +13,7 @@ import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { operatorPoolPausedLabel, poolRunningLabel } from './features/pools/helpers';
 import { RESULT_POLL_MS } from './features/pools/useLiquidityRequest';
-import { createPoolForTest } from './test/client';
+import { createBalanceForTest, createPoolForTest, mockPoolBalances } from './test/client';
 import { clickButton, clientForTest, createOnboardingIn, createParty, selectTab, signer } from './test/onboarding';
 import { createSwapRecoveryForTest, createSwapRequestForTest } from './test/swaps';
 import {
@@ -139,6 +139,11 @@ function depositSetup(walletKind: 'snap' | 'cip103' = 'snap') {
   const onboarding = createOnboardingIn('COMPLETED');
   const partyId = onboarding.verifiedPartyId ?? '';
   client.onboarding.loadOwnOnboarding.mockResolvedValue(onboarding);
+  mockPoolBalances(client, [
+    createBalanceForTest('dCBTC', '0.25'),
+    createBalanceForTest('cUSDC', '100.5'),
+    createBalanceForTest(bitcoinPool.lpSymbol, '3'),
+  ]);
   const wallet = createSnapWalletForTest();
   wallet.signDeposit.mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
   const connection = createWalletConnectionForTest();
@@ -577,6 +582,25 @@ it('opens the pools from the navbar and keeps the application draft behind them'
   expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' })).value).toBe('Trader draft');
 });
 
+it.each([
+  ['dCBTC', '0.2', '100.5', 'Insufficient dCBTC balance. Available: 0.2.'],
+  ['cUSDC', '0.25', '100', 'Insufficient cUSDC balance. Available: 100.'],
+])('blocks deposit review when the quote needs more %s than available', async (_symbol, base, quote, message) => {
+  const { client, show } = depositSetup();
+  client.faucet.listBalances.mockResolvedValue([
+    createBalanceForTest('dCBTC', base),
+    createBalanceForTest('cUSDC', quote),
+  ]);
+  show();
+  await openBitcoinPool();
+  await selectTab('Deposit');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
+  await screen.findByText(message);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Review deposit' }).disabled).toBe(true);
+  fireEvent.submit(screen.getByRole('form', { name: 'Deposit' }));
+  expect(screen.queryByRole('form', { name: 'Review deposit' })).toBeNull();
+});
+
 it('quotes the edited side and shows the exact amounts and limits before preparing a deposit', async () => {
   const { client, reviewDeposit, wallet } = depositSetup();
   await reviewDeposit();
@@ -958,6 +982,23 @@ function withdrawalSetup(walletKind: 'snap' | 'cip103' = 'snap') {
   }
   return { ...setup, client, reviewWithdrawal };
 }
+
+it('limits Max and withdrawal review to a single unlocked LP holding', async () => {
+  const { client, show } = withdrawalSetup();
+  client.faucet.listBalances.mockResolvedValue([createBalanceForTest(bitcoinPool.lpSymbol, '3', '2')]);
+  show();
+  await openBitcoinPool();
+  await selectTab('Withdraw');
+  await screen.findByText('3 LP available');
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' });
+  fireEvent.change(input, { target: { value: '3' } });
+  await screen.findByText('Use at most 2 LP from one unlocked holding.');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' }).disabled).toBe(true);
+  await clickButton('Max');
+  expect(input.value).toBe('2');
+  await screen.findByText('0.2 dCBTC + 80 cUSDC');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' }).disabled).toBe(false);
+});
 
 it('signs the reviewed withdrawal with the Snap wallet, reports what it paid out and reloads the position', async () => {
   const { client, wallet, partyId, reviewWithdrawal } = withdrawalSetup();

@@ -25,6 +25,7 @@ import {
   approveCip103Swap,
   approveCip103SwapRecovery,
   createLedgerReader,
+  listCip103Balances,
 } from './cip103-wallet.js';
 
 const { command, quote, requestId } = cip103Deposit;
@@ -59,6 +60,21 @@ function connectCip103Wallet(accounts = [account], response: unknown = activeGra
   wallet.listAccounts.mockResolvedValue(accounts);
   return { wallet, ledgerApi, onBeforeApproval: vi.fn() };
 }
+
+it('reports the largest unlocked holding separately from the total without requesting approval', async () => {
+  const { wallet } = connectCip103Wallet();
+  await expect(listCip103Balances(wallet, partyId)).resolves.toEqual([
+    { admin: 'issuer', instrumentId: 'BASE', available: '19.99', locked: '100', largestUnlocked: '10' },
+    { admin: 'issuer', instrumentId: 'QUOTE', available: '15', locked: '0', largestUnlocked: '15' },
+  ]);
+  expect(wallet.approveTransaction).not.toHaveBeenCalled();
+});
+
+it('does not query the participant for another wallet account', async () => {
+  const { wallet, ledgerApi } = connectCip103Wallet([]);
+  await expect(listCip103Balances(wallet, partyId)).rejects.toThrow('Select the linked party');
+  expect(ledgerApi).not.toHaveBeenCalled();
+});
 
 it('checks its own grant and holdings on the participant and approves only the reviewed terms', async () => {
   const { wallet, ledgerApi, onBeforeApproval } = connectCip103Wallet();

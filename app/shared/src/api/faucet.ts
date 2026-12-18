@@ -84,4 +84,6 @@ export interface Balance {
   instrumentId: string;
   available: string;
   locked: string;
+  /** The most a single unlocked holding in the party's basic account can cover. */
+  largestUnlocked: string;
 }

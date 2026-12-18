@@ -1,5 +1,6 @@
 import {
   DexClientError,
+  type Balance,
   type PoolProposalOptions,
   type PoolProposalTerms,
   type Position,
@@ -12,7 +13,7 @@ import { createWalletConnection, WalletError, type approveCip103Swap } from '@ca
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
-import { createClientForTest, createPoolForTest } from '../../test/client';
+import { createBalanceForTest, createClientForTest, createPoolForTest, mockPoolBalances } from '../../test/client';
 import { clickButton, createOnboardingIn, selectTab, signer } from '../../test/onboarding';
 import {
   createSnapSwapPreparationForTest,
@@ -1135,10 +1136,12 @@ async function openAuthorizableSwap({
   wallet,
   registered = 'cip103',
   clockSkewMs = 0,
+  balances = [createBalanceForTest('dCBTC', '10')],
 }: {
   wallet?: Parameters<ReturnType<typeof createWalletConnectionForTest>['setSnapshot']>[0] | undefined;
   registered?: SwapAuthorization['wallet'];
   clockSkewMs?: number;
+  balances?: Balance[];
 } = {}) {
   vi.useFakeTimers({ toFake: ['Date'], now: reviewTime + clockSkewMs });
   const client = createClientForTest();
@@ -1152,6 +1155,7 @@ async function openAuthorizableSwap({
     Promise.resolve(createSwapSnapshot(poolId, { reportedAtMs: Date.now() - clockSkewMs })),
   );
   client.onboarding.loadOwnOnboarding.mockResolvedValue(swapOnboarding);
+  mockPoolBalances(client, balances);
   client.swaps.loadSwapAuthorization.mockImplementation((poolId) =>
     Promise.resolve(createSwapAuthorizationForTest(poolId, swapPartyId, registered)),
   );
@@ -1167,6 +1171,22 @@ async function openAuthorizableSwap({
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
   return { client, approve, cip103Wallet, connection, swap };
 }
+
+it.each([
+  ['insufficient', '9', '9', 'Insufficient dCBTC balance. Available: 9.'],
+  ['split across holdings', '12', '6', 'Use at most 6 dCBTC from one unlocked holding.'],
+])('blocks swap review when the wallet balance is %s', async (_case, available, largest, message) => {
+  const { client, swap } = await openAuthorizableSwap({
+    balances: [
+      { ...createBalanceForTest('dCBTC', '50'), admin: 'other' },
+      createBalanceForTest('dCBTC', available, largest),
+    ],
+  });
+  await swap.findByText(message);
+  expect(swap.getByRole<HTMLButtonElement>('button', { name: 'Review swap' }).disabled).toBe(true);
+  expect(client.faucet.listBalances).not.toHaveBeenCalled();
+  expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
+});
 
 async function reviewAuthorizableSwap(options?: Parameters<typeof openAuthorizableSwap>[0]) {
   const opened = await openAuthorizableSwap(options);
