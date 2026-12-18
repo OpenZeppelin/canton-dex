@@ -1,0 +1,55 @@
+-- | Gives the demo operator holdings of its own, so it can seed a new pool through the DEX:
+-- the demo pools' seeds spend every holding that bootstrap mints to the operator.
+module OperatorFunds where
+
+import DA.Optional (isNone)
+import DA.Time (addRelTime, minutes)
+import Daml.Script
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..), TokenRules_OfferMint(..))
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.TransferInstructionV2 qualified as T
+import Splice.TokenStandard.Utils (basicAccount)
+
+-- | One instrument of the DVV's registry and the amount the operator should hold of it.
+data OperatorFund = OperatorFund with
+    instrumentId : Text
+    amount : Decimal
+  deriving (Eq, Show)
+
+-- | The venue parties and the holdings the operator should have.
+data OperatorFundsInput = OperatorFundsInput with
+    operator : Party
+    dvv : Party
+    funds : [OperatorFund]
+  deriving (Eq, Show)
+
+eExpectedOneRegistry : Text
+eExpectedOneRegistry = "Expected one token registry of the DVV"
+
+eFundMintIncomplete : Text
+eFundMintIncomplete = "The operator fund must settle into one holding"
+
+-- | Mints each fund the operator does not hold yet as one unlocked holding of at least its amount,
+-- and returns the instruments it minted. A rerun mints nothing the operator still holds.
+fundOperator : OperatorFundsInput -> Script [Text]
+fundOperator OperatorFundsInput{..} = do
+  registries <- queryFilter @TokenRules dvv (\rules -> rules.config.admin == dvv)
+  registry <- case registries of
+    [(cid, _)] -> pure cid
+    _ -> error eExpectedOneRegistry
+  minted <- forA funds $ \OperatorFund{..} -> do
+    held <- queryFilter @TokenHolding operator $ \h ->
+      h.holding.account == basicAccount operator && h.holding.instrumentId.admin == dvv
+        && h.holding.instrumentId.id == instrumentId && h.holding.amount >= amount && isNone h.holding.lock
+    if not (null held) then pure [] else do
+      requestedAt <- getTime
+      offerCid <- submit dvv $ exerciseCmd registry TokenRules_OfferMint with
+        receiver = basicAccount operator; instrumentId; amount; requestedAt
+        executeBefore = addRelTime requestedAt (minutes 10); reason = "Demo operator funds"
+      accepted <- submit operator $ exerciseCmd offerCid T.TransferInstruction_Accept with
+        actors = [operator]; extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+      case accepted.output of
+        T.TransferInstructionResult_Completed [_] -> pure [instrumentId]
+        _ -> error eFundMintIncomplete
+  pure (concat minted)
