@@ -193,7 +193,9 @@ export async function listSeedAvailability(settlementDeadlines: readonly string[
   const recoverAfter = settlementDeadlines.map((deadline) => Date.parse(deadline) + ledgerTimeToleranceMs);
   // Without a record time no seed is recoverable yet, but the list still loads.
   const recordTime = recoverAfter.some((ms) => now > ms)
-    ? await findRecordTime(operatorLedger.api, await loadSynchronizerId()).catch(() => undefined)
+    ? await loadSynchronizerId()
+        .then((synchronizerId) => findRecordTime(operatorLedger.api, synchronizerId))
+        .catch(() => undefined)
     : undefined;
   return recoverAfter.map((recoverAfterMs) => ({
     recoverAfterMs,

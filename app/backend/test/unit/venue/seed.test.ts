@@ -161,3 +161,18 @@ it('reads the record time once for every seed, and only after a deadline passed'
   await listSeedAvailability(deadlines.slice(2));
   expect(findRecordTime).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['the synchronizer lookup', 'loadSynchronizerId'],
+  ['the record time', 'findRecordTime'],
+] as const)('reports no seed recoverable when %s fails', async (_label, failing) => {
+  vi.spyOn(pools, 'loadSynchronizerId').mockResolvedValue('synchronizer');
+  vi.spyOn(canton, 'findRecordTime').mockResolvedValue(10n ** 30n);
+  const failure = new Error('Expected exactly one venue synchronizer');
+  if (failing === 'loadSynchronizerId') vi.mocked(pools.loadSynchronizerId).mockRejectedValue(failure);
+  else vi.mocked(canton.findRecordTime).mockRejectedValue(failure);
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2000-01-01T00:05:00Z'));
+  expect(await listSeedAvailability(['2000-01-01T00:00:00.000Z'])).toEqual([
+    { recoverAfterMs: Date.parse('2000-01-01T00:01:00Z'), canRecover: false },
+  ]);
+});
