@@ -257,3 +257,57 @@ export function formatRequestResult(state: LiquidityRequestState) {
   if (result.outcome === 'settled') return 'Settled';
   return `Not settled (${result.cause}), ${fundsLabels[result.funds]}`;
 }
+
+/** A suggested seed is this fraction of the token's largest reserve at the venue: a tenth. */
+const SUGGESTED_SEED_RESERVE_DIVISOR = 10n;
+
+/** The token's reserves in the pools whose current state the venue read. */
+function getTokenReserves(pools: readonly PoolSummary[], token: string) {
+  return pools.flatMap(({ baseSymbol, quoteSymbol, reserves }) => {
+    if (!reserves) return [];
+    if (baseSymbol === token)
+      return [{ reserve: reserves.baseReserve, other: quoteSymbol, otherReserve: reserves.quoteReserve }];
+    if (quoteSymbol === token)
+      return [{ reserve: reserves.quoteReserve, other: baseSymbol, otherReserve: reserves.baseReserve }];
+    return [];
+  });
+}
+
+/** A tenth of the token's largest reserve in the venue's pools, rounded down to its decimals, if any pool holds it. */
+export function findSuggestedSeedAmount(pools: readonly PoolSummary[], token: string, decimals: number) {
+  const largest = getTokenReserves(pools, token)
+    .map(({ reserve }) => decimalToUnits(reserve))
+    .reduce((max, units) => (units > max ? units : max), 0n);
+  const step = 10n ** BigInt(DAML_DECIMAL_PLACES - decimals);
+  const suggested = (largest / SUGGESTED_SEED_RESERVE_DIVISOR / step) * step;
+  return suggested > 0n ? unitsToDecimal(suggested) : undefined;
+}
+
+/** How many quote tokens one base token is worth in the venue's pools, through a token both trade against. */
+export interface ImpliedPrice {
+  through: string;
+  /** Reserve units: the price is `numerator / denominator`. */
+  numerator: bigint;
+  denominator: bigint;
+}
+
+export function findImpliedPrice(pools: readonly PoolSummary[], base: string, quote: string): ImpliedPrice | undefined {
+  for (const baseSide of getTokenReserves(pools, base)) {
+    const quoteSide = getTokenReserves(pools, quote).find(({ other }) => other === baseSide.other);
+    if (!quoteSide || baseSide.other === quote) continue;
+    // (through per base) / (through per quote)
+    return {
+      through: baseSide.other,
+      numerator: decimalToUnits(baseSide.otherReserve) * decimalToUnits(quoteSide.reserve),
+      denominator: decimalToUnits(baseSide.reserve) * decimalToUnits(quoteSide.otherReserve),
+    };
+  }
+}
+
+/** The quote amount that opens the pool at the price, rounded down to the quote token's decimals. */
+export function toImpliedQuoteAmount(baseAmount: string, { numerator, denominator }: ImpliedPrice, decimals: number) {
+  if (denominator === 0n) return undefined;
+  const step = 10n ** BigInt(DAML_DECIMAL_PLACES - decimals);
+  const units = ((decimalToUnits(baseAmount) * numerator) / denominator / step) * step;
+  return units > 0n ? unitsToDecimal(units) : undefined;
+}

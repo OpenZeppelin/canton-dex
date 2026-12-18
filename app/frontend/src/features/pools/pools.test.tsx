@@ -34,7 +34,10 @@ import {
   swapReservesConflictMessage,
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
+  findImpliedPrice,
+  findSuggestedSeedAmount,
   formatTimeLeft,
+  toImpliedQuoteAmount,
 } from './helpers';
 import { VenuePools } from './VenuePools';
 import { RequestResult } from './RequestResult';
@@ -1848,6 +1851,37 @@ it('checks a restored swap at once and offers a new review once the venue report
   expect(screen.getByRole('form', { name: 'Swap' })).toBeDefined();
 });
 
+describe('seed suggestions', () => {
+  const createReservePool = (baseSymbol: string, quoteSymbol: string, baseReserve: string, quoteReserve: string) => ({
+    ...createPoolForTest(`${baseSymbol}-${quoteSymbol}`, baseSymbol),
+    quoteSymbol,
+    reserves: { baseReserve, quoteReserve, lpTokenSupply: '1', lockedSupply: '1' },
+  });
+  const pools = [
+    createReservePool('dCBTC', 'cUSDC', '10', '1000000'),
+    createReservePool('cUSDC', 'deXAU', '1000000', '250'),
+    createReservePool('TINY', 'cUSDC', '5', '1'),
+    { ...createReservePool('ETH', 'cUSDC', '5', '10000'), reserves: null },
+  ];
+
+  it.each([
+    ['a tenth of the largest reserve', 'cUSDC', 6, '100000'],
+    ['nothing below one step of the token', 'TINY', 0, undefined],
+    ['nothing for a pool without state', 'ETH', 6, undefined],
+  ])('suggests %s', (_label, token, decimals, amount) => {
+    expect(findSuggestedSeedAmount(pools, token, decimals)).toBe(amount);
+  });
+
+  it('prices a new pair through a token both pools share, in either order', () => {
+    const price = findImpliedPrice(pools, 'dCBTC', 'deXAU');
+    expect(price?.through).toBe('cUSDC');
+    if (!price) throw new Error('Expected a price');
+    expect(toImpliedQuoteAmount('0.1', price, 6)).toBe('2.5');
+    expect(toImpliedQuoteAmount('0.0000001', price, 0)).toBeUndefined();
+    expect(findImpliedPrice(pools, 'dCBTC', 'ETH')).toBeUndefined();
+  });
+});
+
 describe('time left before a deadline', () => {
   it.each([
     ['a day', 86_340_000, '23 h 59 min'],
@@ -1898,8 +1932,8 @@ describe('pool proposals', () => {
     await screen.findByRole('combobox', { name: 'Base token' });
     chooseToken('Base', base.id);
     chooseToken('Quote', quote.id);
-    fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: terms.base.amount } });
-    fireEvent.change(screen.getByLabelText('Quote amount'), { target: { value: terms.quote.amount } });
+    fireEvent.change(screen.getByLabelText('Base amount for seed'), { target: { value: terms.base.amount } });
+    fireEvent.change(screen.getByLabelText('Quote amount for seed'), { target: { value: terms.quote.amount } });
     await clickButton('Review terms');
     return { client, view };
   }
@@ -1910,7 +1944,7 @@ describe('pool proposals', () => {
     await screen.findByText('25 deXAU per dCBTC');
     expect(screen.getByText(/locked permanently.*no LP tokens/)).toBeDefined();
     expect(screen.getByText(venue.operator)).toBeDefined();
-    expect(screen.getByText('30 bps (0.3%)')).toBeDefined();
+    expect(screen.getByText('30 bps (0.3% of each swap)')).toBeDefined();
     expect(document.querySelector('time')?.dateTime).toBe(venue.settlementDeadline);
     await clickButton('Cancel');
     expect(screen.queryByText('25 deXAU per dCBTC')).toBeNull();
@@ -1929,7 +1963,7 @@ describe('pool proposals', () => {
 
     listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING', funds: null }]);
     await clickButton('Fund and propose');
-    await screen.findByText('dCBTC/deXAU · PENDING');
+    await screen.findByText('dCBTC/deXAU · Awaiting the DVV');
     expect(authorizePoolProposal).toHaveBeenLastCalledWith('review', terms);
     expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
   });
@@ -1939,12 +1973,12 @@ describe('pool proposals', () => {
     await clickButton('Edit terms');
     expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
     client.admin.loadPoolProposalOptions.mockClear();
-    fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: '0.0000001' } });
+    fireEvent.change(screen.getByLabelText('Base amount for seed'), { target: { value: '0.0000001' } });
     await clickButton('Review terms');
     expect(screen.getByRole('alert').textContent).toContain('6 decimal places');
     expect(client.admin.reviewPoolProposal).toHaveBeenCalledOnce();
     expect(client.admin.loadPoolProposalOptions).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: '100000000000' } });
+    fireEvent.change(screen.getByLabelText('Base amount for seed'), { target: { value: '100000000000' } });
     await clickButton('Review terms');
     await screen.findByText('<0.0000000001 deXAU per dCBTC');
   });
@@ -1956,7 +1990,7 @@ describe('pool proposals', () => {
       { ...terms, requestId: 'review', status: 'PENDING', funds: null },
     ]);
     await clickButton('Fund and propose');
-    await screen.findByText('dCBTC/deXAU · PENDING');
+    await screen.findByText('dCBTC/deXAU · Awaiting the DVV');
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
     });
@@ -1986,7 +2020,7 @@ describe('pool proposals', () => {
     render(<VenuePools client={client} role="OPERATOR" />);
     await clickButton('Recover deXAU');
     fireEvent(document, new Event('visibilitychange'));
-    await screen.findByText(fails ? /Refresh failed/ : 'dCBTC/deXAU · EXPIRED');
+    await screen.findByText(fails ? /Refresh failed/ : 'dCBTC/deXAU · Expired');
     const recover = screen.getByRole<HTMLButtonElement>('button', { name: 'Recover deXAU' });
     expect(recover.disabled).toBe(true);
     fireEvent.click(recover);
@@ -2031,13 +2065,35 @@ describe('pool proposals', () => {
     expect(recoverPoolSeed).toHaveBeenCalledExactlyOnceWith(requestId, { side: 'quote' });
   });
 
+  it('suggests seed amounts from the pools that trade both tokens', async () => {
+    const client = createClientForTest();
+    const createReservePool = (baseSymbol: string, baseReserve: string) => ({
+      ...createPoolForTest(baseSymbol, baseSymbol),
+      reserves: { baseReserve, quoteReserve: '1000000', lpTokenSupply: '1', lockedSupply: '1' },
+    });
+    client.pools.listPools.mockResolvedValue([createReservePool(base.id, '10'), createReservePool(quote.id, '250')]);
+    client.admin.loadPoolProposalOptions.mockResolvedValue(options);
+    render(<VenuePools client={client} role="OPERATOR" />);
+    await clickButton('New pool');
+    await screen.findByRole('combobox', { name: 'Base token' });
+    chooseToken('Base', base.id);
+    chooseToken('Quote', quote.id);
+    await clickButton(`Use 1 ${base.id}`);
+    expect(screen.getByLabelText<HTMLInputElement>('Base amount for seed').value).toBe('1');
+    expect(screen.getByText(/prices dCBTC at 25 deXAU through its cUSDC pools/)).toBeDefined();
+    fireEvent.change(screen.getByLabelText('Quote amount for seed'), { target: { value: '2,5' } });
+    await clickButton(`Use 25 ${quote.id}`);
+    expect(screen.getByLabelText<HTMLInputElement>('Quote amount for seed').value).toBe('25');
+    expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
+  });
+
   it('keeps the form editable when the pair is taken', async () => {
     const { client } = await reviewPair();
     await clickButton('Edit terms');
     client.admin.reviewPoolProposal.mockRejectedValue(new Error('Pair unavailable'));
     await clickButton('Review terms');
     await screen.findByText(/Pair unavailable/);
-    expect(screen.getByLabelText<HTMLInputElement>('Base amount').value).toBe('0.1');
+    expect(screen.getByLabelText<HTMLInputElement>('Base amount for seed').value).toBe('0.1');
   });
 
   it('closes the review window before settlement', async () => {
@@ -2061,7 +2117,7 @@ describe('pool proposals', () => {
       },
     ]);
     render(<VenuePools client={client} role="OPERATOR" />);
-    await screen.findByText('dCBTC/deXAU · EXPIRED');
+    await screen.findByText('dCBTC/deXAU · Expired');
   });
 
   const proposal = {

@@ -80,7 +80,7 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
         </p>
       )}
       {operator ? (
-        <PoolProposals admin={client.admin} />
+        <PoolProposals admin={client.admin} pools={pools.data ?? []} />
       ) : (
         <PoolProposalReviews governance={client.governance} onCreated={onCreated} />
       )}
