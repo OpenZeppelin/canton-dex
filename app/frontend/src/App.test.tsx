@@ -299,7 +299,7 @@ it.each([
   },
 );
 
-it('lets the operator pause a running pool and resume it', async () => {
+it('asks the operator to confirm a pause and lets them resume directly', async () => {
   const { client, show } = operatorSetup();
   const { poolId, name } = bitcoinPool;
   client.pools.listPools.mockResolvedValue([bitcoinPool]);
@@ -317,6 +317,11 @@ it('lets the operator pause a running pool and resume it', async () => {
   expect(card.getByText(poolRunningLabel)).toBeDefined();
 
   fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  const dialog = within(screen.getByRole('dialog', { name: `Pause ${name}?` }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(client.admin.pausePool).not.toHaveBeenCalled();
+  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  await clickButton('Confirm pause');
   await card.findByText(operatorPoolPausedLabel);
   fireEvent.click(card.getByRole('button', { name: `Resume pool ${name}` }));
   await card.findByText(poolRunningLabel);
@@ -337,6 +342,7 @@ it('shows no pause and offers no action while the operator’s pool list fails t
   const card = within(await screen.findByRole('group', { name }));
 
   fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  await clickButton('Confirm pause');
   await card.findByText('Status unavailable');
   expect(card.getByText('Spot price unavailable')).toBeDefined();
   expect(card.getByRole<HTMLButtonElement>('button', { name: `Pause pool ${name}` }).disabled).toBe(true);
