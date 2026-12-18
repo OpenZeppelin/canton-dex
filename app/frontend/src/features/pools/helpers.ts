@@ -261,20 +261,31 @@ export function formatRequestResult(state: LiquidityRequestState) {
 /** A suggested seed is this fraction of the token's largest reserve at the venue: a tenth. */
 const SUGGESTED_SEED_RESERVE_DIVISOR = 10n;
 
-/** The token's reserves in the pools whose current state the venue read. */
-function getTokenReserves(pools: readonly PoolSummary[], token: string) {
-  return pools.flatMap(({ baseSymbol, quoteSymbol, reserves }) => {
+/** A token by its instrument: two registries can issue tokens with the same ID. */
+export interface TokenInstrument {
+  admin: string;
+  id: string;
+}
+
+const isSameInstrument = (left: TokenInstrument, right: TokenInstrument) =>
+  left.admin === right.admin && left.id === right.id;
+
+/** The token's reserves in the pools whose current state the venue read, each with the pool's other token. */
+function getTokenReserves(pools: readonly PoolSummary[], token: TokenInstrument) {
+  return pools.flatMap(({ baseSymbol, baseAdmin, quoteSymbol, quoteAdmin, reserves }) => {
     if (!reserves) return [];
-    if (baseSymbol === token)
-      return [{ reserve: reserves.baseReserve, other: quoteSymbol, otherReserve: reserves.quoteReserve }];
-    if (quoteSymbol === token)
-      return [{ reserve: reserves.quoteReserve, other: baseSymbol, otherReserve: reserves.baseReserve }];
+    const base = { admin: baseAdmin, id: baseSymbol };
+    const quote = { admin: quoteAdmin, id: quoteSymbol };
+    if (isSameInstrument(base, token))
+      return [{ reserve: reserves.baseReserve, other: quote, otherReserve: reserves.quoteReserve }];
+    if (isSameInstrument(quote, token))
+      return [{ reserve: reserves.quoteReserve, other: base, otherReserve: reserves.baseReserve }];
     return [];
   });
 }
 
 /** A tenth of the token's largest reserve in the venue's pools, rounded down to its decimals, if any pool holds it. */
-export function findSuggestedSeedAmount(pools: readonly PoolSummary[], token: string, decimals: number) {
+export function findSuggestedSeedAmount(pools: readonly PoolSummary[], token: TokenInstrument, decimals: number) {
   const largest = getTokenReserves(pools, token)
     .map(({ reserve }) => decimalToUnits(reserve))
     .reduce((max, units) => (units > max ? units : max), 0n);
@@ -285,16 +296,20 @@ export function findSuggestedSeedAmount(pools: readonly PoolSummary[], token: st
 
 /** How many quote tokens one base token is worth in the venue's pools, through a token both trade against. */
 export interface ImpliedPrice {
-  through: string;
+  through: TokenInstrument;
   /** Reserve units: the price is `numerator / denominator`. */
   numerator: bigint;
   denominator: bigint;
 }
 
-export function findImpliedPrice(pools: readonly PoolSummary[], base: string, quote: string): ImpliedPrice | undefined {
+export function findImpliedPrice(
+  pools: readonly PoolSummary[],
+  base: TokenInstrument,
+  quote: TokenInstrument,
+): ImpliedPrice | undefined {
   for (const baseSide of getTokenReserves(pools, base)) {
-    const quoteSide = getTokenReserves(pools, quote).find(({ other }) => other === baseSide.other);
-    if (!quoteSide || baseSide.other === quote) continue;
+    const quoteSide = getTokenReserves(pools, quote).find(({ other }) => isSameInstrument(other, baseSide.other));
+    if (!quoteSide || isSameInstrument(baseSide.other, quote)) continue;
     // (through per base) / (through per quote)
     return {
       through: baseSide.other,

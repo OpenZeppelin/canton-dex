@@ -94,19 +94,22 @@ function SeedSuggestion({
   pools,
   side,
   seed,
-  decimals,
+  tokens,
   onUse,
 }: {
   pools: readonly PoolSummary[];
   side: Side;
   seed: SeedChoice;
-  decimals: number | undefined;
+  tokens: PoolProposalOptions['tokens'];
   onUse: (amount: string) => void;
 }) {
   const { Base: base, Quote: quote } = seed;
-  if (!seed[side].id || decimals === undefined) return null;
+  const baseToken = tokens.find(({ id }) => id === base.id);
+  const quoteToken = tokens.find(({ id }) => id === quote.id);
+  const token = side === 'Base' ? baseToken : quoteToken;
+  if (!token) return null;
   if (side === 'Base') {
-    const suggested = findSuggestedSeedAmount(pools, base.id, decimals);
+    const suggested = findSuggestedSeedAmount(pools, token, token.decimals);
     if (!suggested || base.amount) return null;
     return (
       <p className="text-sm text-muted-foreground">
@@ -124,13 +127,15 @@ function SeedSuggestion({
       </p>
     );
   }
-  const price = base.id ? findImpliedPrice(pools, base.id, quote.id) : undefined;
+  const price = baseToken ? findImpliedPrice(pools, baseToken, token) : undefined;
   if (!price) return null;
   const unitPrice = toImpliedQuoteAmount('1', price, DAML_DECIMAL_PLACES) ?? `<${unitsToDecimal(1n)}`;
-  const suggested = isPositiveDecimal(base.amount) ? toImpliedQuoteAmount(base.amount, price, decimals) : undefined;
+  const suggested = isPositiveDecimal(base.amount)
+    ? toImpliedQuoteAmount(base.amount, price, token.decimals)
+    : undefined;
   return (
     <p className="text-sm text-muted-foreground">
-      The venue prices {base.id} at {unitPrice} {quote.id} through its {price.through} pools.{' '}
+      The venue prices {base.id} at {unitPrice} {quote.id} through its {price.through.id} pools.{' '}
       {suggested && !(isPositiveDecimal(quote.amount) && isSameAmount(suggested, quote.amount)) && (
         <Button
           variant="link"
@@ -273,7 +278,7 @@ function NewPool({
                   pools={pools}
                   side={side}
                   seed={seed}
-                  decimals={options.data?.tokens.find(({ id }) => id === seed[side].id)?.decimals}
+                  tokens={options.data?.tokens ?? []}
                   onUse={(amount) => {
                     onSeedChange(side, { amount });
                   }}

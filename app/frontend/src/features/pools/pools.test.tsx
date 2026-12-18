@@ -1852,6 +1852,7 @@ it('checks a restored swap at once and offers a new review once the venue report
 });
 
 describe('seed suggestions', () => {
+  const dvv = 'dvv';
   const createReservePool = (baseSymbol: string, quoteSymbol: string, baseReserve: string, quoteReserve: string) => ({
     ...createPoolForTest(`${baseSymbol}-${quoteSymbol}`, baseSymbol),
     quoteSymbol,
@@ -1863,22 +1864,34 @@ describe('seed suggestions', () => {
     createReservePool('TINY', 'cUSDC', '5', '1'),
     { ...createReservePool('ETH', 'cUSDC', '5', '10000'), reserves: null },
   ];
+  const instrument = (id: string, admin = dvv) => ({ admin, id });
 
   it.each([
     ['a tenth of the largest reserve', 'cUSDC', 6, '100000'],
     ['nothing below one step of the token', 'TINY', 0, undefined],
     ['nothing for a pool without state', 'ETH', 6, undefined],
   ])('suggests %s', (_label, token, decimals, amount) => {
-    expect(findSuggestedSeedAmount(pools, token, decimals)).toBe(amount);
+    expect(findSuggestedSeedAmount(pools, instrument(token), decimals)).toBe(amount);
   });
 
   it('prices a new pair through a token both pools share, in either order', () => {
-    const price = findImpliedPrice(pools, 'dCBTC', 'deXAU');
-    expect(price?.through).toBe('cUSDC');
+    const price = findImpliedPrice(pools, instrument('dCBTC'), instrument('deXAU'));
+    expect(price?.through).toEqual(instrument('cUSDC'));
     if (!price) throw new Error('Expected a price');
     expect(toImpliedQuoteAmount('0.1', price, 6)).toBe('2.5');
     expect(toImpliedQuoteAmount('0.0000001', price, 0)).toBeUndefined();
-    expect(findImpliedPrice(pools, 'dCBTC', 'ETH')).toBeUndefined();
+    expect(findImpliedPrice(pools, instrument('dCBTC'), instrument('ETH'))).toBeUndefined();
+  });
+
+  it('tells apart tokens with the same ID from another registry', () => {
+    const foreign = [
+      createReservePool('dCBTC', 'cUSDC', '10', '1000000'),
+      { ...createReservePool('cUSDC', 'deXAU', '1000000', '250'), quoteAdmin: 'other' },
+      { ...createReservePool('dCBTC', 'cUSDC', '1', '1'), quoteAdmin: 'other' },
+    ];
+    expect(findImpliedPrice(foreign, instrument('dCBTC'), instrument('deXAU'))).toBeUndefined();
+    expect(findSuggestedSeedAmount(foreign, instrument('deXAU', 'other'), 6)).toBe('25');
+    expect(findSuggestedSeedAmount(foreign, instrument('deXAU'), 6)).toBeUndefined();
   });
 });
 
@@ -2082,6 +2095,8 @@ describe('pool proposals', () => {
     const client = createClientForTest();
     const createReservePool = (baseSymbol: string, baseReserve: string) => ({
       ...createPoolForTest(baseSymbol, baseSymbol),
+      baseAdmin: venue.dvv,
+      quoteAdmin: venue.dvv,
       reserves: { baseReserve, quoteReserve: '1000000', lpTokenSupply: '1', lockedSupply: '1' },
     });
     client.pools.listPools.mockResolvedValue([createReservePool(base.id, '10'), createReservePool(quote.id, '250')]);

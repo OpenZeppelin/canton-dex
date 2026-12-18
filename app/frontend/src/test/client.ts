@@ -7,6 +7,8 @@ export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice:
     name: `${baseSymbol}/cUSDC`,
     baseSymbol,
     quoteSymbol: 'cUSDC',
+    baseAdmin: 'dvv',
+    quoteAdmin: 'dvv',
     baseDecimals: 8,
     quoteDecimals: 6,
     hasPoolAccess: true,

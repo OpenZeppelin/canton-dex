@@ -134,8 +134,10 @@ function toPoolSummary(
   pausedPoolIds: ReadonlySet<string>,
 ): PoolSummary {
   const parseInstrument = (token: unknown) => requireObject(requireObject(token).instrument);
-  const baseSymbol = requireText(parseInstrument(pool.baseToken).id);
-  const quoteSymbol = requireText(parseInstrument(pool.quoteToken).id);
+  const base = parseInstrument(pool.baseToken);
+  const quote = parseInstrument(pool.quoteToken);
+  const baseSymbol = requireText(base.id);
+  const quoteSymbol = requireText(quote.id);
   const lpInstrument = parseInstrument(pool.lpToken);
   const state = findPoolState(states);
   return {
@@ -143,6 +145,8 @@ function toPoolSummary(
     name: `${baseSymbol}/${quoteSymbol}`,
     baseSymbol,
     quoteSymbol,
+    baseAdmin: requireText(base.admin),
+    quoteAdmin: requireText(quote.admin),
     baseDecimals: parseTokenDecimals(pool.baseToken),
     quoteDecimals: parseTokenDecimals(pool.quoteToken),
     hasPoolAccess,
