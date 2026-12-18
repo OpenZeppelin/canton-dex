@@ -202,8 +202,27 @@ it('uses the backend operator role to open the review queue and can sign out', a
   expect(loadOwnOnboarding).not.toHaveBeenCalled();
   expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
   expect(screen.queryByRole('link', { name: 'Pools' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Connect wallet' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(auth.logout).toHaveBeenCalledOnce();
+});
+
+it('gives the DVV a read-only catalogue and closes the review queue on sign-out', async () => {
+  const { client, show, emit } = setup(createSignedInState('dvv-subject'));
+  client.loadProfile.mockResolvedValue({ ...trader, role: 'DVV', partyId: 'dvv', displayName: 'DVV' });
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  client.governance.listPoolProposalReviews.mockResolvedValue([]);
+  show();
+  await screen.findByRole('heading', { name: bitcoinPool.name });
+  await screen.findByText('No pending proposals.');
+  expect(screen.queryByRole('button', { name: /Connect wallet|Pause pool|New pool/ })).toBeNull();
+  expect(client.admin.listPoolProposals).not.toHaveBeenCalled();
+  expect(client.admin.listOnboardings).not.toHaveBeenCalled();
+  act(() => {
+    emit({ status: 'anonymous' });
+  });
+  expect(screen.queryByRole('heading', { name: 'Pending pool proposals' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Sign in' })).toBeDefined();
 });
 
 it.each([

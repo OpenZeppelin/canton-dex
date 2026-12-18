@@ -3,6 +3,8 @@ import { createNonBlank } from './helpers.js';
 
 /** A token amount as decimal text. A Daml `Decimal` has more digits than a JavaScript number can hold. */
 export const DAML_DECIMAL_PLACES = 10;
+/** The largest Daml `Decimal` in units of 10^-10: 28 integer digits and 10 decimal places. */
+export const MAX_DECIMAL_UNITS = 10n ** 38n - 1n;
 const DECIMAL_DIGITS = String.raw`(?:0|[1-9]\d{0,27})(?:\.\d{1,${DAML_DECIMAL_PLACES}})?`;
 export const DECIMAL = new RegExp(`^${DECIMAL_DIGITS}$`);
 export const POSITIVE_DECIMAL = new RegExp(String.raw`^(?!0(?:\.0+)?$)${DECIMAL_DIGITS}$`);
@@ -45,6 +47,15 @@ export function unitsToDecimal(units: bigint, decimalPlaces = DAML_DECIMAL_PLACE
   if (decimalPlaces === 0) return String(units);
   const digits = String(units).padStart(decimalPlaces + 1, '0');
   return `${digits.slice(0, -decimalPlaces)}.${digits.slice(-decimalPlaces)}`.replace(/\.?0+$/, '');
+}
+
+/** An amount above the largest Daml `Decimal`, on which the pool's arithmetic aborts its transaction. */
+export class DecimalRangeError extends RangeError {}
+
+/** The units as decimal text, or a `DecimalRangeError` when they are more than a Daml `Decimal` holds. */
+export function toDamlDecimal(units: bigint): string {
+  if (units > MAX_DECIMAL_UNITS) throw new DecimalRangeError('The amount is above the largest Daml Decimal');
+  return unitsToDecimal(units);
 }
 
 export const TokenAmount = Type.Object(

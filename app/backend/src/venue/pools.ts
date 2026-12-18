@@ -159,7 +159,7 @@ export const loadSynchronizerId = createCachedLoader(async () => {
 });
 
 /** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
-export async function loadVenueDvv(operator: string): Promise<string | null> {
+export async function loadVenueDvv(operator: string, forSubmission = false): Promise<string | null> {
   const rights = await listServiceUserRights(operatorLedger);
   if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === operator)) return null;
   const readers = rights
@@ -168,6 +168,13 @@ export async function loadVenueDvv(operator: string): Promise<string | null> {
   const [dvv] = readers;
   if (!dvv || readers.length !== 1)
     throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+  if (
+    forSubmission &&
+    rights.some(
+      ({ kind }) => kind && ('CanActAsAnyParty' in kind || ('CanActAs' in kind && kind.CanActAs.value.party === dvv)),
+    )
+  )
+    throw new AccessDenied();
   return dvv;
 }
 
@@ -232,8 +239,7 @@ export type OperatorPools = (operator: Caller) => Promise<OperatorPoolsResult>;
 
 /** Loads the pools the operator can review, if the venue has delegated to the service's operator party. */
 export async function loadOperatorPools(db: Db, caller: Caller): Promise<OperatorPoolsResult> {
-  const party = await loadAccountParty(db, caller.account.id);
-  if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
+  const party = await requireOperatorParty(db, caller);
   const [catalogue, pausedPoolIds] = await Promise.all([
     loadVenueCatalogue(party, { includePoolState: true }),
     loadPausedPoolIds(db),
@@ -245,6 +251,21 @@ export async function loadOperatorPools(db: Db, caller: Caller): Promise<Operato
     toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId), pausedPoolIds),
   );
   return { outcome: 'delegated', pools };
+}
+
+export async function requireOperatorParty(db: Db, caller: Caller) {
+  const party = await loadAccountParty(db, caller.account.id);
+  if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
+  return party;
+}
+
+export async function listDvvPools(db: Db, dvv: string) {
+  const { pool, state } = await loadPackages();
+  const [contracts, paused] = await Promise.all([listVenueContracts(dvv, [pool, state]), loadPausedPoolIds(db)]);
+  const states = groupPoolStates(contracts, state.id);
+  return contracts
+    .filter(({ templateId }) => templateId === pool.id)
+    .map(({ contractId, value }) => toPoolSummary(contractId, value, false, states.get(contractId), paused));
 }
 
 export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;

@@ -1,13 +1,18 @@
-import { readdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { POOL_STATE_TEMPLATE, POOL_TEMPLATES, VENUE_DELEGATION_TEMPLATE } from '@canton-dex/shared';
-import { getPackageById, loadDarManifest } from '../canton/dar.js';
+import { getPackageById, listDarManifests, loadDarManifest } from '../canton/dar.js';
 
 import { contractDarPath } from '../platform/config.js';
 import { createCachedLoader, requireObject, requireText } from '../canton/helpers.js';
+import { HttpError } from '../platform/errors.js';
+
+const directory = dirname(contractDarPath);
+export const TOKEN_REGISTRY_PACKAGE = 'openzeppelin-token-cip112-v1';
+export const TOKEN_RULES_TEMPLATE = 'OpenZeppelin.Token.Cip112.V1.Registry:TokenRules';
 
 /** The DVV's template through which the operator proposes a pool. */
 const POOL_FACTORY_TEMPLATE = 'PoolFactory:PoolFactory';
+const POOL_PROPOSAL_TEMPLATE = 'PoolFactory:PoolProposal';
 
 async function loadPackagesUncached() {
   const manifest = await loadDarManifest(contractDarPath);
@@ -16,9 +21,11 @@ async function loadPackagesUncached() {
     dexId: dex.id,
     delegation: dex.getTemplate(VENUE_DELEGATION_TEMPLATE),
     factory: dex.getTemplate(POOL_FACTORY_TEMPLATE),
+    proposal: dex.getTemplate(POOL_PROPOSAL_TEMPLATE),
     pool: dex.getTemplate(POOL_TEMPLATES.pool),
     config: dex.getTemplate(POOL_TEMPLATES.config),
     state: dex.getTemplate(POOL_STATE_TEMPLATE),
+    receipt: dex.getTemplate(POOL_TEMPLATES.receipt),
     access: dex.getTemplate(POOL_TEMPLATES.access),
   };
 }
@@ -28,6 +35,16 @@ export type Packages = Awaited<ReturnType<typeof loadPackagesUncached>>;
 
 /** Returns the cached DEX templates. If the manifest lookup fails, the next call tries again. */
 export const loadPackages = createCachedLoader(loadPackagesUncached);
+
+export const loadRegistryPackages = createCachedLoader(async () => {
+  const manifests = await listDarManifests(directory);
+  const [manifest, duplicate] = manifests.filter(
+    ({ main_package_id, packages }) => packages[main_package_id]?.name === TOKEN_REGISTRY_PACKAGE,
+  );
+  if (!manifest || duplicate) throw new HttpError(503, `Expected one deployed ${TOKEN_REGISTRY_PACKAGE} DAR`);
+  const registry = getPackageById(manifest, manifest.main_package_id);
+  return { rules: registry.getTemplate(TOKEN_RULES_TEMPLATE) };
+});
 
 /** Reads the factory template IDs supplied by registry admins for the venue's listed pools. */
 export function getRegistryFactoryPackages(): Map<string, string> {
@@ -49,10 +66,7 @@ export function getRegistryFactoryPackages(): Map<string, string> {
 
 /** Lists the package IDs in the deployed DARs for the given main package IDs. */
 export async function listDeployedDarPackages(mainPackageIds: readonly string[]): Promise<string[]> {
-  const directory = dirname(contractDarPath);
-  const files = new Set(await readdir(directory));
-  const dars = [...files].filter((file) => file.endsWith('.dar') && files.has(file.replace(/\.dar$/, '.json')));
-  const manifests = await Promise.all(dars.map((file) => loadDarManifest(join(directory, file))));
+  const manifests = await listDarManifests(directory);
   const required = new Set<string>();
   for (const packageId of mainPackageIds) {
     const [matching, ...duplicates] = manifests.filter(({ main_package_id }) => main_package_id === packageId);

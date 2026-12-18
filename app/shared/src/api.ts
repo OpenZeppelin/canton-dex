@@ -42,8 +42,10 @@ export type {
 } from './api/party.js';
 export {
   DAML_DECIMAL_PLACES,
+  DecimalRangeError,
   decimalToUnits,
   unitsToDecimal,
+  toDamlDecimal,
   isAtLeastMinimum,
   isPositiveDecimal,
   isQuantized,
@@ -64,6 +66,7 @@ export {
 } from './api/faucet.js';
 export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
+export * from './api/pool-proposals.js';
 export * from './api/liquidity-requests.js';
 export * from './api/deposit-requests.js';
 export * from './deposit-quote.js';

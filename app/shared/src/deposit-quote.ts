@@ -1,4 +1,11 @@
-import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isSameAmount, unitsToDecimal } from './api/amounts.js';
+import {
+  DAML_DECIMAL_PLACES,
+  MAX_DECIMAL_UNITS,
+  decimalToUnits,
+  isPositiveDecimal,
+  isSameAmount,
+  unitsToDecimal,
+} from './api/amounts.js';
 import type { DepositQuote, DepositQuoteInput } from './api/deposit-requests.js';
 import {
   BASIS_POINTS,
@@ -9,7 +16,6 @@ import {
 } from './api/liquidity.js';
 
 const DECIMAL_UNIT = decimalToUnits('1');
-const MAX_DECIMAL_UNITS = 10n ** 38n - 1n;
 const BASIS_POINTS_BIGINT = BigInt(BASIS_POINTS);
 
 type QuotedAmounts = Omit<DepositQuote, 'input' | 'stateCid' | 'settlementDeadline'>;
@@ -93,6 +99,9 @@ export function calculateDepositQuote(input: DepositQuoteInput, state: QuotableP
   if (enteredAmount % enteredStep !== 0n || shares === 0n) return { outcome: 'invalid-amount' };
   if (pairedAmount > MAX_DECIMAL_UNITS || (pairedAmount * supply) / pairedReserve > MAX_DECIMAL_UNITS)
     return { outcome: 'invalid-amount' };
+  // Settlement adds the deposit to the reserves and its shares to the supply.
+  const settled = [enteredReserve + enteredAmount, pairedReserve + pairedAmount, supply + shares];
+  if (settled.some((total) => total > MAX_DECIMAL_UNITS)) return { outcome: 'invalid-amount' };
   const amounts = {
     baseAmount: unitsToDecimal(fromBase ? enteredAmount : pairedAmount),
     quoteAmount: unitsToDecimal(fromBase ? pairedAmount : enteredAmount),
