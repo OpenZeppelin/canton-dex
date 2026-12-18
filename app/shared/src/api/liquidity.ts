@@ -6,7 +6,7 @@ import {
   isPositiveDecimal,
   isQuantized,
   isTokenPrecision,
-  unitsToDecimal,
+  toDamlDecimal,
 } from './amounts.js';
 import { contractIdText } from './helpers.js';
 
@@ -106,7 +106,8 @@ function parseUnits(name: string, value: string): bigint {
 /**
  * `amount * numerator / denominator` rounded once to `decimals` places, as `Lib.Math.liquidityRatio` computes
  * it: payouts and share issuance round down, deposit costs round up. Throws on text that is not a nonnegative
- * decimal, a denominator of zero or a precision a token cannot have.
+ * decimal, a denominator of zero or a precision a token cannot have, and a `DecimalRangeError` on a result above the
+ * largest Daml `Decimal`, where the pool aborts.
  */
 export function calculateLiquidityRatio(
   decimals: number,
@@ -124,7 +125,7 @@ export function calculateLiquidityRatio(
   const step = 10n ** BigInt(DAML_DECIMAL_PLACES - decimals);
   const roundedDown = (quotient / step) * step;
   const discarded = roundedDown !== quotient || product % divisor !== 0n;
-  return unitsToDecimal(rounding === 'up' && discarded ? roundedDown + step : roundedDown);
+  return toDamlDecimal(rounding === 'up' && discarded ? roundedDown + step : roundedDown);
 }
 
 /** The basis points in one whole: a tolerance of `BASIS_POINTS` would accept nothing back. */

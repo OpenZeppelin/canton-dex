@@ -76,6 +76,7 @@ function createSwapSettlementArgument(
       {
         accessCid: grantCid,
         request: { trader: partyId, terms, inputAllocation, outputAllocation },
+        // The pool skips a zero output before it prices the swap, where a reserve above the largest Decimal aborts.
         amountOut: price.outcome === 'priced' ? price.amountOut : '0',
         tokenArgs: { input: assetArgs, output: assetArgs },
       },

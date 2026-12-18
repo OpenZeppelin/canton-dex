@@ -1,4 +1,5 @@
 import {
+  DecimalRangeError,
   calculateDepositAmounts,
   calculateLiquidityRatio,
   calculateMinimumPayouts,
@@ -58,6 +59,19 @@ describe('liquidity ratio', () => {
   ])('refuses %s', (_case, decimals, amount, numerator, denominator) => {
     expect(() => calculateLiquidityRatio(decimals, 'down', amount, numerator, denominator)).toThrow(RangeError);
   });
+
+  // `MathTests.daml` expects the ledger to fail on the first vector.
+  it.each([
+    ['a product', 10, 'down', '1000000000000', '1000000000000', '0.0000000001'],
+    ['a result that rounding up takes', 0, 'up', '9999999999999999999999999999.9999999999', '1', '1'],
+  ] as const)(
+    'refuses %s above the largest Decimal, where the ledger aborts',
+    (_case, decimals, rounding, amount, numerator, denominator) => {
+      expect(() => calculateLiquidityRatio(decimals, rounding, amount, numerator, denominator)).toThrow(
+        DecimalRangeError,
+      );
+    },
+  );
 });
 
 describe('redemption', () => {

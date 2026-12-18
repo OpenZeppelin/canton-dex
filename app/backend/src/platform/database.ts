@@ -160,10 +160,13 @@ export interface StoredRequestPreparations {
   withdrawal: StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>;
 }
 
-/** The columns with which the settlement dry run defers a request of any kind. */
+/**
+ * The columns with which the settlement dry run defers a request of any kind: for the reason the pool would skip it,
+ * or for `OutOfRange`, on which the pool would abort the attempt.
+ */
 export interface DeferralColumns {
   deferred_until: Nullable<string>;
-  deferral_reason: Nullable<SkipReason>;
+  deferral_reason: Nullable<SkipReason | 'OutOfRange'>;
   settlement_deferrals: Generated<number>;
 }
 
