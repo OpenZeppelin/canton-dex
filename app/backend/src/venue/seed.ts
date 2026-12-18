@@ -19,6 +19,7 @@ import { createExerciseCommand, getChoiceExercises, listActiveEvents, type Trans
 import { HttpError } from '../platform/errors.js';
 import { loadPackages } from './packages.js';
 import { operatorLedger } from './pools.js';
+import type { DvvSnapshot } from './proposal-ledger.js';
 
 const { AllocationFactory } = AllocationInstructionV2;
 const allocationFactory = {
@@ -29,7 +30,7 @@ const allocate = AllocationFactory.AllocationFactory_Allocate;
 const proposeChoice = 'PoolFactory_ProposePool';
 type SeedAllocations = { baseAllocation: string; quoteAllocation: string };
 
-function createSeedSettlement(
+export function createSeedSettlement(
   requestId: string,
   { base, quote, settlementDeadline, factoryCid, dvv }: PoolProposalTerms,
 ) {
@@ -108,14 +109,19 @@ export async function verifySeedAllocations(
   requestId: string,
   terms: PoolProposalTerms,
   { baseAllocation, quoteAllocation }: SeedAllocations,
+  snapshot?: DvvSnapshot,
 ) {
   if (baseAllocation === quoteAllocation) throw new HttpError(409, 'The seed needs two distinct allocations');
   const filter = EventFilterBySetup({
-    partyId: terms.operator,
+    partyId: snapshot ? terms.dvv : terms.operator,
     interfaceIds: [AllocationV2.Allocation.templateId],
     verbose: true,
   });
-  const active = await listActiveEvents(operatorLedger.api, await operatorLedger.loadLedgerEnd(), filter);
+  const active = await listActiveEvents(
+    (snapshot?.ledger ?? operatorLedger).api,
+    snapshot?.offset ?? (await operatorLedger.loadLedgerEnd()),
+    filter,
+  );
   const settlement = createSeedSettlement(requestId, terms);
   for (const [cid, token] of [
     [baseAllocation, terms.base],

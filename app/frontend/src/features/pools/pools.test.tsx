@@ -35,7 +35,7 @@ import {
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
 } from './helpers';
-import { OperatorPools } from './OperatorPools';
+import { VenuePools } from './VenuePools';
 import { RequestResult } from './RequestResult';
 import { TraderPools } from './TraderPools';
 
@@ -1874,7 +1874,7 @@ describe('pool proposals', () => {
     client.pools.listPools.mockResolvedValue([]);
     client.admin.loadPoolProposalOptions.mockResolvedValue(options);
     client.admin.reviewPoolProposal.mockResolvedValue({ requestId: 'review' });
-    const view = render(<OperatorPools client={client} />);
+    const view = render(<VenuePools client={client} role="OPERATOR" />);
     await clickButton('New pool');
     fireEvent.change(await screen.findByRole('combobox', { name: 'Base token' }), { target: { value: base.id } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Quote token' }), { target: { value: quote.id } });
@@ -1941,7 +1941,7 @@ describe('pool proposals', () => {
   it('closes the review window before settlement', async () => {
     const { client, view } = await reviewPair();
     vi.useFakeTimers({ toFake: ['Date'], now: options.reviewUntilMs });
-    view.rerender(<OperatorPools client={client} />);
+    view.rerender(<VenuePools client={client} role="OPERATOR" />);
     expect(screen.getByText(/review window has closed/)).toBeDefined();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Fund and propose' }).disabled).toBe(true);
   });
@@ -1952,7 +1952,70 @@ describe('pool proposals', () => {
     client.admin.listPoolProposals.mockResolvedValue([
       { ...terms, requestId: 'proposal', status: 'EXPIRED', settlementDeadline: '2000-01-01T00:00:00.000Z' },
     ]);
-    render(<OperatorPools client={client} />);
+    render(<VenuePools client={client} role="OPERATOR" />);
     await screen.findByText('dCBTC/deXAU · EXPIRED');
+  });
+
+  const proposal = {
+    ...terms,
+    proposalCid: 'proposal-cid',
+    requestId: 'proposal',
+    reviewId: 'review-id',
+    reviewUntilMs: options.reviewUntilMs,
+    provider: 'provider::venue',
+  };
+  const decision = { proposalCid: proposal.proposalCid, reviewId: proposal.reviewId };
+
+  it('accepts only the reviewed proposal once and links to the pool returned by the catalogue', async () => {
+    const client = createClientForTest();
+    const { listPoolProposalReviews, acceptPoolProposal } = client.governance;
+    const pool = { ...createPoolForTest('pool-cid', base.id), quoteSymbol: quote.id, name: 'dCBTC/deXAU' };
+    const catalogue = Promise.withResolvers<typeof pools>();
+    client.pools.listPools.mockResolvedValueOnce([]).mockReturnValue(catalogue.promise);
+    listPoolProposalReviews.mockResolvedValueOnce([proposal]).mockResolvedValue([]);
+    acceptPoolProposal.mockResolvedValue({ proposalCid: proposal.proposalCid, poolId: pool.poolId });
+    render(<VenuePools client={client} role="DVV" />);
+    await clickButton('Review proposal');
+    expect(screen.getByText(proposal.provider)).toBeDefined();
+    expect(screen.getByText(/locked permanently.*no LP tokens/)).toBeDefined();
+    await clickButton('Cancel');
+    expect(acceptPoolProposal).not.toHaveBeenCalled();
+    await clickButton('Review proposal');
+    const accept = screen.getByRole('button', { name: 'Accept and create pool' });
+    fireEvent.click(accept);
+    fireEvent.click(accept);
+    await screen.findByText('No pending proposals.');
+    expect(acceptPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
+    expect(screen.queryByText(/Pool created/)).toBeNull();
+    catalogue.resolve([pool]);
+    const link = await screen.findByRole('link', { name: 'View dCBTC/deXAU' });
+    expect(link.getAttribute('href')).toBe('#' + screen.getByRole('heading', { name: pool.name }).id);
+  });
+
+  it.each([
+    ['a lost response', new Error('Response lost')],
+    ['a stale review', new DexClientError('http', 'Review changed', { status: 409 })],
+  ] as const)('refreshes after %s and requires a new review before expiry', async (_, error) => {
+    const client = createClientForTest();
+    client.pools.listPools.mockResolvedValue([]);
+    client.governance.listPoolProposalReviews
+      .mockResolvedValueOnce([proposal])
+      .mockResolvedValueOnce([{ ...proposal, reviewId: null }])
+      .mockResolvedValue([proposal, { ...proposal, proposalCid: 'other', reviewId: null }]);
+    const view = render(<VenuePools client={client} role="DVV" />);
+    await clickButton('Review proposal');
+    client.governance.acceptPoolProposal.mockRejectedValue(error);
+    await clickButton('Accept and create pool');
+    await screen.findByText(error.message);
+    expect(screen.queryByText(/Pool created/)).toBeNull();
+    await screen.findByText(/Read only/);
+    expect(screen.queryByRole('button', { name: 'Accept and create pool' })).toBeNull();
+    fireEvent(document, new Event('visibilitychange'));
+    await clickButton('Review proposal');
+    vi.useFakeTimers({ toFake: ['Date'], now: options.reviewUntilMs });
+    view.rerender(<VenuePools client={client} role="DVV" />);
+    expect(screen.getAllByText(/review window has closed/)).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Accept and create pool' })).toBeNull();
+    expect(client.governance.acceptPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
   });
 });

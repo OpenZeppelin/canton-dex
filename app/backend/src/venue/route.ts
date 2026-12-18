@@ -1,8 +1,10 @@
-import { LiquidityRequestPath, PoolProposalTerms, PoolReference } from '@canton-dex/shared';
+import { LiquidityRequestPath, PoolProposalDecision, PoolProposalTerms, PoolReference } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
 import {
+  acceptPoolProposal,
   authorizePoolProposal,
+  listPoolProposalReviews,
   listPoolProposals,
   listPools,
   loadPoolProposalOptions,
@@ -31,6 +33,15 @@ export function registerVenueRoutes(app: FastifyInstance, services: VenueService
     `${proposals}/:requestId/authorization`,
     proposalOptions,
     (request) => authorizePoolProposal(services.db, requireCaller(request), request.params.requestId, request.body),
+  );
+
+  const governance = '/v1/governance/pool-proposals';
+  const config = { access: 'DVV' } as const;
+  app.get(governance, { config }, (request) => listPoolProposalReviews(services.db, requireCaller(request)));
+  app.post<{ Body: PoolProposalDecision }>(
+    `${governance}/accept`,
+    { config, schema: { body: PoolProposalDecision } },
+    (request) => acceptPoolProposal(services.db, requireCaller(request), request.body),
   );
 
   app.get('/v1/pools', { config: { access: 'authenticated' } }, (request) =>

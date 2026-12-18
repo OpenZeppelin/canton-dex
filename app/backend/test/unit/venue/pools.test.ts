@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import type { PoolProposal, PoolProposalOptions, PoolProposalTerms } from '@canton-dex/shared';
+import {
+  EMPTY_EXTRA_ARGS,
+  type PoolProposal,
+  type PoolProposalOptions,
+  type PoolProposalReview,
+  type PoolProposalTerms,
+} from '@canton-dex/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requireObject } from '../../../src/canton/helpers.js';
 import * as canton from '../../../src/canton/ledger.js';
 import * as faucet from '../../../src/faucet/packages.js';
 import type { Caller } from '../../../src/iam/authentication.js';
@@ -9,7 +16,8 @@ import * as ledgerUser from '../../../src/iam/ledger-user.js';
 import * as accounts from '../../../src/iam/store.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as platformConfig from '../../../src/platform/config.js';
-import { AccessDenied } from '../../../src/platform/errors.js';
+import { AccessDenied, HttpError } from '../../../src/platform/errors.js';
+import * as authority from '../../../src/venue/pool-authority.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { minDeadlineMs, toLpSymbol, toPoolAccountId, toPoolPairKey } from '../../../src/venue/helpers.js';
 import { loadProposalVenue, verifyPoolAvailable } from '../../../src/venue/proposal-ledger.js';
@@ -421,7 +429,7 @@ describe('pool proposals', () => {
     mockDepositReader();
     vi.spyOn(packageManifest, 'loadRegistryPackages').mockResolvedValue({ rules: tokenRules });
     const listContracts = vi.spyOn(catalogue.operatorLedger, 'listContracts').mockResolvedValue(contracts);
-    return { instruments, listContracts, maxTTL };
+    return { instruments, contracts, listContracts, maxTTL };
   }
 
   async function verifyPair(...contracts: readonly canton.Contract[]) {
@@ -696,11 +704,15 @@ describe('pool proposals', () => {
     const funded = { ...allocations, outcome: 'funded' } as const;
     const pending = { baseAllocation: null, quoteAllocation: null, outcome: 'pending' } as const;
     const loadProposal = () => app.db.selectFrom('pool_proposals').selectAll().executeTakeFirstOrThrow();
-    function mockSeedTransaction(options: Parameters<canton.Ledger['submit']>[3], events: readonly object[] = []) {
+    function mockSeedTransaction(
+      options: Parameters<canton.Ledger['submit']>[3],
+      events: readonly object[] = [],
+      reader = catalogue.operatorLedger,
+    ) {
       const { commandId, deduplicationOffset: begin = 0 } = options ?? {};
       const tx = { commandId, updateId: randomUUID(), offset: begin + 10 };
-      vi.spyOn(catalogue.operatorLedger, 'loadLedgerEnd').mockResolvedValue(tx.offset);
-      vi.spyOn(catalogue.operatorLedger.api, 'post').mockResolvedValue({
+      vi.spyOn(reader, 'loadLedgerEnd').mockResolvedValue(tx.offset);
+      vi.spyOn(reader.api, 'post').mockResolvedValue({
         lowestPageOffsetExclusive: begin,
         highestPageOffsetInclusive: tx.offset,
         updates: [{ update: { Transaction: { value: { ...tx, events } } } }],
@@ -870,6 +882,319 @@ describe('pool proposals', () => {
         status: null,
       });
       expect(await listProposals()).toEqual([]);
+    });
+
+    describe('DVV acceptance', () => {
+      const governance = '/v1/governance/pool-proposals';
+      const proposalCid = 'a'.repeat(138);
+      const acceptance = `${governance}/accept`;
+      let reviewId: string;
+      let dvvSubject: string;
+      const acceptProposal = (changes: object = {}) =>
+        app.request(dvvSubject, 'POST', acceptance, { proposalCid, reviewId, ...changes });
+      const accountId = randomUUID();
+      const ledger = new canton.Ledger('http://participant.test', {
+        configUrl: new URL('http://auth.test/discovery'),
+        userId: 'dvv-service',
+        clientId: 'dvv-service',
+        clientSecret: 'local',
+      });
+
+      beforeEach(async ({ task }) => {
+        dvvSubject = toSubject('dvv', task.name);
+        reviewId = 'review';
+        const account = { issuer: app.issuer, display_name: 'DVV', role: 'DVV' } as const;
+        await app.db.deleteFrom('accounts').where('role', '=', 'DVV').execute();
+        await app.db
+          .insertInto('accounts')
+          .values([
+            { ...account, id: accountId, subject: dvvSubject, party_id: 'dvv' },
+            { ...account, id: randomUUID(), subject: 'other-dvv', party_id: 'other' },
+          ])
+          .execute();
+      });
+
+      it.each([
+        ['no login', 401],
+        ['governance-trader', 403],
+        ['operator', 403],
+        ['other-dvv', 403],
+      ] as const)('denies governance access with %s', async (subject, status) => {
+        const request = (method: 'GET' | 'POST', path: string, payload?: object) =>
+          subject === 'no login' ? app.requestAnonymously(method, path) : app.request(subject, method, path, payload);
+        expect((await request('GET', governance)).statusCode).toBe(status);
+        expect((await request('POST', acceptance, { proposalCid, reviewId })).statusCode).toBe(status);
+      });
+
+      it('lists pools and states for the DVV without grants or operator privileges', async () => {
+        const list = vi.spyOn(catalogue.operatorLedger, 'listContracts');
+        const value = { ...createPoolValue(base.id), lockedSupply: goldPool.reserves.lockedSupply };
+        list.mockResolvedValueOnce([createContract(pool.id, goldPool.poolId, value), goldState]);
+        const { poolId, reserves } = goldPool;
+        expect((await app.request(dvvSubject, 'GET', '/v1/pools')).json()).toMatchObject([
+          { poolId, reserves, hasPoolAccess: false },
+        ]);
+        expect(list).toHaveBeenCalledExactlyOnceWith('dvv', [pool, venueTemplates.state]);
+        expect((await app.request('other-dvv', 'GET', '/v1/pools')).statusCode).toBe(403);
+        expect((await app.request(dvvSubject, 'GET', route)).statusCode).toBe(403);
+        expect((await app.request(dvvSubject, 'POST', '/v1/admin/pools/pause', { poolId })).statusCode).toBe(403);
+      });
+
+      const mockDvvRights = (...rights: readonly ReturnType<typeof createActAs>[]) =>
+        vi
+          .mocked(canton.listServiceUserRights)
+          .mockImplementation((reader) => Promise.resolve(reader === ledger ? [...rights] : operatorRights));
+
+      const listReviews = async () => (await app.request(dvvSubject, 'GET', governance)).json<PoolProposalReview[]>();
+
+      async function mockAcceptance() {
+        const requestId = randomUUID();
+        const { contracts } = mockProposalVenue();
+        const operatorSubmit = mockSeed();
+        vi.spyOn(seed, 'findProposalCid').mockResolvedValueOnce(proposalCid);
+        expect((await authorizeProposal(requestId)).statusCode).toBe(200);
+        const command = operatorSubmit.mock.calls[1]?.[2][0];
+        if (!command || !('ExerciseCommand' in command)) throw new Error('Expected the proposal command');
+        const exercise = command.ExerciseCommand;
+        const { operator, dvv, factoryCid } = terms;
+        const value = { ...parties, factoryCid, ...requireObject(exercise.choiceArgument) };
+        const active = createContract(proposal.id, proposalCid, value, [operator]);
+        contracts.push(active);
+        vi.spyOn(authority, 'loadDvvLedger').mockResolvedValue(ledger);
+        vi.spyOn(ledger, 'loadPrimaryParty').mockResolvedValue(dvv);
+        vi.spyOn(ledger.api, 'get').mockResolvedValue({ participantPrunedUpToInclusive: 0 });
+        vi.spyOn(canton, 'listActiveContracts').mockResolvedValue(contracts);
+        mockDvvRights(createActAs(dvv));
+        const origin = { ExercisedEvent: { ...exercise, actingParties: [operator], exerciseResult: proposalCid } };
+        const created = { CreatedEvent: { templateId: proposal.id, contractId: proposalCid } };
+        const history = (events: object[]) => mockSeedTransaction({ deduplicationOffset: 20 }, events, ledger);
+        history([origin, created]);
+        const submit = vi.spyOn(ledger, 'submit').mockRejectedValue(new Error('Unexpected submission'));
+        const [review] = await listReviews();
+        if (!review?.reviewId) throw new Error('Expected a verified review');
+        reviewId = review.reviewId;
+        return { review, submit, contracts, active, loseOrigin: () => history([created]) };
+      }
+
+      it.each([
+        [
+          'missing credentials',
+          503,
+          () => vi.mocked(authority.loadDvvLedger).mockRejectedValue(new HttpError(503, 'Unavailable')),
+        ],
+        ['a different primary party', 403, () => vi.spyOn(ledger, 'loadPrimaryParty').mockResolvedValue('other')],
+        ['extra rights', 403, () => mockDvvRights(createActAs('dvv'), createActAs('operator'))],
+      ] as const)('refuses acceptance by a service with %s', async (_, status, changeService) => {
+        const { submit } = await mockAcceptance();
+        changeService();
+        expect((await acceptProposal()).statusCode).toBe(status);
+        expect(submit).not.toHaveBeenCalled();
+        expect((await loadProposal()).acceptance_command).toBeNull();
+      });
+
+      it('shows another operator’s proposal without blocking acceptance of the same pair', async () => {
+        const evidence = await mockAcceptance();
+        const other = { ...evidence.active.value, venueOperator: 'other' };
+        evidence.contracts.push(createContract(proposal.id, 'other', other, ['other']));
+        expect(await listReviews()).toMatchObject([evidence.review, { proposalCid: 'other', reviewId: null }]);
+        mockCreation(evidence);
+        expect((await acceptProposal()).statusCode).toBe(200);
+      });
+
+      it('accepts only the reviewed CID and ignores unrenderable proposals', async () => {
+        const { review, contracts, active, submit } = await mockAcceptance();
+        const invalidSettings = {
+          ...requireObject(active.value.settings),
+          poolId: ' ',
+          quoteToken: createPoolToken('USD'),
+        };
+        contracts.push(
+          createContract(proposal.id, 'invalid', { ...active.value, settings: invalidSettings }),
+          createContract(proposal.id, 'empty', {
+            ...active.value,
+            settings: { ...invalidSettings, poolId: 'other', quoteToken: createPoolToken('') },
+          }),
+        );
+        expect(await listReviews()).toEqual([review]);
+        expect((await acceptProposal({ actAs: ['operator'] })).statusCode).toBe(400);
+        expect((await acceptProposal({ reviewId: 'stale' })).statusCode).toBe(409);
+        expect(submit).not.toHaveBeenCalled();
+      });
+
+      type Evidence = Awaited<ReturnType<typeof mockAcceptance>>;
+      it.each([
+        ['a manual creation', ({ loseOrigin }: Evidence) => loseOrigin()],
+        ['pruned history', () => vi.mocked(ledger.api.get).mockResolvedValue({ participantPrunedUpToInclusive: 30 })],
+        [
+          'an archived factory',
+          ({ contracts }: Evidence) =>
+            contracts.splice(
+              contracts.findIndex((c) => c.templateId === factory.id),
+              1,
+            ),
+        ],
+        [
+          'an inverted pair',
+          ({ contracts }: Evidence) => contracts.push(createContract(pool.id, 'other', { ...otherPool, ...settings })),
+        ],
+        [
+          'another proposal using the new LP instrument',
+          ({ contracts, review }: Evidence) =>
+            contracts.push(
+              createContract(proposal.id, 'other', {
+                ...proposalOrigin,
+                settings: {
+                  ...settings,
+                  baseToken: createPoolToken(''),
+                  quoteToken: createPoolToken(toLpSymbol(review.requestId)),
+                },
+              }),
+            ),
+        ],
+        [
+          'altered terms',
+          ({ active }: Evidence) => Object.assign(requireObject(active.value.settings), { feeBps: '31' }),
+        ],
+        [
+          'an unavailable allocation',
+          () => vi.mocked(seed.verifySeedAllocations).mockRejectedValue(new Error('Missing')),
+        ],
+      ] as const)('keeps the proposal read only after %s', async (_, change) => {
+        const evidence = await mockAcceptance();
+        change(evidence);
+        expect(await listReviews()).toMatchObject([{ proposalCid, reviewId: null }]);
+        expect((await acceptProposal()).statusCode).toBe(409);
+        expect(evidence.submit).not.toHaveBeenCalled();
+        expect((await loadProposal()).acceptance_command).toBeNull();
+      });
+
+      const cids = { poolCid: 'pool', configCid: 'config', stateCid: 'state', receiptCid: 'receipt' };
+      function mockCreation({ review, submit }: Evidence, receiptChanges = {}) {
+        const { dvv, operator, base, quote } = review;
+        const { poolCid, configCid, stateCid, receiptCid } = cids;
+        const created = (templateId: string, contractId: string, nodeId: number, fields = {}) => ({
+          CreatedEvent: {
+            templateId,
+            contractId,
+            nodeId,
+            signatories: [dvv],
+            createArgument: { ...parties, poolCid, ...fields },
+          },
+        });
+        const amounts = { baseAmount: base.amount, quoteAmount: quote.amount, lockedSupply: '1' };
+        const receipt = {
+          requestId: seed.createSeedSettlement(review.requestId, review).id,
+          trader: operator,
+          outcome: { tag: 'LiquiditySeeded', value: amounts },
+          ...receiptChanges,
+        };
+        submit.mockImplementationOnce(async (actAs, readAs, commands, options) => {
+          const saved = (await loadProposal()).acceptance_command;
+          const { commandId, deduplicationOffset: beginOffset } = options ?? {};
+          expect(saved).toMatchObject({ accountId, dvv, reviewId, commandId, beginOffset });
+          expect((await acceptProposal()).statusCode).toBe(503);
+          expect([actAs, readAs]).toEqual([[dvv], []]);
+          const asset = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };
+          const exercise = {
+            templateId: proposal.id,
+            contractId: proposalCid,
+            choice: 'PoolProposal_Accept',
+            choiceArgument: { seedArgs: { base: asset, quote: asset } },
+          };
+          expect(commands).toEqual([{ ExerciseCommand: exercise }]);
+          return mockSeedTransaction(
+            options,
+            [
+              {
+                ExercisedEvent: {
+                  ...exercise,
+                  actingParties: actAs,
+                  consuming: true,
+                  nodeId: 0,
+                  lastDescendantNodeId: 4,
+                  exerciseResult: cids,
+                },
+              },
+              created(pool.id, poolCid, 1, { lockedSupply: '1' }),
+              created(config.id, configCid, 2),
+              created(venueTemplates.state.id, stateCid, 3, {
+                baseReserve: base.amount,
+                quoteReserve: quote.amount,
+                lpTokenSupply: '1',
+              }),
+              created('dex:Pool:LiquidityReceipt', receiptCid, 4, receipt),
+            ],
+            ledger,
+          );
+        });
+      }
+
+      it('persists the decision before submission and records the four contracts only once', async () => {
+        const evidence = await mockAcceptance();
+        mockCreation(evidence);
+        const result = { proposalCid, poolId: cids.poolCid };
+        expect((await acceptProposal()).json()).toEqual(result);
+        expect(seed.verifySeedAllocations).toHaveBeenLastCalledWith(evidence.review.requestId, terms, allocations, {
+          ledger,
+          offset: 30,
+        });
+        expect((await acceptProposal()).json()).toEqual(result);
+        expect((await acceptProposal({ reviewId: 'another' })).statusCode).toBe(409);
+        expect(evidence.submit).toHaveBeenCalledOnce();
+        const { creation } = await loadProposal();
+        expect(creation).toMatchObject({ ...cids, nodeId: 0, offset: 40 });
+        expect(creation?.updateId).toBeTypeOf('string');
+        expect(await listProposals()).toEqual([{ ...terms, requestId: evidence.review.requestId, status: 'CREATED' }]);
+      });
+
+      it('does not submit if the review expires while saving the decision', async () => {
+        const { review, submit } = await mockAcceptance();
+        const save = venueStore.saveAcceptance;
+        vi.spyOn(venueStore, 'saveAcceptance').mockImplementationOnce(async (...args) => {
+          await save(...args);
+          vi.spyOn(Date, 'now').mockReturnValue(review.reviewUntilMs);
+        });
+        expect((await acceptProposal()).statusCode).toBe(409);
+        expect(submit).not.toHaveBeenCalled();
+        expect((await loadProposal()).acceptance_command?.rejected).toBe(true);
+      });
+
+      it('does not register a receipt from another seed', async () => {
+        const evidence = await mockAcceptance();
+        mockCreation(evidence, { requestId: 'other' });
+        expect((await acceptProposal()).statusCode).toBe(503);
+        expect(evidence.submit.mock.settledResults).toMatchObject([{ type: 'fulfilled' }]);
+        expect((await loadProposal()).creation).toBeNull();
+      });
+
+      it('distinguishes a failed history read from a rejected acceptance', async () => {
+        const { submit } = await mockAcceptance();
+        submit.mockImplementationOnce((_actAs, _readAs, _commands, options) => {
+          const tx = mockSeedTransaction(options, [], ledger);
+          vi.mocked(ledger.api.post).mockRejectedValue(createCantonError({ code: 'INVALID_ARGUMENT' }));
+          return Promise.resolve(tx);
+        });
+        expect((await acceptProposal()).statusCode).toBe(503);
+        expect(submit.mock.settledResults).toMatchObject([{ type: 'fulfilled' }]);
+        expect((await loadProposal()).creation).toBeNull();
+      });
+
+      it.each([
+        ['a lost response', new Error('Lost response'), 503],
+        ['a rejection', createCantonError({ code: 'INVALID_ARGUMENT' }), 409],
+      ] as const)('keeps the decision after %s without signing again on restart', async (_, error, status) => {
+        const { submit } = await mockAcceptance();
+        submit.mockRejectedValue(error);
+        expect((await acceptProposal()).statusCode).toBe(status);
+        await app.restart();
+        expect((await acceptProposal()).statusCode).toBe(status);
+        expect(submit).toHaveBeenCalledOnce();
+        expect(await loadProposal()).toMatchObject({
+          acceptance_command: { accountId, reviewId },
+          status: 'PENDING',
+          creation: null,
+        });
+      });
     });
   });
 });

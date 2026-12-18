@@ -241,6 +241,23 @@ export interface PoolProposalCommand {
   beginOffset: number;
 }
 
+export interface PoolAcceptanceCommand extends PoolProposalCommand {
+  accountId: string;
+  dvv: string;
+  reviewId: string;
+  rejected?: true;
+}
+
+export interface PoolCreation {
+  updateId: string;
+  offset: number;
+  nodeId: number;
+  poolCid: string;
+  configCid: string;
+  stateCid: string;
+  receiptCid: string;
+}
+
 export interface Database {
   accounts: AccountsTable;
   swap_snap_preparations: {
@@ -268,6 +285,8 @@ export interface Database {
     proposal_command: NullableJson<PoolProposalCommand>;
     command_rejected: Generated<boolean>;
     proposal_cid: Nullable<string>;
+    acceptance_command: NullableJson<PoolAcceptanceCommand>;
+    creation: NullableJson<PoolCreation>;
     status: Nullable<PoolProposal['status']>;
   };
 }
