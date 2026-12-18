@@ -251,6 +251,9 @@ export interface PoolAcceptanceCommand extends PoolProposalCommand {
   accountId: string;
   dvv: string;
   reviewId: string;
+  /** Commands stored before rejection was available were all acceptances. */
+  decision?: 'accept' | 'reject';
+  /** The review expired before submission or Canton rejected the command. */
   rejected?: true;
 }
 

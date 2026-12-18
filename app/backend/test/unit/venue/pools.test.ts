@@ -1023,9 +1023,9 @@ describe('pool proposals', () => {
       expect((await authorizeProposal(randomUUID())).statusCode).toBe(503);
     });
 
-    const closure = (choice: string, actor: string) => ({
+    const closure = (choice: string, actor: string, contractId = 'published') => ({
       ExercisedEvent: {
-        contractId: 'published',
+        contractId,
         templateId: proposal.id,
         consuming: true,
         choice,
@@ -1118,14 +1118,17 @@ describe('pool proposals', () => {
       expect(submit).toHaveBeenCalledTimes(3);
     });
 
-    describe('DVV acceptance', () => {
+    describe('DVV decisions', () => {
       const governance = '/v1/governance/pool-proposals';
       const proposalCid = 'a'.repeat(138);
       const acceptance = `${governance}/accept`;
+      const rejection = `${governance}/reject`;
       let reviewId: string;
       let dvvSubject: string;
       const acceptProposal = (changes: object = {}) =>
         app.request(dvvSubject, 'POST', acceptance, { proposalCid, reviewId, ...changes });
+      const rejectProposal = (changes: object = {}) =>
+        app.request(dvvSubject, 'POST', rejection, { proposalCid, reviewId, ...changes });
       const accountId = randomUUID();
       const ledger = new canton.Ledger('http://participant.test', {
         configUrl: new URL('http://auth.test/discovery'),
@@ -1158,6 +1161,7 @@ describe('pool proposals', () => {
           subject === 'no login' ? app.requestAnonymously(method, path) : app.request(subject, method, path, payload);
         expect((await request('GET', governance)).statusCode).toBe(status);
         expect((await request('POST', acceptance, { proposalCid, reviewId })).statusCode).toBe(status);
+        expect((await request('POST', rejection, { proposalCid, reviewId })).statusCode).toBe(status);
       });
 
       it('lists pools and states for the DVV without grants or operator privileges', async () => {
@@ -1218,10 +1222,11 @@ describe('pool proposals', () => {
         ],
         ['a different primary party', 403, () => vi.spyOn(ledger, 'loadPrimaryParty').mockResolvedValue('other')],
         ['extra rights', 403, () => mockDvvRights(createActAs('dvv'), createActAs('operator'))],
-      ] as const)('refuses acceptance by a service with %s', async (_, status, changeService) => {
+      ] as const)('refuses decisions by a service with %s', async (_, status, changeService) => {
         const { submit } = await mockAcceptance();
         changeService();
         expect((await acceptProposal()).statusCode).toBe(status);
+        expect((await rejectProposal()).statusCode).toBe(status);
         expect(submit).not.toHaveBeenCalled();
         expect((await loadProposal()).acceptance_command).toBeNull();
       });
@@ -1252,6 +1257,8 @@ describe('pool proposals', () => {
         expect(await listReviews()).toEqual([review]);
         expect((await acceptProposal({ actAs: ['operator'] })).statusCode).toBe(400);
         expect((await acceptProposal({ reviewId: 'stale' })).statusCode).toBe(409);
+        expect((await rejectProposal({ actAs: ['operator'] })).statusCode).toBe(400);
+        expect((await rejectProposal({ reviewId: 'stale' })).statusCode).toBe(409);
         expect(submit).not.toHaveBeenCalled();
       });
 
@@ -1298,8 +1305,55 @@ describe('pool proposals', () => {
         change(evidence);
         expect(await listReviews()).toMatchObject([{ proposalCid, reviewId: null }]);
         expect((await acceptProposal()).statusCode).toBe(409);
+        expect((await rejectProposal()).statusCode).toBe(409);
         expect(evidence.submit).not.toHaveBeenCalled();
         expect((await loadProposal()).acceptance_command).toBeNull();
+      });
+
+      it('rejects the reviewed proposal once and leaves both seed allocations for recovery', async () => {
+        const { review, submit } = await mockAcceptance();
+        const { dvv } = review;
+        const choice = 'PoolProposal_Reject';
+        submit.mockImplementationOnce(async (actAs, readAs, commands, options) => {
+          expect((await loadProposal()).acceptance_command).toMatchObject({ accountId, reviewId, decision: 'reject' });
+          expect((await rejectProposal()).statusCode).toBe(503);
+          expect((await acceptProposal()).statusCode).toBe(409);
+          expect([actAs, readAs]).toEqual([[dvv], []]);
+          expect(commands).toEqual([
+            { ExerciseCommand: { templateId: proposal.id, contractId: proposalCid, choice, choiceArgument: {} } },
+          ]);
+          return mockSeedTransaction(options, [closure(choice, dvv, proposalCid)], ledger);
+        });
+        const response = await rejectProposal();
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ proposalCid });
+        expect(await listProposals()).toEqual([{ ...terms, requestId: review.requestId, status: 'REJECTED' }]);
+        expect(await loadProposal()).toMatchObject({
+          creation: null,
+          base_allocation_cid: allocations.baseAllocation,
+          quote_allocation_cid: allocations.quoteAllocation,
+          base_recovery_update_id: null,
+          quote_recovery_update_id: null,
+        });
+        await app.restart();
+        expect((await rejectProposal()).json()).toEqual({ proposalCid });
+        expect((await rejectProposal({ reviewId: 'another' })).statusCode).toBe(409);
+        expect((await acceptProposal()).statusCode).toBe(409);
+        expect(submit).toHaveBeenCalledOnce();
+      });
+
+      it.each([
+        ['a different proposal', closure('PoolProposal_Reject', 'dvv')],
+        ['a different actor', closure('PoolProposal_Reject', 'operator', proposalCid)],
+      ] as const)('does not record a rejection for %s', async (_, event) => {
+        const { submit } = await mockAcceptance();
+        submit.mockImplementationOnce((_actAs, _readAs, _commands, options) =>
+          Promise.resolve(mockSeedTransaction(options, [event], ledger)),
+        );
+        expect((await rejectProposal()).statusCode).toBe(503);
+        expect((await loadProposal()).status).toBe('PENDING');
+        expect((await rejectProposal()).statusCode).toBe(503);
+        expect(submit).toHaveBeenCalledOnce();
       });
 
       const cids = { poolCid: 'pool', configCid: 'config', stateCid: 'state', receiptCid: 'receipt' };
@@ -1374,6 +1428,7 @@ describe('pool proposals', () => {
         });
         expect((await acceptProposal()).json()).toEqual(result);
         expect((await acceptProposal({ reviewId: 'another' })).statusCode).toBe(409);
+        expect((await rejectProposal()).statusCode).toBe(409);
         expect(evidence.submit).toHaveBeenCalledOnce();
         const { creation } = await loadProposal();
         expect(creation).toMatchObject({ ...cids, nodeId: 0, offset: 40 });

@@ -2125,6 +2125,7 @@ describe('pool proposals', () => {
     expect(screen.getByText(/locked permanently.*no LP tokens/)).toBeDefined();
     await clickButton('Cancel');
     expect(acceptPoolProposal).not.toHaveBeenCalled();
+    expect(client.governance.rejectPoolProposal).not.toHaveBeenCalled();
     await clickButton('Review proposal');
     const accept = screen.getByRole('button', { name: 'Accept and create pool' });
     fireEvent.click(accept);
@@ -2135,6 +2136,27 @@ describe('pool proposals', () => {
     catalogue.resolve([pool]);
     const link = await screen.findByRole('link', { name: 'View dCBTC/deXAU' });
     expect(link.getAttribute('href')).toBe('#' + screen.getByRole('heading', { name: pool.name }).id);
+  });
+
+  it('rejects the reviewed proposal once and prevents acceptance while the decision is pending', async () => {
+    const client = createClientForTest();
+    const { listPoolProposalReviews, rejectPoolProposal, acceptPoolProposal } = client.governance;
+    const reply = Promise.withResolvers<{ proposalCid: string }>();
+    client.pools.listPools.mockResolvedValue([]);
+    listPoolProposalReviews.mockResolvedValueOnce([proposal]).mockResolvedValue([]);
+    rejectPoolProposal.mockReturnValue(reply.promise);
+    render(<VenuePools client={client} role="DVV" />);
+    await clickButton('Review proposal');
+    expect(screen.getByText(/recover both amounts after the deadline/)).toBeDefined();
+    const reject = screen.getByRole('button', { name: 'Reject proposal' });
+    fireEvent.click(reject);
+    fireEvent.click(reject);
+    fireEvent.click(screen.getByRole('button', { name: 'Accept and create pool' }));
+    expect(rejectPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
+    expect(acceptPoolProposal).not.toHaveBeenCalled();
+    reply.resolve({ proposalCid: proposal.proposalCid });
+    await screen.findByText('No pending proposals.');
+    expect(screen.queryByText(/Pool created/)).toBeNull();
   });
 
   it.each([
@@ -2154,12 +2176,14 @@ describe('pool proposals', () => {
     await screen.findByText(error.message);
     expect(screen.queryByText(/Pool created/)).toBeNull();
     await screen.findByText(/Read only/);
+    expect(screen.queryByRole('button', { name: 'Reject proposal' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Accept and create pool' })).toBeNull();
     fireEvent(document, new Event('visibilitychange'));
     await clickButton('Review proposal');
     vi.useFakeTimers({ toFake: ['Date'], now: options.reviewUntilMs });
     view.rerender(<VenuePools client={client} role="DVV" />);
     expect(screen.getAllByText(/review window has closed/)).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Reject proposal' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Accept and create pool' })).toBeNull();
     expect(client.governance.acceptPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
   });

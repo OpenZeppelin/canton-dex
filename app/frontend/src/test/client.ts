@@ -94,6 +94,7 @@ export function createClientForTest() {
         .fn<DexClient['governance']['listPoolProposalReviews']>()
         .mockRejectedValue(unexpected),
       acceptPoolProposal: vi.fn<DexClient['governance']['acceptPoolProposal']>().mockRejectedValue(unexpected),
+      rejectPoolProposal: vi.fn<DexClient['governance']['rejectPoolProposal']>().mockRejectedValue(unexpected),
     },
     admin: {
       loadPoolProposalOptions: vi.fn<DexClient['admin']['loadPoolProposalOptions']>().mockRejectedValue(unexpected),

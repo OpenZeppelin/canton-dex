@@ -152,18 +152,21 @@ describe('pool proposals', () => {
   const decision = { proposalCid: id, reviewId };
   const proposal = { ...terms, requestId, proposalCid: id, provider: operator, reviewUntilMs: 1, reviewId };
 
-  it('lists proposals for the DVV and sends only the proposal CID and review ID to accept', async () => {
+  it('lists proposals for the DVV and sends only the proposal CID and review ID for each decision', async () => {
     const reviews = [proposal, { ...proposal, proposalCid: 'external', reviewId: null }];
     const accepted = { proposalCid: id, poolId: 'pool' };
-    const { client, calls } = createClientAnswering(({ method }) =>
-      createJsonResponse(200, method === 'GET' ? reviews : accepted),
+    const rejected = { proposalCid: id };
+    const { client, calls } = createClientAnswering(({ method, url }) =>
+      createJsonResponse(200, method === 'GET' ? reviews : url.endsWith('/accept') ? accepted : rejected),
     );
     await expect(client.governance.listPoolProposalReviews()).resolves.toEqual(reviews);
-    await expect(client.governance.acceptPoolProposal(decision)).resolves.toEqual(accepted);
+    await expect(client.governance.acceptPoolProposal(proposal)).resolves.toEqual(accepted);
+    await expect(client.governance.rejectPoolProposal(proposal)).resolves.toEqual(rejected);
     const path = 'https://venue.example.com/v1/governance/pool-proposals';
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ['GET', path, undefined],
       ['POST', `${path}/accept`, JSON.stringify(decision)],
+      ['POST', `${path}/reject`, JSON.stringify(decision)],
     ]);
   });
 
@@ -175,9 +178,18 @@ describe('pool proposals', () => {
   it.each([
     ['another proposal', { proposalCid: 'other', poolId: 'pool' }, 200, 'response'],
     ['an outdated review', { detail: 'Review changed' }, 409, 'http'],
-  ] as const)('rejects acceptance with %s', async (_label, body, status, kind) => {
+  ] as const)('rejects a decision with %s', async (_label, body, status, kind) => {
     const { client } = createClientWith(body, status);
     await expect(client.governance.acceptPoolProposal(decision)).rejects.toMatchObject({ kind });
+    await expect(client.governance.rejectPoolProposal(decision)).rejects.toMatchObject({ kind });
+  });
+
+  it.each([
+    ['another proposal', { proposalCid: 'other' }],
+    ['a pool acceptance', { proposalCid: id, poolId: 'pool' }],
+  ] as const)('does not confirm a rejection when the venue returns %s', async (_label, body) => {
+    const { client } = createClientWith(body);
+    await expect(client.governance.rejectPoolProposal(decision)).rejects.toMatchObject({ kind: 'response' });
   });
 });
 
