@@ -194,12 +194,12 @@ The architecture uses the CIP-0112 DvP as the engine for all asset movement, wit
 ### Party and Role Model Topology
 
 Duties are segregated and mapped to discrete Daml parties. The venue
-introduces two - `dvv` and `vo` - plus an optional auditor role; instrument
+introduces two - `dvv` and `vo`; instrument
 registrars, traders, and LPs are the pre-existing network structure ([Background](#background-how-to-think-about-building-a-dex-on-canton)):
 
 - **Decentralized Venue Validation (`dvv`)** - the party that signs all venue
-  state (the `Pool`) and is the settlement executor named in every
-  allocation. It is
+  state (every venue contract except a pool proposal) and is the settlement
+  executor named in every allocation. It is
   **decentralized**: hosted across several participant nodes, ideally operated by
   distinct organizations, with a confirmation threshold above 1. It administers the LP-token registry, minting and burning the
   pool-share receipt. It holds the pool's reserves, but never
@@ -212,8 +212,10 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
   compliance gate, and decides when to
   execute which action. It acts through **delegation contracts** signed by
   `dvv`, whose choices it controls; those choices encode the only
-  permitted call patterns (batch swapping, provisioning and withdrawing), so the operator
-  times and orders actions but holds no venue authority of its own.
+  permitted call patterns (granting and revoking pool access, settling
+  batches of swaps, deposits and withdrawals, and returning a request
+  early), so the operator times and orders actions but holds no venue
+  authority of its own. It also proposes new pools, which `dvv` accepts.
 - **Instrument Registrars** (each instrument's `admin`) - the token-standard
   registries of the traded instruments.
 - **Trader** - an end-user authoring swap `Allocation`s from their wallet:
@@ -223,17 +225,11 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
   their deposits leave their account for the pool's reserves - holdings
   owned by `dvv` - against LP tokens redeemable on removal.
 
-The design also envisions an **optional auditor** role - an independent
-  organization fills it by operating a participant node that hosts `dvv`
-  with **observation permission**, or as a
-  full confirming validator, which also strengthens the consortium's
-  integrity. That node receives every transaction the `dvv` party is a
-  stakeholder in - swaps, provisions, removals - as they commit, and
-  independently re-derives the curve, checks each fill against its trader's
-  signed `minOut`, and checks each batch's composition against arrival
-  order. It detects and escalates, it cannot block. The detection and
-  escalation implementation is out of scope, to be built in a customized
-  manner by each adopter.
+No auditor is implemented. An adopter that wants one hosts `dvv` on an
+independent participant node with observation permission: that node receives
+every transaction `dvv` is a stakeholder in, and the contracts give it a
+receipt for each settled request citing the state its batch consumed, the
+skipped requests in each batch result, and a reason code on each cancel.
 
 ### Decentralization and Trust Topology
 
@@ -242,8 +238,8 @@ validated**, and **who submits transactions in its name**. The following table a
 
 | Party | Hosting and validation | Who submits in its name |
 |---|---|---|
-| `dvv` | multi-hosted on several participant nodes, confirmation threshold above 1; optionally also hosted on an auditor's node, with observation permission or confirming | submits `Pool` parameter and configuration changes, as externally signed, consortium-approved transactions (pool creation, `feeBps`, delegation grant and revocation); for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4](#4-contracts)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
-| `vo` | single-organization backend on its own participant, threshold 1 | submits its own commands: the delegation exercises for swaps, provision, and removal |
+| `dvv` | multi-hosted on several participant nodes, confirmation threshold above 1 | submits the venue's governance actions as externally signed, consortium-approved transactions: accepting or rejecting a pool proposal, changing a pool's fee or registry factories, and creating, handing over or revoking the operator's delegation; for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4](#4-contracts)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
+| `vo` | single-organization backend on its own participant, threshold 1 | submits its own commands: pool proposals, and the delegation exercises for pool access, swaps, provision, removal and early cancel |
 | Instrument registrars | external organizations, vetted by the listing policy | submit their own registry operations, never venue flows |
 | Trader / LP | their own participant node or locally hosted, their own keys | submit allocations from their wallet (CIP-0103) |
 
@@ -251,7 +247,7 @@ The **`dvv` party** is decentralized also because **cross-registry atomicity
 is executor trust**: an executor could settle one registry's batch without
 the other, or settle through the factory directly. Multi-hosting removes
 that key - the delegation choices
-([section 4](#4-contracts)) are the only path to
+([section 4](#4-contracts)) are the operator's only path to
 the executor authority. Whoever holds the `dvv` party's external signing keys
 is not bound by the pool choices, so "the only path" holds under the
 assumption that the consortium confines those keys to consortium-approved
@@ -274,6 +270,17 @@ LPs stay outside the venue consortium, on their own organizations' nodes.
 
 Larger deployments grow along the same lines: more covalidation
 organizations hosting `dvv` and a higher confirmation threshold.
+
+**The reference deployment.** The LocalNet demo runs the whole venue on one
+participant: it hosts both `dvv` and `vo`, with a confirmation threshold of
+1, and its bootstrap script creates the factory, the delegation and the demo
+pools. The backend accepts pool proposals with a `dvv` service identity,
+kept separate from the operator's; the other `dvv` actions - rejecting a
+proposal, updating a pool's configuration, handing over or revoking the
+delegation - are contract choices `dvv` exercises directly. The target for a
+production venue is the topology above: `dvv` spread across the participant
+nodes of several organizations, and each `dvv` transaction signed by that
+consortium.
 
 The optional **auditor** validates from its own projection of the `dvv` party
 that swaps are only dropped honestly. The operator cancels the allocations
@@ -1047,8 +1054,8 @@ states the design-level properties it enforces.
 
 - **Authority (INV-1 to INV-6, INV-47 to INV-51)**:
   - Every venue contract listed here - the `Pool`, its configuration and state, and every receipt - is signed by `dvv` alone and is created or replaced only inside choices `dvv` controls.
-  - Every settlement and every early cancel is submitted by the current venue operator alone and carries `dvv`'s authority through the delegation contract `dvv` signed; `dvv` never signs a batch, and no participant hosts `dvv` with submission rights for venue flows. Neither party alone can move reserves, mint or burn LP tokens, or replace the pool state: the operator has no authority without an active delegation, and `dvv` never exercises the settle path itself.
-  - The current operator is named by exactly one `dvv`-signed contract, changed only by a consuming `dvv` choice; the operator cannot transfer or extend its own role. At the moment of a change the previous operator loses every venue power and the new one gains them, without recreating the `Pool`, so pending allocations stay valid and are kept: the new operator settles the queues in their original order. The pool factory and each pool's configuration and state, which name the operator, are replaced with identical successors in the handover transaction.
+  - Every settlement and every early cancel is submitted by the operator alone and carries `dvv`'s authority through the delegation contract `dvv` signed; `dvv` never signs a batch. The operator alone cannot move reserves, mint or burn LP tokens, or replace the pool state: it has no authority without an active delegation. That no participant can submit as `dvv` for venue flows is a hosting requirement, which the ledger cannot check.
+  - The current operator is named by the delegation `dvv` signs, changed only by a consuming `dvv` choice; that a single delegation is active is kept by `dvv`'s tooling, not by the ledger. The operator cannot transfer or extend its own role. At the moment of a change the previous operator loses every venue power and the new one gains them, without recreating the `Pool`, so pending allocations stay valid and are kept: the new operator settles the queues in their original order. The pool factory and each pool's configuration and state, which name the operator, are replaced with identical successors in the handover transaction.
   - `dvv`'s registry powers - the pool account, LP minting and burning - are exercised only inside pool choices. Whoever holds `dvv`'s external signing keys is not bound by those choices; the guarantee rests on the confirmation threshold across the consortium's nodes and on the consortium's commitment not to use the keys outside the venue.
   - A trader's funds move only through allocations the trader signed, in full: the trader is the sole party able to lock their holding, the pool never archives or allocates a trader holding, every trader allocation settles with no next-iteration funding, and unused budget returns in the same transaction. The settlement deadline blocks the trader from withdrawing before `settlementDeadline` ([time model](#time-model)); only the venue's cancel ends a lock early.
   - Within one registry, the venue operator can only drive a settlement over the exact committed allocations: the pool derives the liquidity legs from the trader's signed terms and the live reserves, reads a swap's input from the allocation, and checks the swap output the operator attaches against the trader's signed `minOut` and the curve; any altered term, substituted trader or reused allocation skips the request. The output leg is drawn only from the trader's receipt approval and never below their signed `minOut`.
