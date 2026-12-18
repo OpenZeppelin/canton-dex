@@ -100,12 +100,7 @@ export async function hasSettlementTurn(
   return !row || (row.kind === 'swap') !== (kind === 'swap') || !(await hasOtherReady());
 }
 
-export async function insertSettlementRow(
-  db: Db,
-  kind: SettlementKind,
-  attempt: SettlementAttempt<unknown>,
-  swapInputAllocation?: string,
-) {
+export async function insertSettlementRow(db: Db, kind: SettlementKind, attempt: SettlementAttempt<unknown>) {
   await db
     .insertInto('settlements')
     .values({
@@ -114,7 +109,6 @@ export async function insertSettlementRow(
       command_id: attempt.commandId,
       operator_party: attempt.operator,
       begin_offset: String(attempt.beginOffset),
-      swap_input_allocation: swapInputAllocation,
     })
     .execute();
 }

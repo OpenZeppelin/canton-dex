@@ -55,11 +55,12 @@ A scenario that settles seeds a pool of its own and, when it ends, pauses it, ch
 | --------------- | --------------------------------- | -------------------- | --------------------------------------------- |
 | Backend restart | A queued deposit in a paused pool | The backend restarts | Still paused and queued; settles once resumed |
 
-## Swaps (`swap-quote.e2e.test.ts`)
+## Swaps (`swap-quote.e2e.test.ts`, `swap-requests.e2e.test.ts`)
 
 | Scenario    | Given                             | When                                                  | Then                                                                             |
 | ----------- | --------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Swap review | A trader with a grant to one pool | They read the swap snapshot and price both directions | Only the granted pool answers; the quote stays local and the ledger is unchanged |
+| One attempt | Opposite swaps in a paused pool   | The operator resumes the pool                         | Both settle in one update with separate receipts and payouts priced in order     |
 
 ## Demo tooling: test-token faucet (`faucet.e2e.test.ts`)
 
@@ -76,4 +77,4 @@ The faucet is demo tooling outside the user stories.
 - A party hosted on another participant: LocalNet exposes one participant.
 - A request that expires at settlement after the default ten-minute window: the expiry scenarios use a short deadline instead.
 - A fund return held by a pause: the gap between an attempt closing and its fund return is too short to pause in; `backend/test/unit/liquidity-requests/fund-return.test.ts` covers it.
-- Swap allocation and settlement, operator handover and pool creation: not built.
+- Operator handover and pool creation: not built.

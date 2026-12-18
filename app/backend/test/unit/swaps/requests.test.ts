@@ -94,14 +94,15 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
         {
           ...attempt,
           command_id: fillId,
-          swap_input_allocation: settled.input_allocation,
-          result: JSON.stringify(payout),
+          result: JSON.stringify({ outcome: 'committed', requestResults: { [settled.input_allocation]: payout } }),
         },
         {
           ...attempt,
           command_id: cancelId,
-          swap_input_allocation: returned.input_allocation,
-          result: JSON.stringify({ outcome: 'returned', updateId: 'cancel' }),
+          result: JSON.stringify({
+            outcome: 'committed',
+            requestResults: { [returned.input_allocation]: { outcome: 'returned', updateId: 'cancel' } },
+          }),
         },
       ])
       .execute();
