@@ -10,6 +10,7 @@ tar -C "$app_dir/contracts" --exclude=.daml -cf - . | tar -C "$work" -xf -
 mkdir -p "$work/.daml/dist"
 install -m 0644 "$app_dir"/build/dars/canton-dex-ri-*.dar "$work/.daml/dist/"
 cd "$work"
+dpm install package
 DAML_PACKAGE=tests dpm test
 # The demo faucet is not among the deployable DARs, so its tests build it from source.
 DAML_PACKAGE=demo/faucet dpm build
