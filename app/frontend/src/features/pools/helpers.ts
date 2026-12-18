@@ -75,16 +75,16 @@ export function formatPoolShare(share: string) {
 /** A basis point is a hundredth of a percent. */
 const PERCENT_DECIMALS_IN_BASIS_POINTS = 2;
 
-/** A tolerance in basis points as a percentage, such as `0.5%`. */
-export function formatTolerance(toleranceBps: number) {
-  return `${unitsToDecimal(BigInt(toleranceBps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
+/** Basis points as a percentage, such as `0.5%` for a tolerance or `0.3%` for a swap fee. */
+export function formatBasisPoints(bps: number) {
+  return `${unitsToDecimal(BigInt(bps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
 }
 
 /** A swap fee as its amount and its rate, such as `0.03 dCBTC (30 bps)`. */
 export const formatFee = (feeAmount: string, symbol: string, feeBps: number) =>
   `${feeAmount} ${symbol} (${String(feeBps)} bps)`;
 
-const SECOND_MS = 1_000;
+export const SECOND_MS = 1_000;
 const MINUTE_MS = 60 * SECOND_MS;
 const HOUR_MS = 60 * MINUTE_MS;
 

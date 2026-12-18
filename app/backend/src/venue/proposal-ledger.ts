@@ -26,7 +26,7 @@ export function getProposalFactories(settings: JsonObject) {
   return getFactoryCids(settings, ['base', 'quote', 'lp'], ['allocationFactory', 'settlementFactory']);
 }
 
-function getProposalTokens(pools: readonly Contract[], proposals: readonly Contract[], dvv: string) {
+function getSeedTokens(pools: readonly Contract[], proposals: readonly Contract[], dvv: string) {
   const tokens = new Map(reserveInstruments);
   for (const { value } of pools) {
     tokens.delete(parsePoolInstrument(value.lpToken).id);
@@ -92,7 +92,7 @@ export async function loadProposalVenue(operator: string, dvv: string, snapshot?
     factoryCid: current.contractId,
     settlementDeadline: new Date(deadline).toISOString(),
     reviewUntilMs: deadline - minDeadlineMs,
-    tokens: getProposalTokens(pools, currentProposals, dvv),
+    tokens: getSeedTokens(pools, currentProposals, dvv),
   };
   return { options, pools, proposals, currentProposals };
 }

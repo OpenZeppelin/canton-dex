@@ -47,21 +47,21 @@ export type PublishedProposalStatus = Static<typeof PublishedProposalStatus>;
 const SeedLegState = Type.Union([Type.Literal('unfunded'), Type.Literal('locked'), Type.Literal('recovered')]);
 export type SeedLegState = Static<typeof SeedLegState>;
 
-/** The seed of a proposal whose pool was not created, and when the operator can recover it. */
-export const SeedFunds = Type.Object({
+/** Where the seed of a proposal whose pool was not created stands, and when the operator can recover it. */
+export const SeedState = Type.Object({
   base: SeedLegState,
   quote: SeedLegState,
   recoverAfterMs: Type.Integer(),
   canRecover: Type.Boolean(),
 });
-export type SeedFunds = Static<typeof SeedFunds>;
+export type SeedState = Static<typeof SeedState>;
 
 /** An operator's proposal: published with its ledger status, or still `UNPUBLISHED`, and its seed, if any is funded. */
 export const PoolProposal = Type.Object({
   ...terms,
   requestId: contractIdText,
   status: Type.Union([PublishedProposalStatus, Type.Literal('UNPUBLISHED')]),
-  funds: Type.Union([SeedFunds, Type.Null()]),
+  seed: Type.Union([SeedState, Type.Null()]),
 });
 export type PoolProposal = Static<typeof PoolProposal>;
 

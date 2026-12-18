@@ -45,8 +45,18 @@ export async function findProposalClosure(tx: Transaction, row: ProposalRow, pro
   }
 }
 
+/** What one pass found: changes it saved, or nothing new up to the offset a later pass can resume from. */
+type ReconciliationOutcome =
+  | { outcome: 'saved' }
+  | { outcome: 'unchanged'; scannedUntil: number }
+  | { outcome: 'waiting' };
+
 /** Read only as the provider. A DVV decision is identified by the consumed proposal, even for an external submission. */
-async function reconcileProposal(db: Db, row: ProposalRow & { revision: string }, offset?: number) {
+async function reconcileProposal(
+  db: Db,
+  row: ProposalRow & { revision: string },
+  offset?: number,
+): Promise<ReconciliationOutcome> {
   const { terms, seed_command: seed, proposal_command: publication } = row;
   const { factory, proposal, pool, config, state, receipt } = await loadPackages();
   const templates = [factory, proposal, pool, config, state, receipt].map((t) => t.query);
@@ -102,8 +112,13 @@ async function reconcileProposal(db: Db, row: ProposalRow & { revision: string }
     const active = await operatorLedger.listContracts(terms.operator, [proposal]);
     if (active.some(({ contractId }) => contractId === row.proposal_cid)) changes.status = 'EXPIRED';
   }
-  if (Object.keys(changes).length) await saveProposalProgress(db, row.request_id, changes, row.revision);
-  else if (!fundingCheck.pending && history.outcome === 'absent') return history.end;
+  if (Object.keys(changes).length) {
+    await saveProposalProgress(db, row.request_id, changes, row.revision);
+    return { outcome: 'saved' };
+  }
+  // A pending funding or an incomplete history must be scanned again from the start.
+  if (!fundingCheck.pending && history.outcome === 'absent') return { outcome: 'unchanged', scannedUntil: history.end };
+  return { outcome: 'waiting' };
 }
 
 export async function reconcilePoolProposals(
@@ -118,8 +133,8 @@ export async function reconcilePoolProposals(
   for (const row of rows) {
     const key = `${row.request_id}:${row.revision}`;
     try {
-      const end = await reconcileProposal(db, row, previous.get(key));
-      if (end !== undefined) offsets.set(key, end);
+      const result = await reconcileProposal(db, row, previous.get(key));
+      if (result.outcome === 'unchanged') offsets.set(key, result.scannedUntil);
     } catch (error) {
       onError(error, row.request_id);
     }

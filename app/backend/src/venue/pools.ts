@@ -164,8 +164,8 @@ export const loadSynchronizerId = createCachedLoader(async () => {
   return requireText(synchronizers[0]?.synchronizerId);
 });
 
-/** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
-export async function loadVenueDvv(operator: string, forSubmission = false): Promise<string | null> {
+/** The venue DVV the operator service reads as, with the service's rights, or null when it cannot act as the operator. */
+async function findVenueDvvRights(operator: string) {
   const rights = await listServiceUserRights(operatorLedger);
   if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === operator)) return null;
   const readers = rights
@@ -174,8 +174,23 @@ export async function loadVenueDvv(operator: string, forSubmission = false): Pro
   const [dvv] = readers;
   if (!dvv || readers.length !== 1)
     throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+  return { dvv, rights };
+}
+
+/** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
+export async function loadVenueDvv(operator: string): Promise<string | null> {
+  return (await findVenueDvvRights(operator))?.dvv ?? null;
+}
+
+/**
+ * The venue DVV for a command the operator service submits, or null as `loadVenueDvv`. A service that could also act
+ * as the DVV could accept its own proposal, so it is refused.
+ */
+export async function loadSubmittingVenueDvv(operator: string): Promise<string | null> {
+  const venue = await findVenueDvvRights(operator);
+  if (!venue) return null;
+  const { dvv, rights } = venue;
   if (
-    forSubmission &&
     rights.some(
       ({ kind }) => kind && ('CanActAsAnyParty' in kind || ('CanActAs' in kind && kind.CanActAs.value.party === dvv)),
     )

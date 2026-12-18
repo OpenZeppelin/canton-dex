@@ -13,7 +13,8 @@ import { PoolProposalReviews, PoolProposals } from './PoolProposals';
 import './pools.css';
 
 /**
- * The operator's delegated pools, each with its pause: the backend records a paused pool's requests but settles none.
+ * The venue's pools and pool proposals. The operator sees its delegated pools, each with its pause, and proposes new
+ * pools; the DVV sees its pools and accepts proposals. The backend records a paused pool's requests but settles none.
  * After a failed read the pause is unknown, so the card shows no status and offers no action until a read succeeds.
  */
 export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATOR' | 'DVV' }) {

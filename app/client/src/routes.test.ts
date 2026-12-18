@@ -87,11 +87,11 @@ describe('pool proposals', () => {
       { ...options, tokens: [{ admin: dvv, id: 'silver', decimals: 11 }] },
     ],
     ['proposal list', 'listPoolProposals', {}],
-    ['seed state', 'listPoolProposals', [{ ...terms, requestId, status: 'EXPIRED', funds: { base: 'spent' } }]],
+    ['seed state', 'listPoolProposals', [{ ...terms, requestId, status: 'EXPIRED', seed: { base: 'spent' } }]],
     [
       'proposal deadline',
       'listPoolProposals',
-      [{ ...terms, requestId, status: 'PENDING', funds: null, settlementDeadline: 'invalid' }],
+      [{ ...terms, requestId, status: 'PENDING', seed: null, settlementDeadline: 'invalid' }],
     ],
   ] as const)('rejects an invalid %s', async (_, method, body) => {
     const { client } = createClientWith(body);
@@ -99,7 +99,7 @@ describe('pool proposals', () => {
   });
 
   it('loads options, reviews and authorizes the same terms, then lists pending proposals', async () => {
-    const proposals = [{ ...terms, requestId, status: 'PENDING', funds: null }];
+    const proposals = [{ ...terms, requestId, status: 'PENDING', seed: null }];
     const { client, calls } = createClientAnswering(({ url }) =>
       createJsonResponse(200, url === route ? proposals : url.endsWith('/options') ? options : { requestId }),
     );
@@ -126,13 +126,13 @@ describe('pool proposals', () => {
   });
 
   it('lists proposals with their seeds and requests withdrawals by request ID and side only', async () => {
-    const funds = {
+    const seed = {
       base: 'locked',
       quote: 'unfunded',
       recoverAfterMs: Date.parse(settlementDeadline),
       canRecover: true,
     };
-    const proposal = { ...terms, requestId, status: 'UNPUBLISHED', funds };
+    const proposal = { ...terms, requestId, status: 'UNPUBLISHED', seed };
     const { client, calls } = createClientAnswering(({ method }) =>
       createJsonResponse(200, method === 'GET' ? [proposal] : { requestId }),
     );

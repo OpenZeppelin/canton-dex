@@ -678,12 +678,12 @@ describe('pool proposals', () => {
       await insertProposal(requestId);
       await insertProposal(randomUUID(), other.id, 'REJECTED');
       vi.mocked(packageManifest.loadRegistryPackages).mockRejectedValue(new Error('Registry unavailable'));
-      expect(await listProposals()).toEqual([{ ...terms, requestId, status: 'PENDING', funds: null }]);
+      expect(await listProposals()).toEqual([{ ...terms, requestId, status: 'PENDING', seed: null }]);
       await expect(insertProposal(randomUUID())).rejects.toMatchObject({ code: '23505' });
       const update = app.db.updateTable('pool_proposals').where('request_id', '=', requestId);
       await expect(update.set({ proposal_cid: null }).execute()).rejects.toMatchObject({ code: '23514' });
       await update.set({ status: 'EXPIRED' }).execute();
-      expect(await listProposals()).toEqual([{ ...terms, requestId, status: 'EXPIRED', funds: null }]);
+      expect(await listProposals()).toEqual([{ ...terms, requestId, status: 'EXPIRED', seed: null }]);
       await expect(insertProposal(randomUUID())).rejects.toMatchObject({ code: '23505' });
       await update.set({ status: 'WITHDRAWN' }).execute();
       await insertProposal(randomUUID());
@@ -753,6 +753,7 @@ describe('pool proposals', () => {
 
     function mockSeed(onSubmit?: (attempt: number) => unknown) {
       vi.mocked(catalogue.loadVenueDvv).mockRestore();
+      vi.mocked(catalogue.loadSubmittingVenueDvv).mockRestore();
       vi.spyOn(canton, 'listServiceUserRights').mockResolvedValue(operatorRights);
       vi.spyOn(catalogue.operatorLedger, 'loadLedgerEnd').mockResolvedValue(10);
       vi.spyOn(catalogue.operatorLedger.api, 'get').mockResolvedValue({ participantPrunedUpToInclusive: 0 });
@@ -799,7 +800,7 @@ describe('pool proposals', () => {
         }
         expect(row).toMatchObject({ base_allocation_cid: 'base', quote_allocation_cid: 'quote' });
         expect(await listProposals()).toMatchObject([
-          { requestId, status: 'UNPUBLISHED', funds: { base: 'locked', quote: 'locked', canRecover: false } },
+          { requestId, status: 'UNPUBLISHED', seed: { base: 'locked', quote: 'locked', canRecover: false } },
         ]);
         if (!command || !('ExerciseCommand' in command)) throw new Error('Expected a proposal exercise');
         const exercise = command.ExerciseCommand;
@@ -825,7 +826,7 @@ describe('pool proposals', () => {
       expect(seed.verifySeedAllocations).toHaveBeenCalledWith(requestId, terms, allocations);
       expect((await loadProposal()).proposal_cid).toBe('proposal');
       expect(await listProposals()).toMatchObject([
-        { ...terms, requestId, status: 'PENDING', funds: { base: 'locked', quote: 'locked', canRecover: false } },
+        { ...terms, requestId, status: 'PENDING', seed: { base: 'locked', quote: 'locked', canRecover: false } },
       ]);
     });
 
@@ -917,11 +918,11 @@ describe('pool proposals', () => {
         status: null,
       });
       const getLegState = (cid: string | null) => (cid ? 'locked' : 'unfunded');
-      const funds =
+      const seedState =
         result.baseAllocation || result.quoteAllocation
           ? { base: getLegState(result.baseAllocation), quote: getLegState(result.quoteAllocation), canRecover: false }
           : null;
-      expect(await listProposals()).toMatchObject([{ requestId, status: 'UNPUBLISHED', funds }]);
+      expect(await listProposals()).toMatchObject([{ requestId, status: 'UNPUBLISHED', seed: seedState }]);
     });
 
     it.each([
@@ -939,7 +940,7 @@ describe('pool proposals', () => {
       expect(submissions).toHaveLength(3);
       expect(submissions[lost]).toEqual(submissions[lost - 1]);
       expect(await listProposals()).toMatchObject([
-        { ...terms, requestId, status: 'PENDING', funds: { base: 'locked', quote: 'locked', canRecover: false } },
+        { ...terms, requestId, status: 'PENDING', seed: { base: 'locked', quote: 'locked', canRecover: false } },
       ]);
     });
 
@@ -1036,7 +1037,7 @@ describe('pool proposals', () => {
         quote_allocation_cid: 'quote',
         command_rejected: false,
       });
-      expect(await listProposals()).toMatchObject([{ funds: { canRecover: false } }]);
+      expect(await listProposals()).toMatchObject([{ seed: { canRecover: false } }]);
       passRecordTime(true);
       expect(await reconcile()).toMatchObject({ command_rejected: true, status: null });
       expect(submit).toHaveBeenCalledOnce();
@@ -1053,7 +1054,7 @@ describe('pool proposals', () => {
       expect((await recover('base')).statusCode).toBe(403);
       vi.mocked(canton.listServiceUserRights).mockResolvedValue([createActAs('operator')]);
       expect(await listProposals()).toMatchObject([
-        { requestId: id, status: 'UNPUBLISHED', funds: { canRecover: true } },
+        { requestId: id, status: 'UNPUBLISHED', seed: { canRecover: true } },
       ]);
       vi.spyOn(canton, 'listActiveEvents').mockResolvedValue([]);
       expect((await recover('base')).statusCode).toBe(409);
@@ -1445,7 +1446,7 @@ describe('pool proposals', () => {
         expect(creation).toMatchObject({ ...cids, nodeId: 0, offset: 40 });
         expect(creation?.updateId).toBeTypeOf('string');
         expect(await listProposals()).toEqual([
-          { ...terms, requestId: evidence.review.requestId, status: 'CREATED', funds: null },
+          { ...terms, requestId: evidence.review.requestId, status: 'CREATED', seed: null },
         ]);
       });
 
@@ -1461,7 +1462,7 @@ describe('pool proposals', () => {
         vi.mocked(canton.listActiveContracts).mockResolvedValue([]);
         expect(await reconcile()).toMatchObject({ status: 'CREATED', creation: { ...cids, offset: 40 } });
         expect((await acceptProposal()).json()).toEqual({ proposalCid, poolId: cids.poolCid });
-        expect(await listProposals()).toMatchObject([{ status: 'CREATED', funds: null }]);
+        expect(await listProposals()).toMatchObject([{ status: 'CREATED', seed: null }]);
         expect(evidence.submit).toHaveBeenCalledOnce();
       });
 

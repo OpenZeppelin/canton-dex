@@ -37,7 +37,7 @@ export const allocationFactory = {
   query: AllocationFactory.templateId,
 };
 const allocate = AllocationFactory.AllocationFactory_Allocate;
-const allocationId = AllocationV2.Allocation.templateIdWithPackageId.replace(/^#/, '');
+const allocationInterfaceId = AllocationV2.Allocation.templateIdWithPackageId.replace(/^#/, '');
 const proposeChoice = 'PoolFactory_ProposePool';
 export const withdrawChoice = 'PoolProposal_Withdraw';
 type SeedAllocations = { baseAllocation: string; quoteAllocation: string };
@@ -218,14 +218,14 @@ export async function prepareSeedRecovery(
   cid: string,
 ) {
   await verifySeedFunding(requestId, terms, [[cid, terms[side]]]);
-  return createAllocationWithdrawalExercise(allocationId, cid, terms.operator);
+  return createAllocationWithdrawalExercise(allocationInterfaceId, cid, terms.operator);
 }
 
 export function hasSeedRecovery(tx: Transaction, { operator, dvv }: PoolProposalTerms, cid: string) {
   return tx.events.some((event) => {
     if (!('ExercisedEvent' in event)) return false;
     const exercise = event.ExercisedEvent;
-    if (exercise.contractId !== cid || exercise.interfaceId !== allocationId) return false;
+    if (exercise.contractId !== cid || exercise.interfaceId !== allocationInterfaceId) return false;
     const cancelled = exercise.choice === ALLOCATION_CANCEL_CHOICE;
     if (!cancelled && exercise.choice !== ALLOCATION_WITHDRAW_CHOICE) return false;
     if (!isDeepStrictEqual(exercise.actingParties, [cancelled ? dvv : operator])) return false;

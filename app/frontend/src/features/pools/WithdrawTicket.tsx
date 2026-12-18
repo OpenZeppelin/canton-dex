@@ -8,7 +8,7 @@ import { ErrorBanner } from '../../app/async';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
-import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatTolerance, type PositionRead } from './helpers';
+import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatBasisPoints, type PositionRead } from './helpers';
 import { LocalTime } from '../../app/LocalTime';
 import { RequestResult } from './RequestResult';
 import { TolerancePicker } from './TolerancePicker';
@@ -169,7 +169,7 @@ export function WithdrawTicket({
           rows={[
             ['Redeem', `${quote.input.lpAmount} LP`],
             ...payouts,
-            ['Tolerance', formatTolerance(quote.input.toleranceBps)],
+            ['Tolerance', formatBasisPoints(quote.input.toleranceBps)],
             ['Settlement deadline', <LocalTime key="deadline" time={quote.settlementDeadline} />],
           ]}
         />

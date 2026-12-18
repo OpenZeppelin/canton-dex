@@ -1,6 +1,6 @@
 import type { DexClient } from '@canton-dex/client';
 import { Badge } from '@openzeppelin/ui-components';
-import { formatRequestResult, formatTolerance, getLiquidityRequestIdentity } from './helpers';
+import { formatRequestResult, formatBasisPoints, getLiquidityRequestIdentity } from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
 
 const withdrawalStatusLabels = { pending: 'Unconfirmed', confirmed: 'LP locked' } as const;
@@ -25,7 +25,7 @@ export function OperatorWithdrawalRequests({ client }: { client: DexClient }) {
           header: 'Tolerance',
           align: 'end',
           cellClassName: 'tabular-nums',
-          cell: ({ toleranceBps }) => formatTolerance(toleranceBps),
+          cell: ({ toleranceBps }) => formatBasisPoints(toleranceBps),
         },
         {
           id: 'status',

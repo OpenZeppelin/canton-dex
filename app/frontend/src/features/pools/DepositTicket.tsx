@@ -7,7 +7,7 @@ import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner } from '../../app/async';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { parseSnapKeyIndex, toError } from '../../app/helpers';
-import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatTolerance } from './helpers';
+import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatBasisPoints } from './helpers';
 import { LocalTime } from '../../app/LocalTime';
 import { RequestResult } from './RequestResult';
 import { TolerancePicker } from './TolerancePicker';
@@ -163,7 +163,7 @@ export function DepositTicket({
           <dt>Minimum LP</dt>
           <dd>{quote.minLpOut} LP</dd>
           <dt>Tolerance</dt>
-          <dd>{formatTolerance(quote.input.slippageBps)}</dd>
+          <dd>{formatBasisPoints(quote.input.slippageBps)}</dd>
           <dt>Price range</dt>
           <dd>{`${quote.minRatio}–${quote.maxRatio} ${quoteSymbol} per ${baseSymbol}`}</dd>
           <dt>Settlement deadline</dt>

@@ -1961,7 +1961,7 @@ describe('pool proposals', () => {
     await screen.findByText(/Response lost/);
     expect(authorizePoolProposal).toHaveBeenCalledExactlyOnceWith('review', terms);
 
-    listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING', funds: null }]);
+    listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING', seed: null }]);
     await clickButton('Fund and propose');
     await screen.findByText('dCBTC/deXAU · Awaiting the DVV');
     expect(authorizePoolProposal).toHaveBeenLastCalledWith('review', terms);
@@ -1987,7 +1987,7 @@ describe('pool proposals', () => {
     const { client } = await reviewPair();
     client.admin.authorizePoolProposal.mockRejectedValueOnce(new Error('Response lost'));
     client.admin.listPoolProposals.mockResolvedValue([
-      { ...terms, requestId: 'review', status: 'PENDING', funds: null },
+      { ...terms, requestId: 'review', status: 'PENDING', seed: null },
     ]);
     await clickButton('Fund and propose');
     await screen.findByText('dCBTC/deXAU · Awaiting the DVV');
@@ -1997,13 +1997,13 @@ describe('pool proposals', () => {
     expect(client.admin.authorizePoolProposal).toHaveBeenCalledOnce();
   });
 
-  const funds = { base: 'locked', quote: 'locked', recoverAfterMs: 60_000, canRecover: true } as const;
+  const seedState = { base: 'locked', quote: 'locked', recoverAfterMs: 60_000, canRecover: true } as const;
   const expired = {
     ...terms,
     requestId: 'expired',
     settlementDeadline: new Date(0).toISOString(),
     status: 'EXPIRED',
-    funds,
+    seed: seedState,
   } as const;
 
   it.each([
@@ -2039,10 +2039,10 @@ describe('pool proposals', () => {
     client.pools.listPools.mockResolvedValue([]);
     const withdrawn = { ...expired, status: 'WITHDRAWN' } as const;
     listPoolProposals
-      .mockResolvedValueOnce([{ ...withdrawn, funds: { ...funds, canRecover: false } }])
+      .mockResolvedValueOnce([{ ...withdrawn, seed: { ...seedState, canRecover: false } }])
       .mockResolvedValueOnce([expired])
       .mockResolvedValueOnce([withdrawn])
-      .mockResolvedValue([{ ...withdrawn, funds: { ...funds, quote: 'recovered' } }]);
+      .mockResolvedValue([{ ...withdrawn, seed: { ...seedState, quote: 'recovered' } }]);
     withdrawPoolProposal.mockResolvedValue({ requestId });
     recoverPoolSeed.mockRejectedValueOnce(new Error('Response lost'));
     render(<VenuePools client={client} role="OPERATOR" />);
@@ -2113,7 +2113,7 @@ describe('pool proposals', () => {
         requestId: 'proposal',
         status: 'EXPIRED',
         settlementDeadline: '2000-01-01T00:00:00.000Z',
-        funds: null,
+        seed: null,
       },
     ]);
     render(<VenuePools client={client} role="OPERATOR" />);

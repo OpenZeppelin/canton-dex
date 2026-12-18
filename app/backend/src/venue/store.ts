@@ -4,11 +4,11 @@ import type { Database, Db, PoolAcceptanceCommand, PoolCreation, PoolProposalCom
 import { HttpError } from '../platform/errors.js';
 import { toPoolPairKey } from './helpers.js';
 
-export async function findSeedReservation(db: Db, requestId: string) {
+export async function findProposalRow(db: Db, requestId: string) {
   return db.selectFrom('pool_proposals').selectAll().where('request_id', '=', requestId).executeTakeFirst();
 }
 
-export async function saveSeedAuthorization(
+export async function reserveProposal(
   db: Db,
   requestId: string,
   accountId: string,
@@ -74,7 +74,7 @@ export function listUnresolvedProposals(db: Db, userId: string) {
     .execute();
 }
 
-function selectOwnSeeds(db: Db, accountId: string, operator: string) {
+function selectOperatorProposalRows(db: Db, accountId: string, operator: string) {
   return db
     .selectFrom('pool_proposals')
     .selectAll()
@@ -82,8 +82,8 @@ function selectOwnSeeds(db: Db, accountId: string, operator: string) {
     .where(sql<boolean>`terms->>'operator' = ${operator}`);
 }
 
-export function findOwnSeed(db: Db, accountId: string, operator: string, requestId: string) {
-  return selectOwnSeeds(db, accountId, operator).where('request_id', '=', requestId).executeTakeFirst();
+export function findOperatorProposalRow(db: Db, accountId: string, operator: string, requestId: string) {
+  return selectOperatorProposalRows(db, accountId, operator).where('request_id', '=', requestId).executeTakeFirst();
 }
 
 /**
@@ -91,7 +91,7 @@ export function findOwnSeed(db: Db, accountId: string, operator: string, request
  * funded or have funds to recover. A proposal whose pool was not created keeps its seed's state per token.
  */
 export async function listOperatorProposals(db: Db, accountId: string, operator: string) {
-  const rows = await selectOwnSeeds(db, accountId, operator)
+  const rows = await selectOperatorProposalRows(db, accountId, operator)
     .where(sql<boolean>`(status IS NOT NULL OR open_seed OR NOT command_rejected)`)
     .orderBy(sql`terms->>'settlementDeadline'`, 'desc')
     .execute();
@@ -110,7 +110,7 @@ export async function listOperatorProposals(db: Db, accountId: string, operator:
   });
 }
 
-export function listVenueProposals(db: Db, dvv: string, proposalCid?: string) {
+export function listDvvProposalRows(db: Db, dvv: string, proposalCid?: string) {
   return db
     .selectFrom('pool_proposals')
     .selectAll()

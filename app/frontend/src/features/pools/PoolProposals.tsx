@@ -6,7 +6,7 @@ import type {
   PoolProposalOptions,
   PoolProposalReview,
   PoolProposalTerms,
-  SeedFunds,
+  SeedState,
   SeedRecovery,
 } from '@canton-dex/client';
 import {
@@ -36,16 +36,19 @@ import {
   findImpliedPrice,
   findSuggestedSeedAmount,
   formatTimeLeft,
-  formatTolerance,
+  SECOND_MS,
+  formatBasisPoints,
   toImpliedQuoteAmount,
 } from './helpers';
 import { useTimeReached } from './useTimeReached';
 
 type Admin = DexClient['admin'];
 
-const seedLock = 'If the DVV accepts, both amounts stay locked permanently. The provider receives no LP tokens.';
+const seedLockNotice = 'If the DVV accepts, both amounts stay locked permanently. The provider receives no LP tokens.';
 const sides = ['Base', 'Quote'] as const;
 type Side = (typeof sides)[number];
+/** What the operator closes after the deadline: one token of the seed, or the expired proposal. */
+type ClosingStep = { kind: 'seed-recovery'; side: SeedRecovery['side'] } | { kind: 'proposal-withdrawal' };
 type SeedChoice = Record<Side, { id: string; amount: string }>;
 
 /** What each proposal status means to the operator. */
@@ -73,7 +76,7 @@ function ProposalTerms({ terms, provider }: { terms: PoolProposalTerms; provider
         ['Quote seed', `${quote.amount} ${quote.id}`],
         ['Quote admin', quote.admin],
         ['Opening price (rounded down)', `${shownPrice} ${quote.id} per ${base.id}`],
-        ['Swap fee', `${String(feeBps)} bps (${formatTolerance(feeBps)} of each swap)`],
+        ['Swap fee', `${String(feeBps)} bps (${formatBasisPoints(feeBps)} of each swap)`],
         [otherProvider ? 'Operator' : 'Operator (seed provider)', operator],
         ...(otherProvider ? [['Seed provider', provider] as const] : []),
         ['Seed deadline', <LocalTime time={settlementDeadline} />],
@@ -292,7 +295,7 @@ function NewPool({
           <p className="text-sm">
             Funding locks the seed before the proposal is published. The DVV can accept until{' '}
             {options.data ? <LocalTime time={options.data.reviewUntilMs} /> : 'the seed deadline'}. If the proposal
-            fails or expires, you recover the seed after the deadline. {seedLock}
+            fails or expires, you recover the seed after the deadline. {seedLockNotice}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" disabled={authorize.pending} onClick={onEditTerms}>
@@ -324,22 +327,22 @@ function NewPool({
 function ProposalSeed({
   admin,
   proposal,
-  funds,
+  seed,
   onChange,
 }: {
   admin: Admin;
   proposal: PoolProposal;
-  funds: SeedFunds;
+  seed: SeedState;
   onChange: () => void;
 }) {
   const { requestId, status } = proposal;
-  const { canRecover } = funds;
+  const { canRecover } = seed;
   const canWithdrawProposal = status === 'EXPIRED';
-  const [requested, setRequested] = useState<SeedRecovery['side']>();
-  const withdrawal = useAction(async (side?: SeedRecovery['side']) => {
-    setRequested(side);
+  const [lastStep, setLastStep] = useState<ClosingStep>();
+  const closing = useAction(async (step: ClosingStep) => {
+    setLastStep(step);
     try {
-      if (side) await admin.recoverPoolSeed(requestId, { side });
+      if (step.kind === 'seed-recovery') await admin.recoverPoolSeed(requestId, { side: step.side });
       else await admin.withdrawPoolProposal(requestId);
     } finally {
       onChange();
@@ -349,11 +352,11 @@ function ProposalSeed({
     <div className="grid gap-3">
       {!canRecover && (
         <p className="text-sm">
-          Recovery opens after <LocalTime time={funds.recoverAfterMs} /> once Canton confirms the deadline.
+          Recovery opens after <LocalTime time={seed.recoverAfterMs} /> once Canton confirms the deadline.
         </p>
       )}
       {(['base', 'quote'] as const).map((side) => {
-        const state = funds[side];
+        const state = seed[side];
         if (state === 'unfunded') return null;
         const { amount, id } = proposal[side];
         return (
@@ -362,7 +365,11 @@ function ProposalSeed({
               {amount} {id} · {state === 'recovered' ? 'Recovered' : 'Locked'}
             </span>
             {state === 'locked' && canRecover && (
-              <Button variant="outline" disabled={withdrawal.pending} onClick={() => void withdrawal.perform(side)}>
+              <Button
+                variant="outline"
+                disabled={closing.pending}
+                onClick={() => void closing.perform({ kind: 'seed-recovery', side })}
+              >
                 Recover {id}
               </Button>
             )}
@@ -372,13 +379,20 @@ function ProposalSeed({
       {canWithdrawProposal && (
         <>
           <p className="text-sm">Withdraw the expired proposal to free the pair. Recover each amount separately.</p>
-          <Button variant="outline" disabled={withdrawal.pending} onClick={() => void withdrawal.perform()}>
+          <Button
+            variant="outline"
+            disabled={closing.pending}
+            onClick={() => void closing.perform({ kind: 'proposal-withdrawal' })}
+          >
             Withdraw proposal
           </Button>
         </>
       )}
-      {(requested ? funds[requested] !== 'recovered' : canWithdrawProposal) && (
-        <ErrorBanner error={withdrawal.error} title="Could not confirm the withdrawal" />
+      {(lastStep?.kind === 'seed-recovery' ? seed[lastStep.side] !== 'recovered' : canWithdrawProposal) && (
+        <ErrorBanner
+          error={closing.error}
+          title={lastStep?.kind === 'seed-recovery' ? 'Could not recover the seed' : 'Could not withdraw the proposal'}
+        />
       )}
     </div>
   );
@@ -411,16 +425,14 @@ export function PoolProposals({ admin, pools }: { admin: Admin; pools: readonly 
         <Card key={proposal.requestId} className="pool-catalogue-card">
           <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposalStatusLabels[proposal.status]}`}</h3>
           <ProposalTerms terms={proposal} />
-          {proposal.funds && (
-            <ProposalSeed admin={admin} proposal={proposal} funds={proposal.funds} onChange={proposals.reload} />
+          {proposal.seed && (
+            <ProposalSeed admin={admin} proposal={proposal} seed={proposal.seed} onChange={proposals.reload} />
           )}
         </Card>
       ))}
     </section>
   );
 }
-
-const SECOND_MS = 1_000;
 
 function ReviewCountdown({ untilMs }: { untilMs: number }) {
   const [now, setNow] = useState(Date.now);
@@ -473,7 +485,7 @@ function ProposalReview({
         <Button onClick={onToggleReview}>Review proposal</Button>
       ) : (
         <>
-          <p className="text-sm">{seedLock}</p>
+          <p className="text-sm">{seedLockNotice}</p>
           <ReviewCountdown untilMs={reviewUntilMs} />
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" disabled={accept.pending} onClick={onToggleReview}>
