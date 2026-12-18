@@ -1881,6 +1881,13 @@ describe('pool proposals', () => {
     feeBps: 30,
   };
 
+  /** Chooses through the form's native select, which the token picker keeps for autofill and form data. */
+  function chooseToken(side: 'Base' | 'Quote', id: string) {
+    const select = document.querySelector<HTMLSelectElement>(`select[name="${side}"]`);
+    if (!select) throw new Error(`Expected the ${side} token select`);
+    fireEvent.change(select, { target: { value: id } });
+  }
+
   async function reviewPair() {
     const client = createClientForTest();
     client.pools.listPools.mockResolvedValue([]);
@@ -1888,8 +1895,9 @@ describe('pool proposals', () => {
     client.admin.reviewPoolProposal.mockResolvedValue({ requestId: 'review' });
     const view = render(<VenuePools client={client} role="OPERATOR" />);
     await clickButton('New pool');
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Base token' }), { target: { value: base.id } });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Quote token' }), { target: { value: quote.id } });
+    await screen.findByRole('combobox', { name: 'Base token' });
+    chooseToken('Base', base.id);
+    chooseToken('Quote', quote.id);
     fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: terms.base.amount } });
     fireEvent.change(screen.getByLabelText('Quote amount'), { target: { value: terms.quote.amount } });
     await clickButton('Review terms');

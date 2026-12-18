@@ -15,7 +15,17 @@ import {
   isSameAmount,
   unitsToDecimal,
 } from '@canton-dex/shared';
-import { Button, Card, Input, LoadingButton } from '@openzeppelin/ui-components';
+import {
+  Button,
+  Card,
+  Input,
+  LoadingButton,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@openzeppelin/ui-components';
 import { useEffect, useState, type SubmitEvent } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { LocalTime } from '../../app/LocalTime';
@@ -126,19 +136,21 @@ function NewPool({
           <fieldset disabled={check.pending} className="grid gap-4 sm:grid-cols-2">
             {['Base', 'Quote'].map((side) => (
               <div key={side} className="liquidity-amount-panel">
-                <label className="grid gap-2 text-sm">
+                <div className="grid gap-2 text-sm">
                   {side} token
-                  <select name={side} className="h-10 rounded-md border bg-background px-3" required defaultValue="">
-                    <option value="" disabled>
-                      Choose a token
-                    </option>
-                    {options.data?.tokens.map(({ id }) => (
-                      <option key={id} value={id}>
-                        {id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  <Select name={side} required>
+                    <SelectTrigger aria-label={`${side} token`}>
+                      <SelectValue placeholder="Choose a token" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options.data?.tokens.map(({ id }) => (
+                        <SelectItem key={id} value={id}>
+                          {id}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <label className="grid gap-2 text-sm">
                   {side} amount
                   <Input name={`${side}Amount`} required inputMode="decimal" placeholder="0.00" />
