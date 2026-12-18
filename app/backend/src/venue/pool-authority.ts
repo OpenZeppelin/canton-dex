@@ -44,8 +44,7 @@ function parseProposal(contract: Contract) {
     decimals: parseTokenDecimals(raw),
     amount: requireText(amount),
   });
-  const config = { ...contract, value: settings };
-  const factories = getProposalFactories(config);
+  const factories = getProposalFactories(settings);
   const terms = {
     operator: requireText(value.venueOperator),
     dvv: requireText(settings.dvv),
@@ -53,7 +52,7 @@ function parseProposal(contract: Contract) {
     registryCid: requireText(factories[0]),
     base: token(settings.baseToken, amounts.baseAmount),
     quote: token(settings.quoteToken, amounts.quoteAmount),
-    feeBps: parseFeeBps(config),
+    feeBps: parseFeeBps(settings),
     settlementDeadline: new Date(requireText(amounts.settlementDeadline)).toISOString(),
   };
   return { terms, seed, factories, requestId: requireText(settings.poolId), provider: requireText(seed.provider) };

@@ -22,8 +22,8 @@ export interface DvvSnapshot {
   offset: number;
 }
 
-export function getProposalFactories(config: Contract) {
-  return getFactoryCids(config, ['base', 'quote', 'lp'], ['allocationFactory', 'settlementFactory']);
+export function getProposalFactories(settings: JsonObject) {
+  return getFactoryCids(settings, ['base', 'quote', 'lp'], ['allocationFactory', 'settlementFactory']);
 }
 
 function getProposalTokens(pools: readonly Contract[], proposals: readonly Contract[], dvv: string) {

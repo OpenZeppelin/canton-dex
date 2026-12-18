@@ -63,7 +63,7 @@ function createSwapSettlementArgument(
       quoteReserve: parseDecimal(poolState.value.quoteReserve),
       baseDecimals: parseTokenDecimals(poolContract.value.baseToken),
       quoteDecimals: parseTokenDecimals(poolContract.value.quoteToken),
-      feeBps: parseFeeBps(configuration),
+      feeBps: parseFeeBps(configuration.value),
     },
   );
   if (price.outcome === 'invalid-pool') throw new Error('Cannot price the current pool state');

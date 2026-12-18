@@ -22,7 +22,13 @@ import {
 } from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
 import { loadPausedPoolIds } from './store.js';
-import { createCachedLoader, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
+import {
+  createCachedLoader,
+  requireObject,
+  requireText,
+  toDisclosedContract,
+  type JsonObject,
+} from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
@@ -31,11 +37,11 @@ type FactoryKind = 'allocationFactory' | 'settlementFactory';
 
 /** The configuration's factory contract IDs for these pool tokens and kinds, in token order. */
 export function getFactoryCids(
-  config: Contract,
+  settings: JsonObject,
   tokens: readonly ('base' | 'quote' | 'lp')[],
   factoryKinds: readonly FactoryKind[],
 ) {
-  const factories = requireObject(config.value.factories);
+  const factories = requireObject(settings.factories);
   return tokens.flatMap((token) => factoryKinds.map((kind) => requireText(requireObject(factories[token])[kind])));
 }
 
@@ -105,8 +111,8 @@ export function parseTokenDecimals(token: unknown): number {
   return decimals;
 }
 
-/** The pool fee in basis points of the configuration. The ledger writes a Daml `Int` as text. */
-export const parseFeeBps = (config: Contract) => Number(requireText(config.value.feeBps));
+/** The pool fee in basis points of a configuration or proposal. The ledger writes a Daml `Int` as text. */
+export const parseFeeBps = (settings: JsonObject) => Number(requireText(settings.feeBps));
 
 /** A pool's reserves, LP supplies and token precisions: what its settlement reads and changes. */
 export type PoolLiquidity = PoolReserves & TokenPrecisions;

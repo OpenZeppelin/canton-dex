@@ -33,7 +33,7 @@ export async function loadSwapSnapshot(db: Db, trader: Caller, poolId: string): 
     quoteReserve: pool.quoteReserve,
     baseDecimals: pool.baseDecimals,
     quoteDecimals: pool.quoteDecimals,
-    feeBps: parseFeeBps(pool.config),
+    feeBps: parseFeeBps(pool.config.value),
     ...(await ledger.loadSwapDeadlineRange(pool)),
     reportedAtMs: Date.now(),
   };
