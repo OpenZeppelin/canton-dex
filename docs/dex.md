@@ -481,11 +481,13 @@ request settles, is returned or expires.
 ### Time Model
 
 Time plays one role in the design: **the trader bounds how long their funds
-may stay locked**. Each allocation carries a trader-chosen
-`settlementDeadline` (CIP-0112): the venue must settle before it, and after it
-the trader can unilaterally withdraw. Ledger time is accurate only to
-`ledgerTimeRecordTimeTolerance` (60s default), so the bound is fuzzy by that
-much. Guidance per flow: minutes for both swaps and liquidity operations, since we assume the operator backend is automated, and will act quickly on the needs of the users.
+may stay locked**. Every request carries a `settlementDeadline` the trader
+signs (CIP-0112): the pool settles the request only before it, and after it
+the trader can unilaterally withdraw. For a swap the trader chooses the
+deadline, within a range the venue serves; for a deposit or a withdrawal the
+venue's quote sets it ten minutes ahead, and the trader signs it. Ledger time
+is accurate only to `ledgerTimeRecordTimeTolerance` (60s default), so the
+bound is fuzzy by that much.
 
 ### Pool Creation, Liquidity Provision and Removal, and Fee Accrual
 
