@@ -270,6 +270,19 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([first, second]);
   });
 
+  it('leaves a swap that outlives a near deadline for the next attempt even on refill', async () => {
+    const deferred = await recordSwap(1);
+    const expiring = await recordSwap(2, 0, new Date(Date.now() + 30_000).toISOString());
+    const next = await recordSwap(3);
+    await checkpoint(3);
+    ledger.loadSettlementDryRun.mockResolvedValueOnce((requests) =>
+      requests.filter((r) => r.inputAllocation === deferred).map((request) => ({ request, reason: 'BelowMinOut' })),
+    );
+
+    expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([expiring]);
+    expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([next]);
+  });
+
   it('checks one waiting grant per idle pass and returns the revoked one in turn', async () => {
     const [, revoked] = await deferAll(2);
     const rejection = { outcome: 'grant-archived', contractId: 'access', ledgerOffset: 101 } as const;

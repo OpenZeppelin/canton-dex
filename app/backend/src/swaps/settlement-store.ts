@@ -1,5 +1,7 @@
 import type { CancelReason } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
+import { ledgerTimeToleranceMs, parseEpochNanos } from '../canton/helpers.js';
+import { HTTP_DEADLINE_MS } from '../canton/ledger.js';
 import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../liquidity-requests/store.js';
 import type { ClosedSwapAttempt, Db, SwapSettlementResult } from '../platform/database.js';
 import { toPendingSettlement, type SettlementAttempt, type SettlementStore } from '../settlements/settlement-engine.js';
@@ -183,6 +185,13 @@ async function findNextSettlement(db: Db, poolId: string, selected?: readonly Sw
       if (!selected && !requests.length) return toPendingSettlement([toSwapSettlementRequest(row, decision)], row);
       break;
     }
+    const previousDeadline = (requests.at(-1) ?? selected?.at(-1))?.terms.settlementDeadline;
+    if (
+      previousDeadline &&
+      Date.parse(previousDeadline) <= Date.now() + HTTP_DEADLINE_MS + ledgerTimeToleranceMs &&
+      parseEpochNanos(row.terms.settlementDeadline) > parseEpochNanos(previousDeadline)
+    )
+      break;
     requests.push(toSwapSettlementRequest(row, null));
   }
   if (requests.length) return toPendingSettlement(requests, head);
