@@ -922,7 +922,8 @@ describe('pool proposals', () => {
         result.baseAllocation || result.quoteAllocation
           ? { base: getLegState(result.baseAllocation), quote: getLegState(result.quoteAllocation), canRecover: false }
           : null;
-      expect(await listProposals()).toMatchObject([{ requestId, status: 'UNPUBLISHED', seed: seedState }]);
+      const listed = result.outcome === 'rejected' ? 'REFUSED' : 'UNPUBLISHED';
+      expect(await listProposals()).toMatchObject([{ requestId, status: listed, seed: seedState }]);
     });
 
     it.each([
@@ -1053,9 +1054,7 @@ describe('pool proposals', () => {
       ]);
       expect((await recover('base')).statusCode).toBe(403);
       vi.mocked(canton.listServiceUserRights).mockResolvedValue([createActAs('operator')]);
-      expect(await listProposals()).toMatchObject([
-        { requestId: id, status: 'UNPUBLISHED', seed: { canRecover: true } },
-      ]);
+      expect(await listProposals()).toMatchObject([{ requestId: id, status: 'REFUSED', seed: { canRecover: true } }]);
       vi.spyOn(canton, 'listActiveEvents').mockResolvedValue([]);
       expect((await recover('base')).statusCode).toBe(409);
       vi.spyOn(seed, 'prepareSeedRecovery').mockImplementation((_id, terms, _side, cid) =>

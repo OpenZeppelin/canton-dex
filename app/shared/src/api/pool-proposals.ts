@@ -56,11 +56,14 @@ export const SeedState = Type.Object({
 });
 export type SeedState = Static<typeof SeedState>;
 
-/** An operator's proposal: published with its ledger status, or still `UNPUBLISHED`, and its seed, if any is funded. */
+/**
+ * An operator's proposal: published with its ledger status, `UNPUBLISHED` until Canton confirms it, or `REFUSED` when
+ * Canton refused its funding or publication, and its seed, if any is funded.
+ */
 export const PoolProposal = Type.Object({
   ...terms,
   requestId: contractIdText,
-  status: Type.Union([PublishedProposalStatus, Type.Literal('UNPUBLISHED')]),
+  status: Type.Union([PublishedProposalStatus, Type.Literal('UNPUBLISHED'), Type.Literal('REFUSED')]),
   seed: Type.Union([SeedState, Type.Null()]),
 });
 export type PoolProposal = Static<typeof PoolProposal>;

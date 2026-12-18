@@ -104,7 +104,7 @@ export async function listOperatorProposals(db: Db, accountId: string, operator:
     return {
       ...row.terms,
       requestId: row.request_id,
-      status: row.status ?? 'UNPUBLISHED',
+      status: row.status ?? (row.command_rejected ? 'REFUSED' : 'UNPUBLISHED'),
       seed: funded ? { base: getLegState('base'), quote: getLegState('quote') } : null,
     } as const;
   });
