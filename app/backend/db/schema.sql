@@ -209,6 +209,9 @@ CREATE TABLE IF NOT EXISTS swap_requests (
     input_recovery_preparation JSONB,
     output_recovery_preparation JSONB,
     settlement_id UUID REFERENCES settlements(command_id),
+    deferred_until TIMESTAMPTZ,
+    deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
+    settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
     cancel_reason TEXT CHECK (cancel_reason IN ('Access', 'Terms', 'Deadline', 'Limit')),
     UNIQUE (update_id, node_id)
 );

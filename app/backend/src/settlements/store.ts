@@ -32,9 +32,9 @@ export const SKIP_CANCEL_REASONS = {
   Unknown: 'Limit',
 } as const satisfies Record<RecordedSkipReason, CancelReason>;
 
-/** The request tables, keyed by `id` and linked to their attempt by `settlement_id`, with the deferral columns. */
+/** The request tables linked to their attempt by `settlement_id` with the deferral columns. */
 type DeferrableTable = {
-  [T in keyof Database]: Database[T] extends DeferralColumns & { id: string; settlement_id: unknown } ? T : never;
+  [T in keyof Database]: Database[T] extends DeferralColumns & { settlement_id: unknown } ? T : never;
 }[keyof Database];
 
 /** Whether the request row under the alias is due: the dry run never deferred it, or its retry time has come. */
@@ -54,6 +54,7 @@ export async function deferSkippedRequests<Request>(
   table: DeferrableTable,
   skipped: readonly DryRunSkip<Request>[],
   getDeferral: (request: Request) => { requestId: string; deadline: string },
+  key: 'id' | 'input_allocation' = 'id',
 ) {
   const retryAt = sql<string>`now() + make_interval(secs => ${DEFERRAL_SECONDS})`;
   const deferrable = skipped.filter(({ reason }) => reason !== 'Expired');
@@ -68,14 +69,14 @@ export async function deferSkippedRequests<Request>(
           deferral_reason: reason,
           ...(limited && { settlement_deferrals: sql`settlement_deferrals + 1` }),
         })
-        .where('id', '=', requestId)
+        .where(key, '=', requestId)
         .where('settlement_id', 'is', null)
         .$if(limited, (query) =>
           query
             .where('settlement_deferrals', '<', MAX_SETTLEMENT_DEFERRALS)
             .where(sql<boolean>`${retryAt} <= ${deadline}::timestamptz - make_interval(secs => ${DEFERRAL_SECONDS})`),
         )
-        .returning('id')
+        .returning(key)
         .executeTakeFirst();
     }),
   );

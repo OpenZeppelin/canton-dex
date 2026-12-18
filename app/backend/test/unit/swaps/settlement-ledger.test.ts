@@ -11,6 +11,7 @@ import {
 import { operatorLedger } from '../../../src/venue/pools.js';
 import { depositPoolId, mockDepositReader, mockDepositVenue, stateCid } from '../../deposit-fixture.js';
 import { createCantonError, createContract, createFakeLedger } from '../../ledger-fixture.js';
+import { createLaterDeadline } from '../../settlement-fixture.js';
 import { createSwapTerms } from '../../swap-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
@@ -74,6 +75,22 @@ function mockLedger(archived?: string, grantLookupError?: Error) {
   return vi.spyOn(operatorLedger, 'submit').mockResolvedValue({ commandId: attempt.commandId } as Transaction);
 }
 
+it('checks each replacement against the same pool price until one meets its signed minimum', async () => {
+  mockDepositVenue();
+  const listContracts = vi.spyOn(operatorLedger, 'listContracts');
+  const settlementDeadline = createLaterDeadline();
+  const below = { ...request, terms: createSwapTerms({ settlementDeadline, minOut: '6' }) };
+  const overflow = { ...request, terms: createSwapTerms({ settlementDeadline, amountIn: '9'.repeat(28) }) };
+  const exact = { ...request, terms: createSwapTerms({ settlementDeadline, minOut: item.amountOut }) };
+  const dryRun = await swapSettlementLedger.loadSettlementDryRun({ ...attempt, requests: [below] });
+
+  expect(dryRun([below])).toEqual([{ request: below, reason: 'BelowMinOut' }]);
+  expect(dryRun([overflow])).toEqual([{ request: overflow, reason: 'OutputNotPositive' }]);
+  expect(dryRun([{ ...below, cancelReason: 'Access' }])).toEqual([]);
+  expect(dryRun([exact])).toEqual([]);
+  expect(listContracts).toHaveBeenCalledOnce();
+});
+
 it.each([
   ['BaseToQuote swap priced against current reserves', { direction: 'BaseToQuote' }, '5.86505'],
   ['QuoteToBase swap priced against current reserves', { direction: 'QuoteToBase' }, '0.660278'],
@@ -116,6 +133,7 @@ it('requires a singleton even though the settlement engine supports batches', as
 
 it('submits both allocations under the recorded cancellation command', async () => {
   const submit = mockLedger();
+  expect((await swapSettlementLedger.loadSettlementDryRun(cancellation))(cancellation.requests)).toEqual([]);
   await expect(swapSettlementLedger.submitSettlement(cancellation)).resolves.toEqual({ outcome: 'submitted' });
   expect(submit.mock.lastCall?.[2]).toMatchObject([
     { ExerciseCommand: { choice: CANCEL_REQUEST_CHOICE, choiceArgument: { poolCid: depositPoolId, cancel } } },
