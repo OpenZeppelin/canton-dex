@@ -2,7 +2,6 @@
 -- the demo pools' seeds spend every holding that bootstrap mints to the operator.
 module OperatorFunds where
 
-import DA.Optional (isNone)
 import DA.Time (addRelTime, minutes)
 import Daml.Script
 import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
@@ -30,8 +29,9 @@ eExpectedOneRegistry = "Expected one token registry of the DVV"
 eFundMintIncomplete : Text
 eFundMintIncomplete = "The operator fund must settle into one holding"
 
--- | Mints each fund the operator does not hold yet as one unlocked holding of at least its amount,
--- and returns the instruments it minted. A rerun mints nothing the operator still holds.
+-- | Mints the shortfall of each fund, and returns the instruments it minted. Everything the operator
+-- holds of the instrument counts, split across holdings or locked in a seed it can still recover,
+-- so a rerun mints nothing the operator still has.
 fundOperator : OperatorFundsInput -> Script [Text]
 fundOperator OperatorFundsInput{..} = do
   registries <- queryFilter @TokenRules dvv (\rules -> rules.config.admin == dvv)
@@ -41,11 +41,12 @@ fundOperator OperatorFundsInput{..} = do
   minted <- forA funds $ \OperatorFund{..} -> do
     held <- queryFilter @TokenHolding operator $ \h ->
       h.holding.account == basicAccount operator && h.holding.instrumentId.admin == dvv
-        && h.holding.instrumentId.id == instrumentId && h.holding.amount >= amount && isNone h.holding.lock
-    if not (null held) then pure [] else do
+        && h.holding.instrumentId.id == instrumentId
+    let shortfall = amount - sum [h.holding.amount | (_, h) <- held]
+    if shortfall <= 0.0 then pure [] else do
       requestedAt <- getTime
       offerCid <- submit dvv $ exerciseCmd registry TokenRules_OfferMint with
-        receiver = basicAccount operator; instrumentId; amount; requestedAt
+        receiver = basicAccount operator; instrumentId; amount = shortfall; requestedAt
         executeBefore = addRelTime requestedAt (minutes 10); reason = "Demo operator funds"
       accepted <- submit operator $ exerciseCmd offerCid T.TransferInstruction_Accept with
         actors = [operator]; extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
