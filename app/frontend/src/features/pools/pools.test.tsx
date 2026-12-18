@@ -35,7 +35,7 @@ import {
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
 } from './helpers';
-import { OperatorPools } from './OperatorPools';
+import { VenuePools } from './VenuePools';
 import { RequestResult } from './RequestResult';
 import { TraderPools } from './TraderPools';
 
@@ -1874,7 +1874,7 @@ describe('pool proposals', () => {
     client.pools.listPools.mockResolvedValue([]);
     client.admin.loadPoolProposalOptions.mockResolvedValue(options);
     client.admin.reviewPoolProposal.mockResolvedValue({ requestId: 'review' });
-    const view = render(<OperatorPools client={client} />);
+    const view = render(<VenuePools client={client} role="OPERATOR" />);
     await clickButton('New pool');
     fireEvent.change(await screen.findByRole('combobox', { name: 'Base token' }), { target: { value: base.id } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Quote token' }), { target: { value: quote.id } });
@@ -1889,17 +1889,35 @@ describe('pool proposals', () => {
     expect(client.admin.reviewPoolProposal).toHaveBeenCalledExactlyOnceWith(expect.any(String), terms);
     await screen.findByText('25 deXAU per dCBTC');
     expect(screen.getByText(/locked permanently.*no LP tokens/)).toBeDefined();
-    expect(screen.queryByRole('button', { name: /fund|sign|submit|propose/i })).toBeNull();
     expect(screen.getByText(venue.operator)).toBeDefined();
     expect(screen.getByText('30 bps (0.3%)')).toBeDefined();
     expect(document.querySelector('time')?.dateTime).toBe(venue.settlementDeadline);
     await clickButton('Cancel');
     expect(screen.queryByText('25 deXAU per dCBTC')).toBeNull();
+    expect(client.admin.authorizePoolProposal).not.toHaveBeenCalled();
+  });
+
+  it('ignores a double click and retries the same authorization after a lost response', async () => {
+    const { client } = await reviewPair();
+    const { authorizePoolProposal, listPoolProposals } = client.admin;
+    authorizePoolProposal.mockRejectedValueOnce(new Error('Response lost')).mockResolvedValue({ requestId: 'review' });
+    const confirm = await screen.findByRole('button', { name: 'Fund and propose' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await screen.findByText(/Response lost/);
+    expect(authorizePoolProposal).toHaveBeenCalledExactlyOnceWith('review', terms);
+
+    listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING' }]);
+    await clickButton('Fund and propose');
+    await screen.findByText('dCBTC/deXAU · PENDING');
+    expect(authorizePoolProposal).toHaveBeenLastCalledWith('review', terms);
+    expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
   });
 
   it('requires another review after editing and rejects amounts beyond the token precision', async () => {
     const { client } = await reviewPair();
     await clickButton('Edit terms');
+    expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
     client.admin.loadPoolProposalOptions.mockClear();
     fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: '0.0000001' } });
     await clickButton('Review terms');
@@ -1909,6 +1927,90 @@ describe('pool proposals', () => {
     fireEvent.change(screen.getByLabelText('Base amount'), { target: { value: '100000000000' } });
     await clickButton('Review terms');
     await screen.findByText('<0.0000000001 deXAU per dCBTC');
+  });
+
+  it('shows a published proposal after a lost reply without another authorization', async () => {
+    const { client } = await reviewPair();
+    client.admin.authorizePoolProposal.mockRejectedValueOnce(new Error('Response lost'));
+    client.admin.listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING' }]);
+    await clickButton('Fund and propose');
+    await screen.findByText('dCBTC/deXAU · PENDING');
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
+    });
+    expect(client.admin.authorizePoolProposal).toHaveBeenCalledOnce();
+  });
+
+  const seed = {
+    requestId: 'expired',
+    settlementDeadline: new Date(0).toISOString(),
+    base: { ...terms.base, recovered: false },
+    quote: { ...terms.quote, recovered: false },
+    canWithdrawProposal: true,
+    recoverAfterMs: 60_000,
+    canRecover: true,
+  };
+
+  it.each([
+    ['the proposal refresh fails', true],
+    ['the proposal appears', false],
+  ] as const)('preserves the pending seed recovery and its error when %s', async (_, fails) => {
+    const client = createClientForTest();
+    const { listPoolProposals, listPoolSeeds, recoverPoolSeed } = client.admin;
+    const { requestId, settlementDeadline } = seed;
+    const expired = { ...terms, requestId, settlementDeadline, status: 'EXPIRED' } as const;
+    const recovery = Promise.withResolvers<{ requestId: string }>();
+    client.pools.listPools.mockResolvedValue([]);
+    listPoolSeeds.mockResolvedValue([seed]);
+    if (fails) listPoolProposals.mockResolvedValueOnce([expired]).mockRejectedValue(new Error('Refresh failed'));
+    else listPoolProposals.mockResolvedValueOnce([]).mockResolvedValue([expired]);
+    recoverPoolSeed.mockReturnValueOnce(recovery.promise);
+    render(<VenuePools client={client} role="OPERATOR" />);
+    await clickButton('Recover deXAU');
+    fireEvent(document, new Event('visibilitychange'));
+    await screen.findByText(fails ? /Refresh failed/ : 'dCBTC/deXAU · EXPIRED');
+    const recover = screen.getByRole<HTMLButtonElement>('button', { name: 'Recover deXAU' });
+    expect(recover.disabled).toBe(true);
+    fireEvent.click(recover);
+    expect(recoverPoolSeed).toHaveBeenCalledOnce();
+    await act(async () => {
+      recovery.reject(new Error('Recovery failed'));
+      await recovery.promise.catch(() => undefined);
+    });
+    await screen.findByText(/Recovery failed/);
+  });
+
+  it('recovers each seed separately from closing the expired proposal', async () => {
+    const client = createClientForTest();
+    const { listPoolSeeds, recoverPoolSeed, withdrawPoolProposal } = client.admin;
+    const { requestId } = seed;
+    client.pools.listPools.mockResolvedValue([]);
+    const withdrawn = { ...seed, canWithdrawProposal: false };
+    listPoolSeeds
+      .mockResolvedValueOnce([{ ...withdrawn, canRecover: false }])
+      .mockResolvedValueOnce([seed])
+      .mockResolvedValueOnce([withdrawn])
+      .mockResolvedValue([{ ...withdrawn, quote: { ...seed.quote, recovered: true } }]);
+    withdrawPoolProposal.mockResolvedValue({ requestId });
+    recoverPoolSeed.mockRejectedValueOnce(new Error('Response lost'));
+    render(<VenuePools client={client} role="OPERATOR" />);
+    await screen.findByText(/Recovery opens after/);
+    expect(screen.queryByRole('button', { name: /Recover |Withdraw proposal/ })).toBeNull();
+    fireEvent(document, new Event('visibilitychange'));
+    await clickButton('Withdraw proposal');
+    expect(withdrawPoolProposal).toHaveBeenCalledExactlyOnceWith(requestId);
+    expect(recoverPoolSeed).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Withdraw proposal' })).toBeNull();
+    });
+    const recover = await screen.findByRole('button', { name: 'Recover deXAU' });
+    fireEvent.click(recover);
+    fireEvent.click(recover);
+    await screen.findByText('2.5 deXAU · Recovered');
+    expect(screen.queryByRole('button', { name: 'Recover deXAU' })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Recover dCBTC' }).disabled).toBe(false);
+    expect(screen.queryByText(/Response lost/)).toBeNull();
+    expect(recoverPoolSeed).toHaveBeenCalledExactlyOnceWith(requestId, { side: 'quote' });
   });
 
   it('keeps the form editable when the pair is taken', async () => {
@@ -1923,8 +2025,9 @@ describe('pool proposals', () => {
   it('closes the review window before settlement', async () => {
     const { client, view } = await reviewPair();
     vi.useFakeTimers({ toFake: ['Date'], now: options.reviewUntilMs });
-    view.rerender(<OperatorPools client={client} />);
+    view.rerender(<VenuePools client={client} role="OPERATOR" />);
     expect(screen.getByText(/review window has closed/)).toBeDefined();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Fund and propose' }).disabled).toBe(true);
   });
 
   it('shows the recorded status even after the settlement deadline', async () => {
@@ -1933,7 +2036,70 @@ describe('pool proposals', () => {
     client.admin.listPoolProposals.mockResolvedValue([
       { ...terms, requestId: 'proposal', status: 'EXPIRED', settlementDeadline: '2000-01-01T00:00:00.000Z' },
     ]);
-    render(<OperatorPools client={client} />);
+    render(<VenuePools client={client} role="OPERATOR" />);
     await screen.findByText('dCBTC/deXAU · EXPIRED');
+  });
+
+  const proposal = {
+    ...terms,
+    proposalCid: 'proposal-cid',
+    requestId: 'proposal',
+    reviewId: 'review-id',
+    reviewUntilMs: options.reviewUntilMs,
+    provider: 'provider::venue',
+  };
+  const decision = { proposalCid: proposal.proposalCid, reviewId: proposal.reviewId };
+
+  it('accepts only the reviewed proposal once and links to the pool returned by the catalogue', async () => {
+    const client = createClientForTest();
+    const { listPoolProposalReviews, acceptPoolProposal } = client.governance;
+    const pool = { ...createPoolForTest('pool-cid', base.id), quoteSymbol: quote.id, name: 'dCBTC/deXAU' };
+    const catalogue = Promise.withResolvers<typeof pools>();
+    client.pools.listPools.mockResolvedValueOnce([]).mockReturnValue(catalogue.promise);
+    listPoolProposalReviews.mockResolvedValueOnce([proposal]).mockResolvedValue([]);
+    acceptPoolProposal.mockResolvedValue({ proposalCid: proposal.proposalCid, poolId: pool.poolId });
+    render(<VenuePools client={client} role="DVV" />);
+    await clickButton('Review proposal');
+    expect(screen.getByText(proposal.provider)).toBeDefined();
+    expect(screen.getByText(/locked permanently.*no LP tokens/)).toBeDefined();
+    await clickButton('Cancel');
+    expect(acceptPoolProposal).not.toHaveBeenCalled();
+    await clickButton('Review proposal');
+    const accept = screen.getByRole('button', { name: 'Accept and create pool' });
+    fireEvent.click(accept);
+    fireEvent.click(accept);
+    await screen.findByText('No pending proposals.');
+    expect(acceptPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
+    expect(screen.queryByText(/Pool created/)).toBeNull();
+    catalogue.resolve([pool]);
+    const link = await screen.findByRole('link', { name: 'View dCBTC/deXAU' });
+    expect(link.getAttribute('href')).toBe('#' + screen.getByRole('heading', { name: pool.name }).id);
+  });
+
+  it.each([
+    ['a lost response', new Error('Response lost')],
+    ['a stale review', new DexClientError('http', 'Review changed', { status: 409 })],
+  ] as const)('refreshes after %s and requires a new review before expiry', async (_, error) => {
+    const client = createClientForTest();
+    client.pools.listPools.mockResolvedValue([]);
+    client.governance.listPoolProposalReviews
+      .mockResolvedValueOnce([proposal])
+      .mockResolvedValueOnce([{ ...proposal, reviewId: null }])
+      .mockResolvedValue([proposal, { ...proposal, proposalCid: 'other', reviewId: null }]);
+    const view = render(<VenuePools client={client} role="DVV" />);
+    await clickButton('Review proposal');
+    client.governance.acceptPoolProposal.mockRejectedValue(error);
+    await clickButton('Accept and create pool');
+    await screen.findByText(error.message);
+    expect(screen.queryByText(/Pool created/)).toBeNull();
+    await screen.findByText(/Read only/);
+    expect(screen.queryByRole('button', { name: 'Accept and create pool' })).toBeNull();
+    fireEvent(document, new Event('visibilitychange'));
+    await clickButton('Review proposal');
+    vi.useFakeTimers({ toFake: ['Date'], now: options.reviewUntilMs });
+    view.rerender(<VenuePools client={client} role="DVV" />);
+    expect(screen.getAllByText(/review window has closed/)).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Accept and create pool' })).toBeNull();
+    expect(client.governance.acceptPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
   });
 });

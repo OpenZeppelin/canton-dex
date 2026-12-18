@@ -5,8 +5,11 @@ import {
   isSwapSnapshotFor,
   isVenueTime,
   LiquidityRequestStatus,
+  PoolAcceptance,
   PoolProposal,
   PoolProposalOptions,
+  PoolProposalReview,
+  PoolSeed,
   SwapRequestStatus,
   SwapSnapshot,
   verifyDepositLimits,
@@ -35,6 +38,7 @@ import type {
   PartyKey,
   PartySubmission,
   PoolPause,
+  PoolProposalDecision,
   PoolProposalTerms,
   PoolSummary,
   Position,
@@ -42,6 +46,7 @@ import type {
   ProblemDetails,
   Profile,
   ReviewDecision,
+  SeedRecovery,
   SnapSwapPreparation,
   SwapAuthorization,
   SwapRecovery,
@@ -303,6 +308,25 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
   }
   const depositRoute = '/v1/deposit-requests';
   const proposalRoute = '/v1/admin/pool-proposals';
+  const proposalReviewsRoute = '/v1/governance/pool-proposals';
+  type ProposalBody = {
+    review: PoolProposalTerms;
+    authorization: PoolProposalTerms;
+    recovery: SeedRecovery;
+    withdraw: undefined;
+  };
+  const sendProposalAction =
+    <A extends keyof ProposalBody>(action: A) =>
+    (requestId: string, body: ProposalBody[A], options?: RequestOptions) =>
+      sendVerified(
+        `${proposalRoute}/${encodePathSegment(requestId)}/${action}`,
+        {
+          schema: replyFor<LiquidityRequestPath>({ requestId: requestId.toLowerCase() }),
+          message: 'The venue returned another pool proposal.',
+        },
+        options,
+        { method: action === 'authorization' ? 'PUT' : 'POST', body },
+      );
   const hasValidDeadline = ({ settlementDeadline }: Pick<PoolProposalTerms, 'settlementDeadline'>) =>
     Number.isFinite(Date.parse(settlementDeadline));
   const swapRoute = '/v1/swap-requests';
@@ -486,6 +510,29 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       listWithdrawalRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         loadRequestPage<WithdrawalRequestPage>(withdrawalRoute, query),
     },
+    governance: {
+      listPoolProposalReviews: (options?: RequestOptions) =>
+        sendVerified(
+          proposalReviewsRoute,
+          {
+            schema: Type.Array(PoolProposalReview),
+            isExpected: (reviews) => reviews.every(hasValidDeadline),
+            message: 'The venue returned invalid pool proposal reviews.',
+          },
+          options,
+        ),
+      acceptPoolProposal: ({ proposalCid, reviewId }: PoolProposalDecision, options?: RequestOptions) =>
+        sendVerified(
+          `${proposalReviewsRoute}/accept`,
+          {
+            schema: PoolAcceptance,
+            isExpected: (reply) => reply.proposalCid === proposalCid,
+            message: 'The venue returned an invalid pool acceptance.',
+          },
+          options,
+          { body: { proposalCid, reviewId } },
+        ),
+    },
     admin: {
       loadPoolProposalOptions: (options?: RequestOptions) =>
         sendVerified(
@@ -497,15 +544,20 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
           },
           options,
         ),
-      reviewPoolProposal: (requestId: string, terms: PoolProposalTerms, options?: RequestOptions) =>
+      reviewPoolProposal: sendProposalAction('review'),
+      authorizePoolProposal: sendProposalAction('authorization'),
+      recoverPoolSeed: sendProposalAction('recovery'),
+      withdrawPoolProposal: (requestId: string, options?: RequestOptions) =>
+        sendProposalAction('withdraw')(requestId, undefined, options),
+      listPoolSeeds: (options?: RequestOptions) =>
         sendVerified(
-          `${proposalRoute}/${encodePathSegment(requestId)}/review`,
+          `${proposalRoute}/seeds`,
           {
-            schema: replyFor<LiquidityRequestPath>({ requestId: requestId.toLowerCase() }),
-            message: 'The venue returned another pool proposal.',
+            schema: Type.Array(PoolSeed),
+            isExpected: (rows) => rows.every(hasValidDeadline),
+            message: 'The venue returned invalid pool seeds.',
           },
           options,
-          { body: terms },
         ),
       listPoolProposals: (options?: RequestOptions) =>
         sendVerified(

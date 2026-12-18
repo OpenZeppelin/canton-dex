@@ -24,6 +24,7 @@ const roundedAmounts = {
 const quantum = '0.0000000001';
 const tinyBudget = '0.0000000019';
 const large = '100000000000000000000';
+const nearLargest = '9999999999999999999999999990';
 const subQuantumPrice = createReserves('1000000000000000', '1', '1');
 const oversizedPrice = { ...createReserves(quantum, large, '1'), baseDecimals: 10 };
 it.each([
@@ -70,6 +71,12 @@ it.each([
   ['an amount below the token precision', { amount: '0.0000001' }, {}, 'invalid-amount'],
   ['a budget below one LP quantum', { amount: '0.000001' }, { lpTokenSupply: quantum }, 'invalid-amount'],
   ['a budget whose LP shares overflow', { amount: large }, createReserves('1', '1', large), 'invalid-amount'],
+  [
+    'a deposit that takes a reserve above the largest Decimal',
+    { slippageBps: 0 },
+    createReserves(nearLargest, nearLargest, nearLargest),
+    'invalid-amount',
+  ],
   ['an empty pool', {}, { quoteReserve: '0' }, 'invalid-pool'],
   ['a price below the minimum tick', {}, subQuantumPrice, 'invalid-pool'],
   ['a price above the maximum ratio', { side: 'base', amount: quantum }, oversizedPrice, 'invalid-pool'],

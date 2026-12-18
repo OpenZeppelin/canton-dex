@@ -160,10 +160,13 @@ export interface StoredRequestPreparations {
   withdrawal: StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>;
 }
 
-/** The columns with which the settlement dry run defers a request of any kind. */
+/**
+ * The columns with which the settlement dry run defers a request of any kind: for the reason the pool would skip it,
+ * or for `OutOfRange`, on which the pool would abort the attempt.
+ */
 export interface DeferralColumns {
   deferred_until: Nullable<string>;
-  deferral_reason: Nullable<SkipReason>;
+  deferral_reason: Nullable<SkipReason | 'OutOfRange'>;
   settlement_deferrals: Generated<number>;
 }
 
@@ -236,6 +239,28 @@ interface PausedPoolsTable {
   pool_id: string;
 }
 
+export interface PoolProposalCommand {
+  commandId: string;
+  beginOffset: number;
+}
+
+export interface PoolAcceptanceCommand extends PoolProposalCommand {
+  accountId: string;
+  dvv: string;
+  reviewId: string;
+  rejected?: true;
+}
+
+export interface PoolCreation {
+  updateId: string;
+  offset: number;
+  nodeId: number;
+  poolCid: string;
+  configCid: string;
+  stateCid: string;
+  receiptCid: string;
+}
+
 export interface Database {
   accounts: AccountsTable;
   swap_snap_preparations: {
@@ -256,7 +281,18 @@ export interface Database {
     operator_account_id: string;
     terms: Json<PoolProposalTerms>;
     pair: string;
-    status: Generated<PoolProposal['status']>;
+    ledger_user_id: string;
+    seed_command: Json<PoolProposalCommand>;
+    base_allocation_cid: Nullable<string>;
+    quote_allocation_cid: Nullable<string>;
+    proposal_command: NullableJson<PoolProposalCommand>;
+    command_rejected: Generated<boolean>;
+    proposal_cid: Nullable<string>;
+    acceptance_command: NullableJson<PoolAcceptanceCommand>;
+    creation: NullableJson<PoolCreation>;
+    base_recovery_update_id: Nullable<string>;
+    quote_recovery_update_id: Nullable<string>;
+    status: Nullable<PoolProposal['status']>;
   };
 }
 

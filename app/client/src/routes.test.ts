@@ -87,6 +87,7 @@ describe('pool proposals', () => {
       { ...options, tokens: [{ admin: dvv, id: 'silver', decimals: 11 }] },
     ],
     ['proposal list', 'listPoolProposals', {}],
+    ['seed list', 'listPoolSeeds', [{}]],
     [
       'proposal deadline',
       'listPoolProposals',
@@ -97,17 +98,20 @@ describe('pool proposals', () => {
     await expect(client.admin[method]()).rejects.toMatchObject({ kind: 'response' });
   });
 
-  it('loads options, reviews terms and lists pending proposals', async () => {
+  it('loads options, reviews and authorizes the same terms, then lists pending proposals', async () => {
     const proposals = [{ ...terms, requestId, status: 'PENDING' }];
     const { client, calls } = createClientAnswering(({ url }) =>
       createJsonResponse(200, url === route ? proposals : url.endsWith('/options') ? options : { requestId }),
     );
     await expect(client.admin.loadPoolProposalOptions()).resolves.toEqual(options);
-    await expect(client.admin.reviewPoolProposal(requestId.toUpperCase(), terms)).resolves.toEqual({ requestId });
+    const review = await client.admin.reviewPoolProposal(requestId.toUpperCase(), terms);
+    expect(review).toEqual({ requestId });
+    await expect(client.admin.authorizePoolProposal(review.requestId, terms)).resolves.toEqual({ requestId });
     await expect(client.admin.listPoolProposals()).resolves.toEqual(proposals);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ['GET', route + '/options', undefined],
       ['POST', route + '/' + requestId.toUpperCase() + '/review', JSON.stringify(terms)],
+      ['PUT', route + '/' + requestId + '/authorization', JSON.stringify(terms)],
       ['GET', route, undefined],
     ]);
   });
@@ -118,6 +122,62 @@ describe('pool proposals', () => {
   ] as const)('rejects %s', async (_label, body, status, kind) => {
     const { client } = createClientWith(body, status);
     await expect(client.admin.reviewPoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
+    await expect(client.admin.authorizePoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
+  });
+
+  it('lists seed funds and requests withdrawals by request ID and side only', async () => {
+    const seed = {
+      requestId,
+      settlementDeadline,
+      base: { id: terms.base.id, amount: terms.base.amount, recovered: false },
+      quote: null,
+      canWithdrawProposal: false,
+      recoverAfterMs: Date.parse(settlementDeadline),
+      canRecover: true,
+    };
+    const { client, calls } = createClientAnswering(({ url }) =>
+      createJsonResponse(200, url.endsWith('/seeds') ? [seed] : { requestId }),
+    );
+    await expect(client.admin.listPoolSeeds()).resolves.toEqual([seed]);
+    await client.admin.recoverPoolSeed(requestId, { side: 'base' });
+    await client.admin.withdrawPoolProposal(requestId);
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', route + '/seeds', undefined],
+      ['POST', route + '/' + requestId + '/recovery', JSON.stringify({ side: 'base' })],
+      ['POST', route + '/' + requestId + '/withdraw', undefined],
+    ]);
+  });
+
+  const reviewId = 'review';
+  const decision = { proposalCid: id, reviewId };
+  const proposal = { ...terms, requestId, proposalCid: id, provider: operator, reviewUntilMs: 1, reviewId };
+
+  it('lists proposals for the DVV and sends only the proposal CID and review ID to accept', async () => {
+    const reviews = [proposal, { ...proposal, proposalCid: 'external', reviewId: null }];
+    const accepted = { proposalCid: id, poolId: 'pool' };
+    const { client, calls } = createClientAnswering(({ method }) =>
+      createJsonResponse(200, method === 'GET' ? reviews : accepted),
+    );
+    await expect(client.governance.listPoolProposalReviews()).resolves.toEqual(reviews);
+    await expect(client.governance.acceptPoolProposal(decision)).resolves.toEqual(accepted);
+    const path = 'https://venue.example.com/v1/governance/pool-proposals';
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', path, undefined],
+      ['POST', `${path}/accept`, JSON.stringify(decision)],
+    ]);
+  });
+
+  it('rejects a proposal review with an invalid deadline', async () => {
+    const { client } = createClientWith([{ ...proposal, settlementDeadline: 'invalid' }]);
+    await expect(client.governance.listPoolProposalReviews()).rejects.toMatchObject({ kind: 'response' });
+  });
+
+  it.each([
+    ['another proposal', { proposalCid: 'other', poolId: 'pool' }, 200, 'response'],
+    ['an outdated review', { detail: 'Review changed' }, 409, 'http'],
+  ] as const)('rejects acceptance with %s', async (_label, body, status, kind) => {
+    const { client } = createClientWith(body, status);
+    await expect(client.governance.acceptPoolProposal(decision)).rejects.toMatchObject({ kind });
   });
 });
 

@@ -1,4 +1,5 @@
-import type { PoolInstrument } from '@canton-dex/shared';
+import { isDeepStrictEqual } from 'node:util';
+import { isSameAmount, type PoolInstrument, type PoolProposalTerms } from '@canton-dex/shared';
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { ledgerTimeToleranceMs, requireObject, requireText, signingWindowMs } from '../canton/helpers.js';
@@ -7,15 +8,23 @@ import { HttpError } from '../platform/errors.js';
 export const toLpSymbol = (poolId: string): `lp:${string}` => `lp:${poolId}`;
 export const toPoolAccountId = (poolId: string): `pool:${string}` => `pool:${poolId}`;
 
-export function parsePoolInstrument(token: unknown): PoolInstrument {
+export function parsePoolInstrument(token: unknown, allowEmptyId = false): PoolInstrument {
   const { admin, id } = requireObject(requireObject(token).instrument);
-  return { admin: requireText(admin), id: requireText(id) };
+  return { admin: requireText(admin), id: allowEmptyId && id === '' ? id : requireText(id) };
 }
 
 export function toPoolPairKey(base: PoolInstrument, quote: PoolInstrument): string {
   const a = [base.admin, base.id];
   const b = [quote.admin, quote.id];
   return JSON.stringify(JSON.stringify(a) < JSON.stringify(b) ? [a, b] : [b, a]);
+}
+
+export function isSameProposal(left: PoolProposalTerms, right: PoolProposalTerms) {
+  const { base, quote, ...settings } = left;
+  const { base: otherBase, quote: otherQuote, ...otherSettings } = right;
+  const isSameToken = (a: typeof base, b: typeof base) =>
+    isSameAmount(a.amount, b.amount) && isDeepStrictEqual({ ...a, amount: b.amount }, b);
+  return isSameToken(base, otherBase) && isSameToken(quote, otherQuote) && isDeepStrictEqual(settings, otherSettings);
 }
 
 export const minDeadlineMs = signingWindowMs + ledgerTimeToleranceMs;

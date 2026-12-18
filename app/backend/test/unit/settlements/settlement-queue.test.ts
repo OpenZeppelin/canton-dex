@@ -346,23 +346,44 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it.each([
+  describe.each([
     [`deferred ${String(MAX_SETTLEMENT_DEFERRALS)} times`, 3_600_000, MAX_SETTLEMENT_DEFERRALS],
     ['whose retry would leave less than a deferral period before its deadline', 1_500 * DEFERRAL_SECONDS, 0],
-  ])('hands the pool a request %s, which settles or skips it', async (_label, deadlineInMs, deferrals) => {
-    const id = await seedRequestOfKind('deposit', true, new Date(Date.now() + deadlineInMs).toISOString());
-    await app.db
-      .updateTable('deposit_requests')
-      .set({ settlement_deferrals: deferrals })
-      .where('id', '=', id)
-      .execute();
-    skipInDryRun('deposit', id);
+  ])('a request %s', (_label, deadlineInMs, deferrals) => {
+    let id: string;
 
-    expect(await settleNext('deposit')).toEqual([id]);
-    expect(await loadDeferral('deposit', id)).toEqual({
-      deferral_reason: null,
-      settlement_deferrals: deferrals,
-      delay: null,
+    beforeEach(async () => {
+      id = await seedRequestOfKind('deposit', true, new Date(Date.now() + deadlineInMs).toISOString());
+      await app.db
+        .updateTable('deposit_requests')
+        .set({ settlement_deferrals: deferrals })
+        .where('id', '=', id)
+        .execute();
+    });
+
+    it('goes to the pool, which settles or skips it', async () => {
+      skipInDryRun('deposit', id);
+
+      expect(await settleNext('deposit')).toEqual([id]);
+      expect(await loadDeferral('deposit', id)).toEqual({
+        deferral_reason: null,
+        settlement_deferrals: deferrals,
+        delay: null,
+      });
+    });
+
+    it('stays deferred while the pool would abort on an amount outside the Decimal range', async () => {
+      ledgers.deposit.loadSettlementDryRun.mockResolvedValue((requests) =>
+        requests.map((request) => ({ request, reason: 'OutOfRange' })),
+      );
+
+      expect(await settleNext('deposit')).toBeUndefined();
+      expect(await loadDeferral('deposit', id)).toEqual({
+        deferral_reason: 'OutOfRange',
+        settlement_deferrals: deferrals,
+        delay: DEFERRAL_SECONDS,
+      });
+      expect(onError).not.toHaveBeenCalled();
     });
   });
 });

@@ -66,10 +66,10 @@ export interface LiquidityRequestTerms {
 }
 
 /** The allocation reference `Lib.Liquidity` gives a request's legs, which starts with the request kind. */
-export type SettlementId<K extends LiquidityRequestKind = LiquidityRequestKind> = `${K}:${string}`;
+export type SettlementId<K extends LiquidityRequestKind | 'seed' = LiquidityRequestKind> = `${K}:${string}`;
 
 /** The settlement ID of the terms: the request ID, each amount in units of 10^-10 and the deadline in microseconds. */
-export function toSettlementId<K extends LiquidityRequestKind>(
+export function toSettlementId<K extends LiquidityRequestKind | 'seed'>(
   kind: K,
   terms: LiquidityRequestTerms,
   amounts: readonly string[],
@@ -88,8 +88,8 @@ export const CancelReason = Type.Union([
 export type CancelReason = Static<typeof CancelReason>;
 
 /**
- * How many times the settlement dry run defers one request. After that the pool settles the request or skips it, and the
- * backend returns its funds.
+ * How many times the settlement dry run defers one request that the pool would skip. After that the pool settles the
+ * request or skips it, and the backend returns its funds. A deferral for `OutOfRange` does not count.
  */
 export const MAX_SETTLEMENT_DEFERRALS = 3;
 /** How long the settlement dry run defers a request before it dry-runs the request again. */
@@ -97,9 +97,10 @@ export const DEFERRAL_SECONDS = 10;
 
 /**
  * What became of a recorded request: queued until its settlement attempt closes, deferred until `retryAt` because the
- * pool would skip it for `cause` at the current pool state, settled with what it moved, or not settled with the reason,
- * the pool's skip reason or rejection as `cause`, and where its funds stand. Funds whose return the backend gave up stay
- * locked until the trader withdraws them after the deadline.
+ * pool would skip it for `cause` at the current pool state, or abort on an amount outside the Daml `Decimal` range when
+ * `cause` is `OutOfRange`, settled with what it moved, or not settled with the reason, the pool's skip reason or
+ * rejection as `cause`, and where its funds stand. Funds whose return the backend gave up stay locked until the trader
+ * withdraws them after the deadline.
  */
 export const LiquidityRequestResult = Type.Union([
   Type.Object({ outcome: Type.Literal('queued') }),

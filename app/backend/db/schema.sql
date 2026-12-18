@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     issuer TEXT NOT NULL,
     subject TEXT NOT NULL,
     display_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('TRADER', 'OPERATOR')),
+    role TEXT NOT NULL CHECK (role IN ('TRADER', 'OPERATOR', 'DVV')),
     party_id TEXT UNIQUE,
     party_is_remote BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT party_is_remote OR party_id IS NOT NULL),
     UNIQUE (issuer, subject)
@@ -155,17 +155,33 @@ CREATE TABLE IF NOT EXISTS paused_pools (
     pool_id TEXT PRIMARY KEY
 );
 
+-- Authorization reserves the pair. The proposal gets a status only when Canton confirms its CID.
 CREATE TABLE IF NOT EXISTS pool_proposals (
     request_id UUID PRIMARY KEY,
     operator_account_id UUID NOT NULL REFERENCES accounts(id),
     terms JSONB NOT NULL,
     pair TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'PENDING'
-        CHECK (status IN ('PENDING', 'CREATED', 'REJECTED', 'WITHDRAWN', 'EXPIRED'))
+    ledger_user_id TEXT NOT NULL,
+    seed_command JSONB NOT NULL,
+    base_allocation_cid TEXT,
+    quote_allocation_cid TEXT,
+    proposal_command JSONB,
+    command_rejected BOOLEAN NOT NULL DEFAULT FALSE,
+    proposal_cid TEXT UNIQUE,
+    acceptance_command JSONB,
+    creation JSONB,
+    base_recovery_update_id TEXT,
+    quote_recovery_update_id TEXT,
+    status TEXT CHECK (status IN ('PENDING', 'CREATED', 'REJECTED', 'WITHDRAWN', 'EXPIRED')),
+    CHECK ((status IS NULL) = (proposal_cid IS NULL))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS pool_proposals_open_pair
-    ON pool_proposals ((terms->>'dvv'), pair) WHERE status IN ('PENDING', 'EXPIRED');
+    ON pool_proposals ((terms->>'dvv'), pair)
+    WHERE status IN ('PENDING', 'EXPIRED')
+       OR (status IS NULL AND (NOT command_rejected
+           OR (base_allocation_cid IS NOT NULL AND base_recovery_update_id IS NULL)
+           OR (quote_allocation_cid IS NOT NULL AND quote_recovery_update_id IS NULL)));
 
 -- The transaction the venue prepared for a Snap to sign, once per request ID.
 CREATE TABLE IF NOT EXISTS swap_snap_preparations (
