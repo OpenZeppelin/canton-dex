@@ -10,7 +10,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '@openzeppelin/ui-components';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef } from 'react';
 import { ErrorBanner, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { DepositTicket } from './DepositTicket';
@@ -20,7 +20,7 @@ import { SwapTicket } from './SwapTicket';
 import { TokenPair } from './TokenPair';
 import { WithdrawTicket } from './WithdrawTicket';
 
-const operations = ['Swap', 'Deposit', 'Withdraw'] as const;
+export const operations = ['Swap', 'Deposit', 'Withdraw'] as const;
 
 export function TraderPoolPage({
   client,
@@ -28,6 +28,8 @@ export function TraderPoolPage({
   spotPrice,
   canRequest,
   statusLabel,
+  operation,
+  onOperationChange,
   onBack,
 }: {
   client: DexClient;
@@ -35,6 +37,8 @@ export function TraderPoolPage({
   spotPrice: string | null;
   canRequest: boolean;
   statusLabel: string;
+  operation: string;
+  onOperationChange: (operation: string) => void;
   onBack: () => void;
 }) {
   // The page is mounted only while its pool is open, so a reopened pool reads its position afresh.
@@ -63,7 +67,6 @@ export function TraderPoolPage({
   const heading = useRef<HTMLHeadingElement>(null);
   const statusId = useId();
   const poolNameId = useId();
-  const [operation, setOperation] = useState<string>('Swap');
 
   useEffect(() => {
     heading.current?.focus();
@@ -149,7 +152,7 @@ export function TraderPoolPage({
           {wallet && canRequest && (
             <ErrorBanner error={holdings.error} title="Could not check balances" onRetry={holdings.reload} />
           )}
-          <Tabs value={operation} onValueChange={setOperation} className="gap-[18px]">
+          <Tabs value={operation} onValueChange={onOperationChange} className="gap-[18px]">
             <TabsList aria-label="Pool operations">
               {operations.map((name) => (
                 <TabsTrigger key={name} value={name}>

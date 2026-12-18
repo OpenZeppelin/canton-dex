@@ -69,11 +69,11 @@ function createSwapSnapshot(poolId: string, changes: Partial<SwapSnapshot> = {})
 }
 
 /** To override the default position or swap snapshot, set the mock after rendering and before opening the pool. */
-function renderPools(client: ReturnType<typeof createClientForTest>) {
+function renderPools(client: ReturnType<typeof createClientForTest>, identity = 'trader') {
   client.positions.listPositions.mockResolvedValue([]);
   client.swaps.loadSwapSnapshot.mockImplementation((poolId) => Promise.resolve(createSwapSnapshot(poolId)));
-  render(
-    <WalletConnectionProvider identity="trader">
+  return render(
+    <WalletConnectionProvider identity={identity}>
       <TraderPools client={client} />
     </WalletConnectionProvider>,
   );
@@ -118,6 +118,25 @@ it('shows the swap, deposit and withdrawal tickets as tabs of one card that open
   expect(depositTab.getAttribute('aria-controls')).toBe(depositPanel.id);
   expect(within(depositPanel).getByRole('form', { name: 'Deposit' })).toBeDefined();
   expect(screen.queryByRole('form', { name: 'Swap' })).toBeNull();
+});
+
+it('restores the pool and operation on reload for the same trader only, then forgets the selection', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  const first = renderPools(client);
+  await clickButton('View pool dCBTC/cUSDC');
+  await selectTab('Withdraw');
+  fireEvent(window, new Event('pagehide'));
+  first.unmount();
+  const other = renderPools(client, 'another-trader');
+  expect(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' })).toBeDefined();
+  other.unmount();
+  const restored = renderPools(client);
+  expect(await screen.findByRole('tabpanel', { name: 'Withdraw' })).toBeDefined();
+  expect(screen.getByRole('heading', { level: 1, description: 'dCBTC/cUSDC' })).toBeDefined();
+  restored.unmount();
+  renderPools(client);
+  expect(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' })).toBeDefined();
 });
 
 it.each([
