@@ -8,16 +8,28 @@ trap 'rm -rf "$work"' EXIT
 
 tar -C "$app_dir/contracts" --exclude=.daml -cf - . | tar -C "$work" -xf -
 cd "$work"
+faucet_dir=demo/faucet
 DAML_PACKAGE=. dpm install package
 DAML_PACKAGE=. dpm build
-DAML_PACKAGE=demo/faucet dpm build
+DAML_PACKAGE="$faucet_dir" dpm build
+
+# Deploy the registry DAR that DPM resolves as the faucet's only data dependency.
+# Copy it here so the build writes its manifest in the temporary directory, outside DPM's cache.
+dpm resolve -o json > resolution.json
+node -e '
+  const { basename, resolve } = require("node:path");
+  const { Imports } = require("./resolution.json").Packages[resolve(process.argv[1])];
+  for (const dar of Imports["resolved-data-dependencies"]) {
+    require("node:fs").cpSync(dar, "dars/" + basename(dar), { force: false, errorOnExist: true });
+  }
+' "$faucet_dir"
 
 shopt -s nullglob
 dex_dars=(.daml/dist/*.dar)
 token_dars=(dars/*.dar)
-faucet_dars=(demo/faucet/.daml/dist/*.dar)
+faucet_dars=("$faucet_dir"/.daml/dist/*.dar)
 if [[ ${#dex_dars[@]} -ne 1 || ${#token_dars[@]} -ne 1 || ${#faucet_dars[@]} -ne 1 ]]; then
-  printf 'Expected one DEX DAR, one vendored token DAR and one demo faucet DAR.\n' >&2
+  printf 'Expected one DEX DAR, one token DAR and one demo faucet DAR.\n' >&2
   exit 1
 fi
 

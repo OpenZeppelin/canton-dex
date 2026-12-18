@@ -1,13 +1,10 @@
 import * as api from '@canton-dex/shared';
 import { getSingleProtocolSigningKey } from '@canton-dex/shared/topology';
-import { Type } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
 import { loadDarManifest, requireNamedPackage } from '../canton/dar.js';
 import {
   createCachedLoader,
   isContractEventsNotFound,
   ledgerTimeToleranceMs,
-  signingWindowMs,
   toDisclosedContract,
   toLedgerRejection,
 } from '../canton/helpers.js';
@@ -19,17 +16,14 @@ import type { VerifiedParty } from '../onboarding/workflow.js';
 import { loadEffectiveParty, verifySignedHash } from '../onboarding/party-topology.js';
 import { contractDarPath } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
+import { maximumTtlMissingMessage, minDeadlineMs, parseMaximumTtlMs } from '../venue/helpers.js';
 import { getFactoryCids, loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 
-export const maximumTtlMissingMessage = 'The allocation factory has no usable maximum TTL';
+export { maximumTtlMissingMessage };
 
 export const loadSwapAllocationInterface = createCachedLoader(async () => {
   const [name = '', ...qualifiedName] = api.ALLOCATION_INTERFACE_ID.slice(1).split(':');
   return requireNamedPackage(await loadDarManifest(contractDarPath), name).getTemplate(qualifiedName.join(':'));
-});
-
-const registryRules = Type.Object({
-  config: Type.Object({ maxTTL: Type.Object({ microseconds: Type.String({ pattern: '^[1-9][0-9]{0,18}$' }) }) }),
 });
 
 /** Rounds the allocation factory's maximum TTL down from microseconds to whole milliseconds. */
@@ -38,17 +32,14 @@ async function loadSwapFactory(dvv: string, factoryCid: string, disclose: boolea
     if (!isContractEventsNotFound(error)) throw error;
     throw new HttpError(409, maximumTtlMissingMessage, undefined, { cause: error });
   });
-  const rules = event?.createArgument;
-  const ttlMs = Value.Check(registryRules, rules) ? Number(BigInt(rules.config.maxTTL.microseconds) / 1000n) : NaN;
-  if (!event || !Number.isSafeInteger(ttlMs)) throw new HttpError(409, maximumTtlMissingMessage);
-  return { event, ttlMs };
+  if (!event) throw new HttpError(409, maximumTtlMissingMessage);
+  return { event, ttlMs: parseMaximumTtlMs(event.createArgument) };
 }
 
 /** Read each registry once, even when both tokens use the same allocation factory. */
 async function loadSwapFactories(pool: RequestPool, disclose: boolean) {
   const factoryCids = new Set(getFactoryCids(pool.config, ['base', 'quote'], ['allocationFactory']));
   const factories = await Promise.all([...factoryCids].map((id) => loadSwapFactory(pool.dvv, id, disclose)));
-  const minDeadlineMs = signingWindowMs + ledgerTimeToleranceMs;
   const maxDeadlineMs = Math.min(...factories.map(({ ttlMs }) => ttlMs)) - ledgerTimeToleranceMs;
   if (maxDeadlineMs < minDeadlineMs) throw new HttpError(409, 'The allocation factories leave no time to settle');
   return { range: { minDeadlineMs, maxDeadlineMs }, events: factories.map(({ event }) => event) };

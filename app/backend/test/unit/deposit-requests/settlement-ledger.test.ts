@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { toDepositTerms } from '@canton-dex/shared';
+import { DecimalRangeError, toDepositTerms } from '@canton-dex/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   SETTLE_DEPOSITS_CHOICE,
@@ -438,6 +438,15 @@ describe('settlement dry run of deposits', () => {
     ],
   ])('skips a deposit with %s', (_label, pool, terms, reason) => {
     expect(dryRunDeposit(pool, { ...depositTerms, ...terms })).toEqual({ outcome: 'skipped', reason });
+  });
+
+  it.each([
+    ['the share count of its larger budget', { maxBaseAmount: `9${'0'.repeat(27)}` }],
+    ['the lower limit of its band', { minRatio: `1${'0'.repeat(27)}` }],
+    ['the upper limit of its band', { maxRatio: `1${'0'.repeat(27)}` }],
+    ['a reserve', { maxBaseAmount: `4${'0'.repeat(27)}`, maxQuoteAmount: '9'.repeat(28) }],
+  ])('refuses a deposit that takes %s above the largest Decimal, where the pool aborts', (_label, terms) => {
+    expect(() => dryRunDeposit(settlementPool, { ...depositTerms, ...terms })).toThrow(DecimalRangeError);
   });
 
   it('reads the current pool state and returns the deposits the pool would skip', async () => {

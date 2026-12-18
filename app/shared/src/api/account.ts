@@ -1,4 +1,4 @@
-export type Role = 'TRADER' | 'OPERATOR';
+export type Role = 'TRADER' | 'OPERATOR' | 'DVV';
 
 /** `partyId` is null until the trader has a verified party. */
 export interface Profile {

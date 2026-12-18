@@ -18,7 +18,8 @@ export const SETTLE_DEPOSITS_CHOICE = 'VenueDelegation_SettleDeposits';
 
 /**
  * The checks of `settleDepositRequest` in `Pool.daml` that depend on the pool state: the shares the deposit's budgets
- * afford reach the signed minimum, then the pool ratio lies within the signed band.
+ * afford reach the signed minimum, then the pool ratio lies within the signed band. Throws a `DecimalRangeError` where
+ * the pool's arithmetic aborts: a budget's share count, a band limit or the next pool state above the largest `Decimal`.
  */
 export function dryRunDeposit(pool: PoolLiquidity, terms: DepositTerms): DryRunOutcome<PoolLiquidity> {
   const amounts = calculateDepositAmounts(pool, terms, pool);
