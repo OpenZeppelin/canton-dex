@@ -1,5 +1,5 @@
-import type { PoolPause, PoolProposal, PoolProposalTerms } from '@canton-dex/shared';
-import { sql, type NotNull, type Updateable } from 'kysely';
+import type { PoolPause, PoolProposal, PoolProposalTerms, SeedRecovery } from '@canton-dex/shared';
+import { sql, type NotNull, type Selectable, type Updateable } from 'kysely';
 import type { Database, Db, PoolAcceptanceCommand, PoolCreation, PoolProposalCommand } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import { toPoolPairKey } from './helpers.js';
@@ -32,13 +32,63 @@ export async function saveSeedAuthorization(
   if (!inserted) throw new HttpError(409, 'The pool ID or pair is already reserved');
 }
 
-export async function saveProposalProgress(db: Db, requestId: string, changes: Updateable<Database['pool_proposals']>) {
-  await db
-    .updateTable('pool_proposals')
-    .set(changes)
-    .where('request_id', '=', requestId)
-    .returning('request_id')
-    .executeTakeFirstOrThrow();
+export type ProposalRow = Selectable<Database['pool_proposals']>;
+export type ProposalProgress = Updateable<Database['pool_proposals']>;
+
+export async function saveProposalProgress(db: Db, requestId: string, changes: ProposalProgress, revision?: string) {
+  const update = db.updateTable('pool_proposals').set(changes).where('request_id', '=', requestId);
+  // Ignore a scan overtaken by a concurrent submission.
+  if (revision) await update.where(sql<boolean>`xmin::text = ${revision}`).execute();
+  // Reconciliation may already have observed the proposal and its closure before submit returned.
+  else if (changes.proposal_cid) await update.where('proposal_cid', 'is', null).execute();
+  else await update.returning('request_id').executeTakeFirstOrThrow();
+}
+
+const openSeed = sql<boolean>`(base_allocation_cid IS NOT NULL AND base_recovery_update_id IS NULL)
+                           OR (quote_allocation_cid IS NOT NULL AND quote_recovery_update_id IS NULL)`;
+
+export function listUnresolvedProposals(db: Db, userId: string) {
+  return db
+    .selectFrom('pool_proposals')
+    .selectAll()
+    .select(sql<string>`xmin::text`.as('revision'))
+    .where('ledger_user_id', '=', userId)
+    .where(sql<boolean>`status IS DISTINCT FROM 'CREATED'`)
+    .where(sql<boolean>`(status IN ('PENDING', 'EXPIRED') OR (status IS NULL AND NOT command_rejected) OR ${openSeed})`)
+    .execute();
+}
+
+function selectOwnSeeds(db: Db, accountId: string, operator: string) {
+  return db
+    .selectFrom('pool_proposals')
+    .selectAll()
+    .where('operator_account_id', '=', accountId)
+    .where(sql<boolean>`terms->>'operator' = ${operator}`);
+}
+
+export function findOwnSeed(db: Db, accountId: string, operator: string, requestId: string) {
+  return selectOwnSeeds(db, accountId, operator).where('request_id', '=', requestId).executeTakeFirst();
+}
+
+export async function listOperatorSeeds(db: Db, accountId: string, operator: string) {
+  const rows = await selectOwnSeeds(db, accountId, operator)
+    .where(sql<boolean>`status IS DISTINCT FROM 'CREATED'`)
+    .where(sql<boolean>`(status = 'EXPIRED' OR ${openSeed})`)
+    .orderBy(sql`terms->>'settlementDeadline'`, 'desc')
+    .execute();
+  return rows.map((row) => {
+    function getAllocation(side: SeedRecovery['side']) {
+      const { id, amount } = row.terms[side];
+      return row[`${side}_allocation_cid`] ? { id, amount, recovered: !!row[`${side}_recovery_update_id`] } : null;
+    }
+    return {
+      requestId: row.request_id,
+      settlementDeadline: row.terms.settlementDeadline,
+      base: getAllocation('base'),
+      quote: getAllocation('quote'),
+      canWithdrawProposal: row.status === 'EXPIRED',
+    };
+  });
 }
 
 export async function listOperatorProposals(
@@ -86,7 +136,7 @@ export async function savePoolCreation(db: Db, proposalCid: string, creation: Po
     .updateTable('pool_proposals')
     .set({ creation: JSON.stringify(creation), status: 'CREATED' })
     .where('proposal_cid', '=', proposalCid)
-    .where('status', '=', 'PENDING')
+    .where(sql<boolean>`(status IN ('PENDING', 'EXPIRED') OR creation->>'updateId' = ${creation.updateId})`)
     .returning('request_id')
     .executeTakeFirstOrThrow();
 }

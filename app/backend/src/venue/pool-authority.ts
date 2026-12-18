@@ -1,13 +1,6 @@
 import { createHash } from 'node:crypto';
-import {
-  EMPTY_EXTRA_ARGS,
-  getPoolProposalError,
-  isSameAmount,
-  POOL_TEMPLATES,
-  PoolProposalReview,
-} from '@canton-dex/shared';
+import { EMPTY_EXTRA_ARGS, getPoolProposalError, isSameAmount, PoolProposalReview } from '@canton-dex/shared';
 import { Value } from '@sinclair/typebox/value';
-import type { Selectable } from 'kysely';
 import { createCachedLoader, requireObject, requireText } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import {
@@ -21,17 +14,17 @@ import {
   type Transaction,
 } from '../canton/ledger.js';
 import { dvvCredentials, ledgerApiUrl } from '../platform/config.js';
-import type { Database, PoolCreation, PoolProposalCommand } from '../platform/database.js';
+import type { PoolCreation, PoolProposalCommand } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import { isSameProposal, minDeadlineMs, parsePoolInstrument } from './helpers.js';
 import { loadPackages } from './packages.js';
 import { parseFeeBps, parseTokenDecimals } from './pools.js';
 import { getProposalFactories, loadProposalVenue, verifyPoolAvailable } from './proposal-ledger.js';
 import { createSeedSettlement, findProposalCid, verifySeedAllocations } from './seed.js';
+import type { ProposalRow } from './store.js';
 
-const acceptChoice = 'PoolProposal_Accept';
+export const acceptChoice = 'PoolProposal_Accept';
 const assetArgs = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };
-type ProposalRow = Selectable<Database['pool_proposals']>;
 
 export const loadDvvLedger = createCachedLoader(async () => {
   if (!dvvCredentials) throw new HttpError(503, 'The pool authority is not configured');
@@ -161,17 +154,16 @@ export async function submitAcceptance(ledger: Ledger, review: PoolProposalRevie
   return ledger.submit([review.dvv], [], [exercise], { commandId, deduplicationOffset: beginOffset });
 }
 
-export async function verifyPoolCreation(tx: Transaction, review: PoolProposalReview): Promise<PoolCreation> {
-  const { proposal, pool, config, state, dexId } = await loadPackages();
-  const [accept, duplicate] = getChoiceExercises(tx, proposal.id, acceptChoice);
+export async function verifyPoolCreation(
+  tx: Transaction,
+  review: Omit<PoolProposalReview, 'reviewId' | 'reviewUntilMs'>,
+): Promise<PoolCreation> {
+  const { proposal, pool, config, state, receipt: receiptTemplate } = await loadPackages();
+  const [accept, duplicate] = getChoiceExercises(tx, proposal.id, acceptChoice).filter(
+    (exercise) => exercise.contractId === review.proposalCid,
+  );
   const { dvv, operator, requestId, base, quote } = review;
-  if (
-    duplicate ||
-    !accept?.consuming ||
-    accept.contractId !== review.proposalCid ||
-    accept.actingParties.length !== 1 ||
-    accept.actingParties[0] !== dvv
-  )
+  if (duplicate || !accept?.consuming || accept.actingParties.length !== 1 || accept.actingParties[0] !== dvv)
     throw new Error('Unexpected pool acceptance');
   const result = requireObject(accept.exerciseResult);
   const poolCid = requireText(result.poolCid);
@@ -198,7 +190,7 @@ export async function verifyPoolCreation(tx: Transaction, review: PoolProposalRe
   const initial = created(pool.id, poolCid);
   created(config.id, configCid);
   const reserves = created(state.id, stateCid);
-  const receipt = created(`${dexId}:${POOL_TEMPLATES.receipt}`, receiptCid);
+  const receipt = created(receiptTemplate.id, receiptCid);
   const outcome = requireObject(receipt.outcome);
   const seeded = requireObject(outcome.value);
   const supply = requireText(initial.lockedSupply);

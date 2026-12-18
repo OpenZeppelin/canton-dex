@@ -1,9 +1,12 @@
 import type {
   DexClient,
+  PoolProposal,
   PoolProposalDecision,
   PoolProposalOptions,
   PoolProposalReview,
   PoolProposalTerms,
+  PoolSeed,
+  SeedRecovery,
 } from '@canton-dex/client';
 import {
   calculateLiquidityRatio,
@@ -48,7 +51,17 @@ function ProposalTerms({ terms, provider }: { terms: PoolProposalTerms; provider
   );
 }
 
-function NewPool({ admin, onClose, onProposed }: { admin: Admin; onClose: () => void; onProposed: () => void }) {
+function NewPool({
+  admin,
+  onClose,
+  onChange,
+  proposals,
+}: {
+  admin: Admin;
+  onClose: () => void;
+  onChange: () => void;
+  proposals: readonly PoolProposal[] | undefined;
+}) {
   const [review, setReview] = useState<{ requestId: string; terms: PoolProposalTerms }>();
   const check = useAction((terms: PoolProposalTerms, settings: PoolProposalOptions) => {
     const message = getPoolProposalError(terms, settings);
@@ -63,10 +76,16 @@ function NewPool({ admin, onClose, onProposed }: { admin: Admin; onClose: () => 
   const expired = useTimeReached(options.data?.reviewUntilMs);
   const authorize = useAction(async () => {
     if (!review || !options.data || Date.now() >= options.data.reviewUntilMs) return;
-    await admin.authorizePoolProposal(review.requestId, review.terms);
-    onProposed();
-    onClose();
+    try {
+      await admin.authorizePoolProposal(review.requestId, review.terms);
+      onClose();
+    } finally {
+      onChange();
+    }
   });
+  useEffect(() => {
+    if (authorize.error && proposals?.some((proposal) => proposal.requestId === review?.requestId)) onClose();
+  }, [authorize.error, proposals, review, onClose]);
 
   function onReview(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -171,11 +190,69 @@ function NewPool({ admin, onClose, onProposed }: { admin: Admin; onClose: () => 
   );
 }
 
+function SeedFunds({ admin, seed, onChange }: { admin: Admin; seed: PoolSeed; onChange: () => void }) {
+  const { requestId, canRecover, canWithdrawProposal } = seed;
+  const [requested, setRequested] = useState<SeedRecovery['side']>();
+  const withdrawal = useAction(async (side?: SeedRecovery['side']) => {
+    setRequested(side);
+    try {
+      if (side) await admin.recoverPoolSeed(requestId, { side });
+      else await admin.withdrawPoolProposal(requestId);
+    } finally {
+      onChange();
+    }
+  });
+  return (
+    <div className="grid gap-3">
+      {!canRecover && (
+        <p className="text-sm">
+          Recovery opens after <LocalTime time={seed.recoverAfterMs} /> once Canton confirms the deadline.
+        </p>
+      )}
+      {(['base', 'quote'] as const).map((side) => {
+        const token = seed[side];
+        if (!token) return null;
+        const amount = `${token.amount} ${token.id}`;
+        return (
+          <div key={side} className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {amount} · {token.recovered ? 'Recovered' : 'Locked'}
+            </span>
+            {!token.recovered && canRecover && (
+              <Button variant="outline" disabled={withdrawal.pending} onClick={() => void withdrawal.perform(side)}>
+                Recover {token.id}
+              </Button>
+            )}
+          </div>
+        );
+      })}
+      {canWithdrawProposal && (
+        <>
+          <p className="text-sm">Withdraw the expired proposal to free the pair. Recover each amount separately.</p>
+          <Button variant="outline" disabled={withdrawal.pending} onClick={() => void withdrawal.perform()}>
+            Withdraw proposal
+          </Button>
+        </>
+      )}
+      {(requested ? !seed[requested]?.recovered : canWithdrawProposal) && (
+        <ErrorBanner error={withdrawal.error} title="Could not confirm the withdrawal" />
+      )}
+    </div>
+  );
+}
+
 export function PoolProposals({ admin }: { admin: Admin }) {
   const [creating, setCreating] = useState(false);
-  const proposals = useAsync((signal) => admin.listPoolProposals({ signal }), {
-    pollWhile: (rows) => rows.some(({ status }) => status === 'PENDING'),
-  });
+  const proposals = useAsync((signal) => admin.listPoolProposals({ signal }), { pollWhile: () => true });
+  const seeds = useAsync((signal) => admin.listPoolSeeds({ signal }), { pollWhile: () => true });
+  const funds = new Map(seeds.error ? [] : seeds.data?.map((seed) => [seed.requestId, seed]));
+  const listed = new Map(proposals.error ? [] : proposals.data?.map((proposal) => [proposal.requestId, proposal]));
+  const unlisted = [...funds.values()].filter(({ requestId }) => !listed.has(requestId));
+
+  function onChange() {
+    proposals.reload();
+    seeds.reload();
+  }
 
   function onNewPool() {
     setCreating(true);
@@ -191,15 +268,28 @@ export function PoolProposals({ admin }: { admin: Admin }) {
         <h2>Pool proposals</h2>
         {!creating && <Button onClick={onNewPool}>New pool</Button>}
       </div>
-      {creating && <NewPool admin={admin} onClose={onClose} onProposed={proposals.reload} />}
+      {creating && <NewPool admin={admin} onClose={onClose} onChange={onChange} proposals={proposals.data} />}
+      <ErrorBanner error={seeds.error} title="Could not load seed funds" onRetry={seeds.reload} />
       <ErrorBanner error={proposals.error} title={proposalLoadError} onRetry={proposals.reload} />
-      {!proposals.error &&
-        proposals.data?.map((proposal) => (
-          <Card key={proposal.requestId} className="pool-catalogue-card">
-            <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposal.status}`}</h3>
-            <ProposalTerms terms={proposal} />
+      {[...unlisted, ...listed.values()].map(({ requestId, settlementDeadline }) => {
+        const proposal = listed.get(requestId);
+        const seed = funds.get(requestId);
+        return (
+          <Card key={requestId} className="pool-catalogue-card">
+            {proposal ? (
+              <>
+                <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposal.status}`}</h3>
+                <ProposalTerms terms={proposal} />
+              </>
+            ) : (
+              <h3>
+                Seed funds · <LocalTime time={settlementDeadline} />
+              </h3>
+            )}
+            {seed && proposal?.status !== 'CREATED' && <SeedFunds admin={admin} seed={seed} onChange={onChange} />}
           </Card>
-        ))}
+        );
+      })}
     </section>
   );
 }

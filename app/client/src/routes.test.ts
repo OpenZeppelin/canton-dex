@@ -87,6 +87,7 @@ describe('pool proposals', () => {
       { ...options, tokens: [{ admin: dvv, id: 'silver', decimals: 11 }] },
     ],
     ['proposal list', 'listPoolProposals', {}],
+    ['seed list', 'listPoolSeeds', [{}]],
     [
       'proposal deadline',
       'listPoolProposals',
@@ -122,6 +123,29 @@ describe('pool proposals', () => {
     const { client } = createClientWith(body, status);
     await expect(client.admin.reviewPoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
     await expect(client.admin.authorizePoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
+  });
+
+  it('lists seed funds and requests withdrawals by request ID and side only', async () => {
+    const seed = {
+      requestId,
+      settlementDeadline,
+      base: { id: terms.base.id, amount: terms.base.amount, recovered: false },
+      quote: null,
+      canWithdrawProposal: false,
+      recoverAfterMs: Date.parse(settlementDeadline),
+      canRecover: true,
+    };
+    const { client, calls } = createClientAnswering(({ url }) =>
+      createJsonResponse(200, url.endsWith('/seeds') ? [seed] : { requestId }),
+    );
+    await expect(client.admin.listPoolSeeds()).resolves.toEqual([seed]);
+    await client.admin.recoverPoolSeed(requestId, { side: 'base' });
+    await client.admin.withdrawPoolProposal(requestId);
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', route + '/seeds', undefined],
+      ['POST', route + '/' + requestId + '/recovery', JSON.stringify({ side: 'base' })],
+      ['POST', route + '/' + requestId + '/withdraw', undefined],
+    ]);
   });
 
   const reviewId = 'review';

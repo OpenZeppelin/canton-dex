@@ -1,4 +1,10 @@
-import { LiquidityRequestPath, PoolProposalDecision, PoolProposalTerms, PoolReference } from '@canton-dex/shared';
+import {
+  LiquidityRequestPath,
+  PoolProposalDecision,
+  PoolProposalTerms,
+  PoolReference,
+  SeedRecovery,
+} from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
 import {
@@ -6,11 +12,14 @@ import {
   authorizePoolProposal,
   listPoolProposalReviews,
   listPoolProposals,
+  listPoolSeeds,
   listPools,
   loadPoolProposalOptions,
   pausePool,
+  recoverPoolSeed,
   resumePool,
   reviewPoolProposal,
+  withdrawPoolProposal,
   type VenueServices,
 } from './workflow.js';
 
@@ -23,6 +32,17 @@ export function registerVenueRoutes(app: FastifyInstance, services: VenueService
     loadPoolProposalOptions(services.db, requireCaller(request)),
   );
   app.get(proposals, { config: operator }, (request) => listPoolProposals(services.db, requireCaller(request)));
+  app.get(`${proposals}/seeds`, { config: operator }, (request) => listPoolSeeds(services.db, requireCaller(request)));
+  app.post<{ Params: LiquidityRequestPath; Body: SeedRecovery }>(
+    `${proposals}/:requestId/recovery`,
+    { config: operator, schema: { params: LiquidityRequestPath, body: SeedRecovery } },
+    (request) => recoverPoolSeed(services.db, requireCaller(request), request.params.requestId, request.body),
+  );
+  app.post<{ Params: LiquidityRequestPath }>(
+    `${proposals}/:requestId/withdraw`,
+    { config: operator, schema: { params: LiquidityRequestPath } },
+    (request) => withdrawPoolProposal(services.db, requireCaller(request), request.params.requestId),
+  );
   const proposalOptions = { config: operator, schema: { params: LiquidityRequestPath, body: PoolProposalTerms } };
   app.post<{ Params: LiquidityRequestPath; Body: PoolProposalTerms }>(
     `${proposals}/:requestId/review`,
