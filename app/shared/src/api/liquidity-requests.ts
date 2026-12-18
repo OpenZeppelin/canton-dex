@@ -56,6 +56,19 @@ export const ALLOCATION_CANCEL_CHOICE = 'Allocation_Cancel';
 /** The OpenZeppelin CIP-0112 registry needs no choice context, so every token choice gets empty arguments. */
 export const EMPTY_EXTRA_ARGS = { context: { values: {} }, meta: { values: {} } };
 
+/** The owner withdraws an allocation after its deadline: a swap leg or a pool seed that did not settle. */
+export function createAllocationWithdrawalExercise(allocationInterfaceId: string, contractId: string, partyId: string) {
+  const choiceArgument = { actors: [partyId], extraArgs: EMPTY_EXTRA_ARGS };
+  return {
+    ExerciseCommand: {
+      templateId: allocationInterfaceId,
+      contractId,
+      choice: ALLOCATION_WITHDRAW_CHOICE,
+      choiceArgument,
+    },
+  };
+}
+
 /** The kinds of liquidity request. */
 export type LiquidityRequestKind = 'deposit' | 'withdrawal';
 

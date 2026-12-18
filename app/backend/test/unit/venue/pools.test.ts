@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  createSwapRecoveryExercise,
+  createAllocationWithdrawalExercise,
   EMPTY_EXTRA_ARGS,
   type PoolProposal,
   type PoolProposalOptions,
@@ -1002,7 +1002,7 @@ describe('pool proposals', () => {
       vi.spyOn(canton, 'listActiveEvents').mockResolvedValue([]);
       expect((await recover('base')).statusCode).toBe(409);
       vi.spyOn(seed, 'prepareSeedRecovery').mockImplementation((_id, terms, _side, cid) =>
-        Promise.resolve(createSwapRecoveryExercise(interfaceId, cid, terms.operator)),
+        Promise.resolve(createAllocationWithdrawalExercise(interfaceId, cid, terms.operator)),
       );
       await reconcile();
       submit.mockRejectedValue(new Error('Lost response'));

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   ALLOCATION_CANCEL_CHOICE,
   ALLOCATION_WITHDRAW_CHOICE,
-  createSwapRecoveryExercise,
+  createAllocationWithdrawalExercise,
   EMPTY_EXTRA_ARGS,
   findHolding,
   isSameAmount,
@@ -187,7 +187,7 @@ export async function prepareSeedRecovery(
   cid: string,
 ) {
   await verifySeedFunding(requestId, terms, [[cid, terms[side]]]);
-  return createSwapRecoveryExercise(allocationId, cid, terms.operator);
+  return createAllocationWithdrawalExercise(allocationId, cid, terms.operator);
 }
 
 export function hasSeedRecovery(tx: Transaction, { operator, dvv }: PoolProposalTerms, cid: string) {
