@@ -87,11 +87,11 @@ describe('pool proposals', () => {
       { ...options, tokens: [{ admin: dvv, id: 'silver', decimals: 11 }] },
     ],
     ['proposal list', 'listPoolProposals', {}],
-    ['seed list', 'listPoolSeeds', [{}]],
+    ['seed state', 'listPoolProposals', [{ ...terms, requestId, status: 'EXPIRED', funds: { base: 'spent' } }]],
     [
       'proposal deadline',
       'listPoolProposals',
-      [{ ...terms, requestId, status: 'PENDING', settlementDeadline: 'invalid' }],
+      [{ ...terms, requestId, status: 'PENDING', funds: null, settlementDeadline: 'invalid' }],
     ],
   ] as const)('rejects an invalid %s', async (_, method, body) => {
     const { client } = createClientWith(body);
@@ -99,7 +99,7 @@ describe('pool proposals', () => {
   });
 
   it('loads options, reviews and authorizes the same terms, then lists pending proposals', async () => {
-    const proposals = [{ ...terms, requestId, status: 'PENDING' }];
+    const proposals = [{ ...terms, requestId, status: 'PENDING', funds: null }];
     const { client, calls } = createClientAnswering(({ url }) =>
       createJsonResponse(200, url === route ? proposals : url.endsWith('/options') ? options : { requestId }),
     );
@@ -125,24 +125,22 @@ describe('pool proposals', () => {
     await expect(client.admin.authorizePoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
   });
 
-  it('lists seed funds and requests withdrawals by request ID and side only', async () => {
-    const seed = {
-      requestId,
-      settlementDeadline,
-      base: { id: terms.base.id, amount: terms.base.amount, recovered: false },
-      quote: null,
-      canWithdrawProposal: false,
+  it('lists proposals with their seeds and requests withdrawals by request ID and side only', async () => {
+    const funds = {
+      base: 'locked',
+      quote: 'unfunded',
       recoverAfterMs: Date.parse(settlementDeadline),
       canRecover: true,
     };
-    const { client, calls } = createClientAnswering(({ url }) =>
-      createJsonResponse(200, url.endsWith('/seeds') ? [seed] : { requestId }),
+    const proposal = { ...terms, requestId, status: 'UNPUBLISHED', funds };
+    const { client, calls } = createClientAnswering(({ method }) =>
+      createJsonResponse(200, method === 'GET' ? [proposal] : { requestId }),
     );
-    await expect(client.admin.listPoolSeeds()).resolves.toEqual([seed]);
+    await expect(client.admin.listPoolProposals()).resolves.toEqual([proposal]);
     await client.admin.recoverPoolSeed(requestId, { side: 'base' });
     await client.admin.withdrawPoolProposal(requestId);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
-      ['GET', route + '/seeds', undefined],
+      ['GET', route, undefined],
       ['POST', route + '/' + requestId + '/recovery', JSON.stringify({ side: 'base' })],
       ['POST', route + '/' + requestId + '/withdraw', undefined],
     ]);

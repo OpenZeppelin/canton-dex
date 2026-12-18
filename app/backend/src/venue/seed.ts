@@ -17,12 +17,18 @@ import {
   AllocationV2,
   type AllocationInstructionResult_Output as Output,
 } from '@canton-network/core-token-standard-v2';
-import { parseEpochNanos } from '../canton/helpers.js';
+import { ledgerTimeToleranceMs, parseEpochNanos } from '../canton/helpers.js';
 import { listHoldingContracts } from '../canton/holdings.js';
-import { createExerciseCommand, getChoiceExercises, listActiveEvents, type Transaction } from '../canton/ledger.js';
+import {
+  createExerciseCommand,
+  findRecordTime,
+  getChoiceExercises,
+  listActiveEvents,
+  type Transaction,
+} from '../canton/ledger.js';
 import { HttpError } from '../platform/errors.js';
 import { loadPackages } from './packages.js';
-import { operatorLedger } from './pools.js';
+import { loadSynchronizerId, operatorLedger } from './pools.js';
 import type { DvvSnapshot } from './proposal-ledger.js';
 
 const { AllocationFactory } = AllocationInstructionV2;
@@ -174,6 +180,31 @@ async function verifySeedFunding(
     )
       throw new HttpError(409, 'Seed allocation does not match the reviewed terms');
   }
+}
+
+const NANOS_PER_MS = 1_000_000n;
+
+/**
+ * When the operator can recover each seed: once Canton's record time passes its deadline by the ledger time tolerance,
+ * after which no settlement can use it. Reads the record time once, and only when a deadline passed on this clock.
+ */
+export async function listSeedAvailability(settlementDeadlines: readonly string[]) {
+  const now = Date.now();
+  const recoverAfter = settlementDeadlines.map((deadline) => Date.parse(deadline) + ledgerTimeToleranceMs);
+  // Without a record time no seed is recoverable yet, but the list still loads.
+  const recordTime = recoverAfter.some((ms) => now > ms)
+    ? await findRecordTime(operatorLedger.api, await loadSynchronizerId()).catch(() => undefined)
+    : undefined;
+  return recoverAfter.map((recoverAfterMs) => ({
+    recoverAfterMs,
+    canRecover: now > recoverAfterMs && recordTime !== undefined && recordTime > BigInt(recoverAfterMs) * NANOS_PER_MS,
+  }));
+}
+
+export async function loadSeedAvailability(settlementDeadline: string) {
+  const [availability] = await listSeedAvailability([settlementDeadline]);
+  if (!availability) throw new Error('Expected the availability of one seed');
+  return availability;
 }
 
 export async function prepareProposalWithdrawal(cid: string) {

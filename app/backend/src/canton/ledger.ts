@@ -130,16 +130,27 @@ function createLedgerApi(
 }
 export type LedgerApi = ReturnType<typeof createLedgerApi>;
 
-/** True only when the synchronizer's recorded time proves that the signing deadline has passed. */
-export async function isRecordTimePast(api: LedgerApi, synchronizerId: string, deadline: string): Promise<boolean> {
+/** The synchronizer's latest record time in epoch nanoseconds, or undefined when the participant reports none. */
+export async function findRecordTime(api: LedgerApi, synchronizerId: string): Promise<bigint | undefined> {
   // UPGRADE(wallet-sdk 1.7): ledgerEnd() drops per-synchronizer record times.
   const { synchronizerTimes = [] } = await api.get('/v2/state/ledger-end', {
     query: { synchronizer_id: [synchronizerId] },
   });
   const [checkpoint, duplicate] = synchronizerTimes.filter((entry) => entry.synchronizerId === synchronizerId);
-  if (!checkpoint?.recordTime || duplicate) return false;
+  if (!checkpoint?.recordTime || duplicate) return undefined;
   try {
-    return parseEpochNanos(checkpoint.recordTime) > parseEpochNanos(deadline);
+    return parseEpochNanos(checkpoint.recordTime);
+  } catch {
+    return undefined;
+  }
+}
+
+/** True only when the synchronizer's recorded time proves that the signing deadline has passed. */
+export async function isRecordTimePast(api: LedgerApi, synchronizerId: string, deadline: string): Promise<boolean> {
+  const recordTime = await findRecordTime(api, synchronizerId);
+  if (recordTime === undefined) return false;
+  try {
+    return recordTime > parseEpochNanos(deadline);
   } catch {
     return false;
   }

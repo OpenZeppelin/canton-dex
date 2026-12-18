@@ -1,26 +1,24 @@
 import { ALLOCATION_INTERFACE_ID } from '@canton-dex/shared';
 import { scanHistory } from '../canton/history.js';
-import { isRecordTimePast, type Transaction } from '../canton/ledger.js';
-import { ledgerTimeToleranceMs } from '../canton/helpers.js';
+import type { Transaction } from '../canton/ledger.js';
 import type { Db } from '../platform/database.js';
 import type { PollingServices } from '../settlements/polling.js';
 import { loadPackages } from './packages.js';
 import { acceptChoice, verifyPoolCreation } from './pool-authority.js';
-import { loadSynchronizerId, operatorLedger } from './pools.js';
-import { allocationFactory, findProposalCid, getSeedAllocations, hasSeedRecovery, withdrawChoice } from './seed.js';
+import { operatorLedger } from './pools.js';
+import {
+  allocationFactory,
+  findProposalCid,
+  getSeedAllocations,
+  hasSeedRecovery,
+  loadSeedAvailability,
+  withdrawChoice,
+} from './seed.js';
 import { listUnresolvedProposals, saveProposalProgress, type ProposalProgress, type ProposalRow } from './store.js';
 
 const rejectChoice = 'PoolProposal_Reject';
 const archiveChoice = 'Archive';
 const pollIntervalMs = 5_000;
-
-export async function loadSeedAvailability(settlementDeadline: string) {
-  const recoverAfterMs = Date.parse(settlementDeadline) + ledgerTimeToleranceMs;
-  const canRecover =
-    Date.now() > recoverAfterMs &&
-    (await isRecordTimePast(operatorLedger.api, await loadSynchronizerId(), new Date(recoverAfterMs).toISOString()));
-  return { recoverAfterMs, canRecover };
-}
 
 export async function findProposalClosure(tx: Transaction, row: ProposalRow, proposalCid: string) {
   const { proposal } = await loadPackages();

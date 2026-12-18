@@ -5,7 +5,7 @@ import type {
   PoolProposalOptions,
   PoolProposalReview,
   PoolProposalTerms,
-  PoolSeed,
+  SeedFunds,
   SeedRecovery,
 } from '@canton-dex/client';
 import {
@@ -190,8 +190,20 @@ function NewPool({
   );
 }
 
-function SeedFunds({ admin, seed, onChange }: { admin: Admin; seed: PoolSeed; onChange: () => void }) {
-  const { requestId, canRecover, canWithdrawProposal } = seed;
+function ProposalSeed({
+  admin,
+  proposal,
+  funds,
+  onChange,
+}: {
+  admin: Admin;
+  proposal: PoolProposal;
+  funds: SeedFunds;
+  onChange: () => void;
+}) {
+  const { requestId, status } = proposal;
+  const { canRecover } = funds;
+  const canWithdrawProposal = status === 'EXPIRED';
   const [requested, setRequested] = useState<SeedRecovery['side']>();
   const withdrawal = useAction(async (side?: SeedRecovery['side']) => {
     setRequested(side);
@@ -206,21 +218,21 @@ function SeedFunds({ admin, seed, onChange }: { admin: Admin; seed: PoolSeed; on
     <div className="grid gap-3">
       {!canRecover && (
         <p className="text-sm">
-          Recovery opens after <LocalTime time={seed.recoverAfterMs} /> once Canton confirms the deadline.
+          Recovery opens after <LocalTime time={funds.recoverAfterMs} /> once Canton confirms the deadline.
         </p>
       )}
       {(['base', 'quote'] as const).map((side) => {
-        const token = seed[side];
-        if (!token) return null;
-        const amount = `${token.amount} ${token.id}`;
+        const state = funds[side];
+        if (state === 'unfunded') return null;
+        const { amount, id } = proposal[side];
         return (
           <div key={side} className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              {amount} · {token.recovered ? 'Recovered' : 'Locked'}
+              {amount} {id} · {state === 'recovered' ? 'Recovered' : 'Locked'}
             </span>
-            {!token.recovered && canRecover && (
+            {state === 'locked' && canRecover && (
               <Button variant="outline" disabled={withdrawal.pending} onClick={() => void withdrawal.perform(side)}>
-                Recover {token.id}
+                Recover {id}
               </Button>
             )}
           </div>
@@ -234,7 +246,7 @@ function SeedFunds({ admin, seed, onChange }: { admin: Admin; seed: PoolSeed; on
           </Button>
         </>
       )}
-      {(requested ? !seed[requested]?.recovered : canWithdrawProposal) && (
+      {(requested ? funds[requested] !== 'recovered' : canWithdrawProposal) && (
         <ErrorBanner error={withdrawal.error} title="Could not confirm the withdrawal" />
       )}
     </div>
@@ -244,15 +256,6 @@ function SeedFunds({ admin, seed, onChange }: { admin: Admin; seed: PoolSeed; on
 export function PoolProposals({ admin }: { admin: Admin }) {
   const [creating, setCreating] = useState(false);
   const proposals = useAsync((signal) => admin.listPoolProposals({ signal }), { pollWhile: () => true });
-  const seeds = useAsync((signal) => admin.listPoolSeeds({ signal }), { pollWhile: () => true });
-  const funds = new Map(seeds.error ? [] : seeds.data?.map((seed) => [seed.requestId, seed]));
-  const listed = new Map(proposals.error ? [] : proposals.data?.map((proposal) => [proposal.requestId, proposal]));
-  const unlisted = [...funds.values()].filter(({ requestId }) => !listed.has(requestId));
-
-  function onChange() {
-    proposals.reload();
-    seeds.reload();
-  }
 
   function onNewPool() {
     setCreating(true);
@@ -268,28 +271,18 @@ export function PoolProposals({ admin }: { admin: Admin }) {
         <h2>Pool proposals</h2>
         {!creating && <Button onClick={onNewPool}>New pool</Button>}
       </div>
-      {creating && <NewPool admin={admin} onClose={onClose} onChange={onChange} proposals={proposals.data} />}
-      <ErrorBanner error={seeds.error} title="Could not load seed funds" onRetry={seeds.reload} />
+      {creating && <NewPool admin={admin} onClose={onClose} onChange={proposals.reload} proposals={proposals.data} />}
       <ErrorBanner error={proposals.error} title={proposalLoadError} onRetry={proposals.reload} />
-      {[...unlisted, ...listed.values()].map(({ requestId, settlementDeadline }) => {
-        const proposal = listed.get(requestId);
-        const seed = funds.get(requestId);
-        return (
-          <Card key={requestId} className="pool-catalogue-card">
-            {proposal ? (
-              <>
-                <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposal.status}`}</h3>
-                <ProposalTerms terms={proposal} />
-              </>
-            ) : (
-              <h3>
-                Seed funds · <LocalTime time={settlementDeadline} />
-              </h3>
-            )}
-            {seed && proposal?.status !== 'CREATED' && <SeedFunds admin={admin} seed={seed} onChange={onChange} />}
-          </Card>
-        );
-      })}
+      {/* A failed refresh keeps the last list, so a recovery in progress stays on screen. */}
+      {proposals.data?.map((proposal) => (
+        <Card key={proposal.requestId} className="pool-catalogue-card">
+          <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposal.status}`}</h3>
+          <ProposalTerms terms={proposal} />
+          {proposal.funds && (
+            <ProposalSeed admin={admin} proposal={proposal} funds={proposal.funds} onChange={proposals.reload} />
+          )}
+        </Card>
+      ))}
     </section>
   );
 }

@@ -4,7 +4,7 @@ import {
   type PoolAcceptance,
   type PoolProposalDecision,
   type PoolProposalTerms,
-  type PoolSeed,
+  type PoolProposal,
   type SeedRecovery,
 } from '@canton-dex/shared';
 import { createCachedLoader, toFirstSubmissionRejection, toLedgerRejection } from '../canton/helpers.js';
@@ -21,7 +21,6 @@ import {
   findOwnSeed,
   findSeedReservation,
   listOperatorProposals,
-  listOperatorSeeds,
   listVenueProposals,
   saveAcceptance,
   savePoolCreation,
@@ -63,18 +62,17 @@ export async function loadPoolProposalOptions(db: Db, caller: Caller) {
   return (await ledger.loadProposalVenue(operator, dvv)).options;
 }
 
-export async function listPoolProposals(db: Db, caller: Caller) {
-  const { operator, dvv, ledger } = await requireProposalOperator(db, caller);
-  await ledger.loadDelegatedContracts(operator, dvv);
-  return listOperatorProposals(db, caller.account.id, operator, dvv);
-}
-
-export async function listPoolSeeds(db: Db, caller: Caller): Promise<PoolSeed[]> {
-  const { pools, reconciliation } = await loadVenueLedger();
-  const seeds = await listOperatorSeeds(db, caller.account.id, await pools.requireOperatorParty(db, caller));
-  return Promise.all(
-    seeds.map(async (seed) => ({ ...seed, ...(await reconciliation.loadSeedAvailability(seed.settlementDeadline)) })),
-  );
+/** Lists the operator's proposals with the state of their seeds. A handover keeps them listed for recovery. */
+export async function listPoolProposals(db: Db, caller: Caller): Promise<PoolProposal[]> {
+  const { pools, seed } = await loadVenueLedger();
+  const proposals = await listOperatorProposals(db, caller.account.id, await pools.requireOperatorParty(db, caller));
+  const funded = proposals.filter((proposal) => proposal.seed);
+  const availability = await seed.listSeedAvailability(funded.map(({ settlementDeadline }) => settlementDeadline));
+  const funds = new Map(funded.map(({ requestId }, index) => [requestId, availability[index]]));
+  return proposals.map(({ seed: legs, ...proposal }) => {
+    const recovery = funds.get(proposal.requestId);
+    return { ...proposal, funds: legs && recovery ? { ...legs, ...recovery } : null };
+  });
 }
 
 export async function reviewPoolProposal(db: Db, caller: Caller, requestId: string, terms: PoolProposalTerms) {
@@ -275,7 +273,7 @@ async function submitPoolRecovery(db: Db, caller: Caller, requestId: string, sid
     !cid ||
     row.status === 'CREATED' ||
     (!side && row.status !== 'EXPIRED') ||
-    !(await reconciliation.loadSeedAvailability(row.terms.settlementDeadline)).canRecover
+    !(await seed.loadSeedAvailability(row.terms.settlementDeadline)).canRecover
   )
     throw new HttpError(409, 'This withdrawal is not available');
 

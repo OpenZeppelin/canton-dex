@@ -1919,7 +1919,7 @@ describe('pool proposals', () => {
     await screen.findByText(/Response lost/);
     expect(authorizePoolProposal).toHaveBeenCalledExactlyOnceWith('review', terms);
 
-    listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING' }]);
+    listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING', funds: null }]);
     await clickButton('Fund and propose');
     await screen.findByText('dCBTC/deXAU · PENDING');
     expect(authorizePoolProposal).toHaveBeenLastCalledWith('review', terms);
@@ -1944,7 +1944,9 @@ describe('pool proposals', () => {
   it('shows a published proposal after a lost reply without another authorization', async () => {
     const { client } = await reviewPair();
     client.admin.authorizePoolProposal.mockRejectedValueOnce(new Error('Response lost'));
-    client.admin.listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'PENDING' }]);
+    client.admin.listPoolProposals.mockResolvedValue([
+      { ...terms, requestId: 'review', status: 'PENDING', funds: null },
+    ]);
     await clickButton('Fund and propose');
     await screen.findByText('dCBTC/deXAU · PENDING');
     await waitFor(() => {
@@ -1953,29 +1955,25 @@ describe('pool proposals', () => {
     expect(client.admin.authorizePoolProposal).toHaveBeenCalledOnce();
   });
 
-  const seed = {
+  const funds = { base: 'locked', quote: 'locked', recoverAfterMs: 60_000, canRecover: true } as const;
+  const expired = {
+    ...terms,
     requestId: 'expired',
     settlementDeadline: new Date(0).toISOString(),
-    base: { ...terms.base, recovered: false },
-    quote: { ...terms.quote, recovered: false },
-    canWithdrawProposal: true,
-    recoverAfterMs: 60_000,
-    canRecover: true,
-  };
+    status: 'EXPIRED',
+    funds,
+  } as const;
 
   it.each([
     ['the proposal refresh fails', true],
-    ['the proposal appears', false],
+    ['the proposals refresh', false],
   ] as const)('preserves the pending seed recovery and its error when %s', async (_, fails) => {
     const client = createClientForTest();
-    const { listPoolProposals, listPoolSeeds, recoverPoolSeed } = client.admin;
-    const { requestId, settlementDeadline } = seed;
-    const expired = { ...terms, requestId, settlementDeadline, status: 'EXPIRED' } as const;
+    const { listPoolProposals, recoverPoolSeed } = client.admin;
     const recovery = Promise.withResolvers<{ requestId: string }>();
     client.pools.listPools.mockResolvedValue([]);
-    listPoolSeeds.mockResolvedValue([seed]);
     if (fails) listPoolProposals.mockResolvedValueOnce([expired]).mockRejectedValue(new Error('Refresh failed'));
-    else listPoolProposals.mockResolvedValueOnce([]).mockResolvedValue([expired]);
+    else listPoolProposals.mockResolvedValue([expired]);
     recoverPoolSeed.mockReturnValueOnce(recovery.promise);
     render(<VenuePools client={client} role="OPERATOR" />);
     await clickButton('Recover deXAU');
@@ -1994,15 +1992,15 @@ describe('pool proposals', () => {
 
   it('recovers each seed separately from closing the expired proposal', async () => {
     const client = createClientForTest();
-    const { listPoolSeeds, recoverPoolSeed, withdrawPoolProposal } = client.admin;
-    const { requestId } = seed;
+    const { listPoolProposals, recoverPoolSeed, withdrawPoolProposal } = client.admin;
+    const { requestId } = expired;
     client.pools.listPools.mockResolvedValue([]);
-    const withdrawn = { ...seed, canWithdrawProposal: false };
-    listPoolSeeds
-      .mockResolvedValueOnce([{ ...withdrawn, canRecover: false }])
-      .mockResolvedValueOnce([seed])
+    const withdrawn = { ...expired, status: 'WITHDRAWN' } as const;
+    listPoolProposals
+      .mockResolvedValueOnce([{ ...withdrawn, funds: { ...funds, canRecover: false } }])
+      .mockResolvedValueOnce([expired])
       .mockResolvedValueOnce([withdrawn])
-      .mockResolvedValue([{ ...withdrawn, quote: { ...seed.quote, recovered: true } }]);
+      .mockResolvedValue([{ ...withdrawn, funds: { ...funds, quote: 'recovered' } }]);
     withdrawPoolProposal.mockResolvedValue({ requestId });
     recoverPoolSeed.mockRejectedValueOnce(new Error('Response lost'));
     render(<VenuePools client={client} role="OPERATOR" />);
@@ -2046,7 +2044,13 @@ describe('pool proposals', () => {
     const client = createClientForTest();
     client.pools.listPools.mockResolvedValue([]);
     client.admin.listPoolProposals.mockResolvedValue([
-      { ...terms, requestId: 'proposal', status: 'EXPIRED', settlementDeadline: '2000-01-01T00:00:00.000Z' },
+      {
+        ...terms,
+        requestId: 'proposal',
+        status: 'EXPIRED',
+        settlementDeadline: '2000-01-01T00:00:00.000Z',
+        funds: null,
+      },
     ]);
     render(<VenuePools client={client} role="OPERATOR" />);
     await screen.findByText('dCBTC/deXAU · EXPIRED');

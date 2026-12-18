@@ -12,8 +12,8 @@ import type {
   PartyRegistrationBlock,
   PartyStatus,
   PartyTopology,
-  PoolProposal,
   PoolProposalTerms,
+  PublishedProposalStatus,
   Role,
   SettlementId,
   SnapPreparation,
@@ -293,7 +293,7 @@ export interface Database {
     base_recovery_update_id: Nullable<string>;
     quote_recovery_update_id: Nullable<string>;
     open_seed: GeneratedAlways<boolean>;
-    status: Nullable<PoolProposal['status']>;
+    status: Nullable<PublishedProposalStatus>;
   };
 }
 

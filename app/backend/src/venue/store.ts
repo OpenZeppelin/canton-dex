@@ -1,5 +1,5 @@
-import type { PoolPause, PoolProposal, PoolProposalTerms, SeedRecovery } from '@canton-dex/shared';
-import { sql, type NotNull, type Selectable, type Updateable } from 'kysely';
+import type { PoolPause, PoolProposalTerms, SeedLegState, SeedRecovery } from '@canton-dex/shared';
+import { sql, type Selectable, type Updateable } from 'kysely';
 import type { Database, Db, PoolAcceptanceCommand, PoolCreation, PoolProposalCommand } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import { toPoolPairKey } from './helpers.js';
@@ -86,43 +86,28 @@ export function findOwnSeed(db: Db, accountId: string, operator: string, request
   return selectOwnSeeds(db, accountId, operator).where('request_id', '=', requestId).executeTakeFirst();
 }
 
-export async function listOperatorSeeds(db: Db, accountId: string, operator: string) {
+/**
+ * The operator's proposals, newest deadline first: every published one, and the unpublished ones that are still being
+ * funded or have funds to recover. A proposal whose pool was not created keeps its seed's state per token.
+ */
+export async function listOperatorProposals(db: Db, accountId: string, operator: string) {
   const rows = await selectOwnSeeds(db, accountId, operator)
-    .where(sql<boolean>`status IS DISTINCT FROM 'CREATED'`)
-    .where(sql<boolean>`(status = 'EXPIRED' OR open_seed)`)
+    .where(sql<boolean>`(status IS NOT NULL OR open_seed OR NOT command_rejected)`)
     .orderBy(sql`terms->>'settlementDeadline'`, 'desc')
     .execute();
   return rows.map((row) => {
-    function getAllocation(side: SeedRecovery['side']) {
-      const { id, amount } = row.terms[side];
-      return row[`${side}_allocation_cid`] ? { id, amount, recovered: !!row[`${side}_recovery_update_id`] } : null;
+    function getLegState(side: SeedRecovery['side']): SeedLegState {
+      if (!row[`${side}_allocation_cid`]) return 'unfunded';
+      return row[`${side}_recovery_update_id`] ? 'recovered' : 'locked';
     }
+    const funded = row.status !== 'CREATED' && (row.base_allocation_cid || row.quote_allocation_cid);
     return {
+      ...row.terms,
       requestId: row.request_id,
-      settlementDeadline: row.terms.settlementDeadline,
-      base: getAllocation('base'),
-      quote: getAllocation('quote'),
-      canWithdrawProposal: row.status === 'EXPIRED',
-    };
+      status: row.status ?? 'UNPUBLISHED',
+      seed: funded ? { base: getLegState('base'), quote: getLegState('quote') } : null,
+    } as const;
   });
-}
-
-export async function listOperatorProposals(
-  db: Db,
-  accountId: string,
-  operator: string,
-  dvv: string,
-): Promise<PoolProposal[]> {
-  const rows = await db
-    .selectFrom('pool_proposals')
-    .select(['request_id', 'terms', 'status'])
-    .where('operator_account_id', '=', accountId)
-    .where('status', 'is not', null)
-    .where(sql<boolean>`terms->>'operator' = ${operator} and terms->>'dvv' = ${dvv}`)
-    .orderBy(sql`terms->>'settlementDeadline'`, 'desc')
-    .$narrowType<{ status: NotNull }>()
-    .execute();
-  return rows.map(({ request_id, terms, status }) => ({ ...terms, requestId: request_id, status }));
 }
 
 export function listVenueProposals(db: Db, dvv: string, proposalCid?: string) {
