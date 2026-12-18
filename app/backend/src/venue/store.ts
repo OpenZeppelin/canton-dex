@@ -44,25 +44,6 @@ export async function saveProposalProgress(db: Db, requestId: string, changes: P
   else await update.returning('request_id').executeTakeFirstOrThrow();
 }
 
-/** Records the publication command, unless a concurrent call recorded one first. Returns the command to submit. */
-export async function ensureProposalCommand(db: Db, requestId: string, command: PoolProposalCommand) {
-  const saved = await db
-    .updateTable('pool_proposals')
-    .set({ proposal_command: JSON.stringify(command) })
-    .where('request_id', '=', requestId)
-    .where('proposal_command', 'is', null)
-    .returning('request_id')
-    .executeTakeFirst();
-  if (saved) return { outcome: 'saved', command } as const;
-  const { proposal_command: recorded } = await db
-    .selectFrom('pool_proposals')
-    .select('proposal_command')
-    .where('request_id', '=', requestId)
-    .executeTakeFirstOrThrow();
-  if (!recorded) throw new Error('Expected a recorded proposal command');
-  return { outcome: 'recorded', command: recorded } as const;
-}
-
 export function listUnresolvedProposals(db: Db, userId: string) {
   return db
     .selectFrom('pool_proposals')

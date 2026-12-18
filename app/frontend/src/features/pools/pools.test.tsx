@@ -1981,17 +1981,18 @@ describe('pool proposals', () => {
     expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
   });
 
-  it('keeps an unpublished proposal open after a lost response and resumes it from its card', async () => {
+  it('lists an unpublished proposal after a lost response, without another authorization', async () => {
     const { client } = await reviewPair();
     const { authorizePoolProposal, listPoolProposals } = client.admin;
     authorizePoolProposal.mockRejectedValueOnce(new Error('Awaiting ledger verification'));
-    authorizePoolProposal.mockResolvedValue({ requestId: 'review' });
     listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'UNPUBLISHED', seed: null }]);
     await clickButton('Fund and propose');
     await screen.findByText('dCBTC/deXAU · Not published yet');
-    expect(screen.getByRole('button', { name: 'Fund and propose' })).toBeDefined();
-    await clickButton('Resume proposal');
-    expect(authorizePoolProposal).toHaveBeenLastCalledWith('review', terms);
+    expect(screen.getByText(/recover the seed after the deadline/)).toBeDefined();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
+    });
+    expect(authorizePoolProposal).toHaveBeenCalledOnce();
   });
 
   it('requires another review after editing and rejects amounts beyond the token precision', async () => {

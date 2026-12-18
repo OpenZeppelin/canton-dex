@@ -191,9 +191,7 @@ function NewPool({
     }
   });
   useEffect(() => {
-    // An unpublished proposal still needs this card to finish; any other status means the ledger decided.
-    const listed = proposals?.find((proposal) => proposal.requestId === review?.requestId);
-    if (authorize.error && listed && listed.status !== 'UNPUBLISHED') onClose();
+    if (authorize.error && proposals?.some((proposal) => proposal.requestId === review?.requestId)) onClose();
   }, [authorize.error, proposals, review, onClose]);
 
   function onReview(event: SubmitEvent<HTMLFormElement>) {
@@ -406,30 +404,6 @@ function ProposalSeed({
   );
 }
 
-/** Authorizes an unpublished proposal again under its request ID, which resumes where the last call stopped. */
-function ResumeProposal({ admin, proposal, onChange }: { admin: Admin; proposal: PoolProposal; onChange: () => void }) {
-  const resume = useAction(async () => {
-    const { requestId, operator, dvv, factoryCid, registryCid, settlementDeadline, base, quote, feeBps } = proposal;
-    const terms = { operator, dvv, factoryCid, registryCid, settlementDeadline, base, quote, feeBps };
-    try {
-      await admin.authorizePoolProposal(requestId, terms);
-    } finally {
-      onChange();
-    }
-  });
-  return (
-    <div className="grid gap-2">
-      <p className="text-sm">
-        The last attempt stopped before Canton confirmed the proposal. Resume it to finish funding and publishing.
-      </p>
-      <LoadingButton className="justify-self-start" loading={resume.pending} onClick={() => void resume.perform()}>
-        Resume proposal
-      </LoadingButton>
-      <ErrorBanner error={resume.error} title="Could not confirm the proposal" />
-    </div>
-  );
-}
-
 export function PoolProposals({ admin, pools }: { admin: Admin; pools: readonly PoolSummary[] }) {
   const [creating, setCreating] = useState(false);
   const proposals = useAsync((signal) => admin.listPoolProposals({ signal }), { pollWhile: () => true });
@@ -458,7 +432,9 @@ export function PoolProposals({ admin, pools }: { admin: Admin; pools: readonly 
           <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposalStatusLabels[proposal.status]}`}</h3>
           <ProposalTerms terms={proposal} />
           {proposal.status === 'UNPUBLISHED' && (
-            <ResumeProposal admin={admin} proposal={proposal} onChange={proposals.reload} />
+            <p className="text-sm">
+              Canton has not confirmed this proposal yet. If it is never published, recover the seed after the deadline.
+            </p>
           )}
           {proposal.seed && (
             <ProposalSeed admin={admin} proposal={proposal} seed={proposal.seed} onChange={proposals.reload} />

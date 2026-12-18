@@ -771,7 +771,7 @@ describe('pool proposals', () => {
       });
     }
 
-    it('resumes a reservation made by a concurrent retry under its command ID', async () => {
+    it('honors a reservation made by a concurrent retry during seed preparation', async () => {
       const requestId = randomUUID();
       const submit = mockSeed(loseResponse);
       vi.mocked(seed.prepareSeed).mockImplementationOnce(async () => {
@@ -779,9 +779,7 @@ describe('pool proposals', () => {
         return [];
       });
       expect((await authorizeProposal(requestId)).statusCode).toBe(503);
-      const [reserved, resumed] = submit.mock.calls.map((call) => call[3]);
-      expect(submit).toHaveBeenCalledTimes(2);
-      expect(resumed).toEqual(reserved);
+      expect(submit).toHaveBeenCalledOnce();
     });
 
     it('commits each command before submission and publishes a single pending proposal', async () => {
@@ -797,8 +795,6 @@ describe('pool proposals', () => {
         if (first) {
           expect(row).toMatchObject({ terms, proposal_command: null });
           expect((await authorizeProposal(randomUUID(), { base: quote, quote: base })).statusCode).toBe(409);
-          // Canton refuses a second submission of a command ID while the first is in flight.
-          submit.mockRejectedValueOnce(createCantonError({ code: 'ABORTED' }));
           expect((await authorizeProposal(requestId)).statusCode).toBe(503);
           return mockSeedTransaction(options);
         }
@@ -823,10 +819,8 @@ describe('pool proposals', () => {
       const equivalent = { ...base, amount: base.amount + '0' };
       expect((await authorizeProposal(requestId, { base: equivalent })).json()).toEqual({ requestId });
       expect((await authorizeProposal(requestId, { feeBps: 31 })).statusCode).toBe(409);
-      const [funding, repeat, publication] = submit.mock.calls.map((call) => call[3]);
-      expect(repeat).toEqual(funding);
-      expect([funding?.deduplicationOffset, publication?.deduplicationOffset]).toEqual([10, 20]);
-      expect(publication?.commandId).not.toBe(funding?.commandId);
+      expect(submit.mock.calls.map((call) => call[3]?.deduplicationOffset)).toEqual([10, 20]);
+      expect(submit.mock.calls[0]?.[3]?.commandId).not.toBe(submit.mock.calls[1]?.[3]?.commandId);
       expect(seed.verifySeedAllocations).toHaveBeenCalledWith(requestId, terms, allocations);
       expect((await loadProposal()).proposal_cid).toBe('proposal');
       expect(await listProposals()).toMatchObject([
@@ -900,6 +894,8 @@ describe('pool proposals', () => {
       ['only one allocation', partial, 1],
       ['a partial rejection', { ...partial, outcome: 'rejected' }, 1],
       ['no proposal exercise', funded, 2],
+      ['a lost seed response', pending, 1, loseResponse],
+      ['a lost proposal response', funded, 2, loseResponse],
       ['pruned seed history', pending, 1, pruneHistory],
       ['a failed proposal history lookup', funded, 2, failHistory],
     ] as const)('retains the pair and evidence after %s', async (label, result, count, fail?: () => void) => {
@@ -929,25 +925,6 @@ describe('pool proposals', () => {
       expect(await listProposals()).toMatchObject([{ requestId, status: listed, seed: seedState }]);
     });
 
-    it.each([
-      ['funding', 1],
-      ['publication', 2],
-    ])('resumes after a lost %s response under its recorded command ID', async (_label, lost) => {
-      const requestId = randomUUID();
-      const submit = mockSeed((attempt) => {
-        if (attempt === lost) loseResponse();
-      });
-      vi.spyOn(seed, 'findProposalCid').mockResolvedValue('proposal');
-      expect((await authorizeProposal(requestId)).statusCode).toBe(503);
-      expect((await authorizeProposal(requestId)).json()).toEqual({ requestId });
-      const submissions = submit.mock.calls.map((call) => call[3]);
-      expect(submissions).toHaveLength(3);
-      expect(submissions[lost]).toEqual(submissions[lost - 1]);
-      expect(await listProposals()).toMatchObject([
-        { ...terms, requestId, status: 'PENDING', seed: { base: 'locked', quote: 'locked', canRecover: false } },
-      ]);
-    });
-
     it('refuses to publish a pair that a pool created outside the DEX took after funding', async () => {
       const requestId = randomUUID();
       const submit = mockSeed();
@@ -959,32 +936,6 @@ describe('pool proposals', () => {
       expect((await authorizeProposal(requestId)).statusCode).toBe(409);
       expect(submit).toHaveBeenCalledOnce();
       expect(await loadProposal()).toMatchObject({ command_rejected: true, base_allocation_cid: 'base' });
-    });
-
-    it('takes a funding that a concurrent retry committed over its own refused submission', async () => {
-      const requestId = randomUUID();
-      const submit = mockSeed();
-      submit.mockImplementationOnce((_actAs, _readAs, _commands, options) => {
-        mockSeedTransaction(options);
-        return Promise.reject(createCantonError({ code: 'NOT_FOUND' }));
-      });
-      vi.spyOn(seed, 'findProposalCid').mockResolvedValue('proposal');
-      expect((await authorizeProposal(requestId)).json()).toEqual({ requestId });
-      expect(await loadProposal()).toMatchObject({ command_rejected: false, proposal_cid: 'proposal' });
-    });
-
-    it('keeps the publication command that a concurrent call recorded first', async () => {
-      const requestId = randomUUID();
-      mockSeed((attempt) => {
-        if (attempt === 2) loseResponse();
-      });
-      expect((await authorizeProposal(requestId)).statusCode).toBe(503);
-      const recorded = (await loadProposal()).proposal_command;
-      const other = { commandId: randomUUID(), beginOffset: 99 };
-      expect(await venueStore.ensureProposalCommand(app.db, requestId, other)).toEqual({
-        outcome: 'recorded',
-        command: recorded,
-      });
     });
 
     const offsets = new Map<string, number>();
