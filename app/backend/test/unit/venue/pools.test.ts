@@ -945,6 +945,18 @@ describe('pool proposals', () => {
       ]);
     });
 
+    it('takes a funding that a concurrent retry committed over its own refused submission', async () => {
+      const requestId = randomUUID();
+      const submit = mockSeed();
+      submit.mockImplementationOnce((_actAs, _readAs, _commands, options) => {
+        mockSeedTransaction(options);
+        return Promise.reject(createCantonError({ code: 'NOT_FOUND' }));
+      });
+      vi.spyOn(seed, 'findProposalCid').mockResolvedValue('proposal');
+      expect((await authorizeProposal(requestId)).json()).toEqual({ requestId });
+      expect(await loadProposal()).toMatchObject({ command_rejected: false, proposal_cid: 'proposal' });
+    });
+
     it('keeps the publication command that a concurrent call recorded first', async () => {
       const requestId = randomUUID();
       mockSeed((attempt) => {

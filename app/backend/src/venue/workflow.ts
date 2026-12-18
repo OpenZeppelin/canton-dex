@@ -183,8 +183,9 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
     if (previous.operator_account_id !== caller.account.id) throw new AccessDenied();
     if (previous.ledger_user_id !== userId || !isSameProposal(previous.terms, terms))
       throw new HttpError(409, 'The request ID belongs to another proposal');
-    if (previous.command_rejected) throw createRejection();
+    // A published proposal stands even if a concurrent call recorded a rejection of its own submission.
     if (previous.proposal_cid) return { outcome: 'published' } as const;
+    if (previous.command_rejected) throw createRejection();
     return { outcome: 'unpublished', row: previous } as const;
   }
   const reservation = await ensureProposalReservation();
@@ -201,14 +202,21 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
       throw new HttpError(409, 'The review window closed before submission');
     }
     const { commandId, beginOffset } = command;
-    const submitted = await operatorLedger
-      .submit([terms.operator], [terms.dvv], commands, { commandId, deduplicationOffset: beginOffset })
-      .catch(async (cause: unknown) => {
-        const rejection = submission === 'first' ? toFirstSubmissionRejection(cause) : toLedgerRejection(cause);
-        if (!rejection) throw createPendingError(cause);
-        await saveProposalProgress(db, id, { command_rejected: true });
-        throw createRejection(cause);
+    let submitted: Transaction;
+    try {
+      submitted = await operatorLedger.submit([terms.operator], [terms.dvv], commands, {
+        commandId,
+        deduplicationOffset: beginOffset,
       });
+    } catch (cause) {
+      const rejection = submission === 'first' ? toFirstSubmissionRejection(cause) : toLedgerRejection(cause);
+      if (!rejection) throw createPendingError(cause);
+      // Canton interprets a command before it checks for a duplicate, so a concurrent retry may have committed it.
+      const committed = await findCommandTransaction(operatorLedger, terms.operator, command);
+      if (committed) return committed;
+      await saveProposalProgress(db, id, { command_rejected: true });
+      throw createRejection(cause);
+    }
     return loadProposalTransaction(operatorLedger, terms.operator, command, submitted);
   }
 
