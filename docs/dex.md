@@ -282,19 +282,6 @@ production venue is the topology above: `dvv` spread across the participant
 nodes of several organizations, and each `dvv` transaction signed by that
 consortium.
 
-The optional **auditor** validates from its own projection of the `dvv` party
-that swaps are only dropped honestly. The operator cancels the allocations
-(`Allocation_Cancel`) of swaps that fail screening or that have exhausted
-their retries after repeatedly missing their own signed `minOut` - the venue
-applies no slippage threshold of its own - and each cancel carries a coarse reason code in its choice metadata
-(`extraArgs.meta`, key `dex.reference.openzeppelin.com/cancel-reason`), so an auditor needs no data feed
-beyond the ledger ([D1 screening](#d1-compliance-through-off-ledger-screening)).
-A swap dropped because its trader's participant node did not confirm cannot be
-cancelled, since the cancel needs that same node for confirmation; the resubmitted `Pool_SettleSwaps`
-instead names the timed-out allocations and the cause in its own choice
-metadata, which the auditor sees as a `dvv` stakeholder
-([execution model](#execution-model)).
-
 **Halting.** The venue pauses trading in cases of need: the operator stops
 submitting. There is no on-ledger pause flag; halting is a backend
 function, and the control is that the operator backend is the only
@@ -432,89 +419,64 @@ walk through each flow choice by choice, with a diagram.
 
 ### Execution Model
 
-In an EVM AMM a swap is one synchronous RPC round-trip. In our Canton DEX, only the final
-settlement will be atomic: `Pool_SettleSwaps` will commit the curve check, both legs,
-and the reserve update in one Daml transaction.
+In an EVM AMM a swap is one synchronous call. Here only settlement is atomic
+([the settlement flow](#the-settlement-flow-step-by-step)): the quote and
+the request are earlier, separate steps by the trader, and the backend
+orchestrates what follows. Between request and settlement the trader's funds
+are locked, for a bounded time and with a unilateral exit
+([section 5.4](#54-failure-modes-and-recovery)).
 
-Every earlier step will be a separate asynchronous ledger command from a
-different party, orchestrated off-ledger by the venue backend. Neither the operator
-nor the `dvv` party takes custody of in-flight trader funds either way.
-
-Step-by-step execution of a swap:
-
-| # | Step | Submitter | Kind |
-|---|---|---|---|
-| 1 | Quote request | trader (venue UI) | synchronous off-ledger RPC; nothing on-ledger |
-| 2 | Trader allocation (locks funds) | trader wallet | ledger command; trader online to sign |
-| 3 | `Pool_SettleSwaps` settle batch (many swaps; allocates the pool legs in the same transaction) | venue operator (`dvv` delegation) | one atomic Daml transaction for the whole batch of trades; final at the mediator verdict; preceded by the backend's off-ledger compliance checks |
-
-Assumptions:
-
-- Between steps 2 and 3 the trader's funds will be locked; the lock will be
-  time-bounded and the trader will always have a unilateral exit
-  ([section 5.4](#54-failure-modes-and-recovery)).
-- A stalled workflow will block nothing else on the ledger, only the venue or other entity's backend.
-- Command deduplication (24h) makes backend crash-restart safe: re-submitting
-  a settle cannot double-execute. Additionally, a batch swap can not execute twice due to not having the necessary funds and allocations.
-- A batch that fails because one trader's participant node does not confirm
-  in time will be resubmitted without that trader's swaps. Their allocations
-  cannot be cancelled: the trader signs their allocation, so
-  `Allocation_Cancel` needs the same node to confirm. They stay live until the
-  trader withdraws them after `settlementDeadline`. The resubmitted
-  `Pool_SettleSwaps` records the exclusion on the batch itself: its choice metadata
-  (`meta`, key `dex.reference.openzeppelin.com/excluded-no-confirmation`,
-  [section 4](#4-contracts)) lists the
-  settlement ids of the excluded requests, so an auditor can tell why
-  pending allocations are missing from it. If no swap remains to resubmit, the next batch on that pool
-  carries the report. The report is the operator's assertion; the auditor
-  corroborates it against the allocation staying unsettled and the trader's later
-  `Allocation_Withdraw`.
-
-**Batch formation.** CIP-0112 requires the settlement value to
+**Batches.** Each request's allocations share a `SettlementInfo` of their
+own, whose id encodes the request's terms and whose `cid` is the pool;
+CIP-0112 requires the settlement to
 [match across every allocation in a batch](https://github.com/canton-network/splice/blob/22e775d614ad67af0290380ae4ab07dd2dceb62d/token-standard/splice-api-token-allocation-v2/daml/Splice/Api/Token/AllocationV2.daml#L413-L420).
-The venue takes the simplest shape: each request's allocations share a
-`SettlementInfo` of their own, whose id encodes the request's terms and
-whose `cid` is the pool, and the pool settles each request with one
-`SettleBatch` per registry inside the batch transaction. Nothing in an
-allocation names a batch, so the backend batches freely with no
-coordination, a pending request may join any later batch before its
-deadline, and the batch's composition is read from the choice itself: its
-argument list in the transaction and its result (settled and skipped).
+Nothing in an allocation names a batch, so the backend batches freely and a
+pending request may join any later batch before its deadline. A batch holds
+up to 20 requests of one kind for one pool. The backend fills it from the
+head of the pool's queue, in arrival order, and the pool settles the requests
+in that order, each on the state the previous one left.
 
-**Batch composition and pre-flight.** A batch is a prefix of the pool's
-queue in arrival order, where arrival order is the ledger order in which the
-requests' allocations were created, not the order in which the backend saw
-them, so the auditor can verify first-come-first-served from the ledger
-alone; the batch is cut at the size cap or at the batch interval, and the
-next batch starts where the previous one ended. Before submitting, the
-backend simulates the batch in fill order against its view of the active
-contracts: it folds the curve to compute the outputs it will attach, checks
-each swap's `minOut` and each provision's bounds, checks that each
-allocation and grant is still active and matches the request, and requires
-the deadline margin to exceed the ledger-time tolerance plus the expected
-confirmation time; requests predicted to fail are left out. On-ledger, any
-check the choice performs on a single request - its signed bound, the curve
-bound on its attached output, its deadline, its grant, its terms - skips
-that request rather than failing the batch; the batch fails only on
-pool-level checks (reserve backing, configuration and state match, batch
-shape) or on errors the choice cannot intercept (an archived contract, a
-registry failure), which the pre-flight exists to keep out. A batch the
-ledger rejects is diagnosed from the error, the offending request removed,
-and the rest resubmitted from current state. A request the choice skips for
-a transient cause goes back to the head of its queue, and after a
-configured number of consecutive failed attempts it is cancelled with a
-reason code and its trader re-quotes; one skipped for a non-transient cause
-(grant mismatch, altered terms, expiry) is cancelled at once.
+**Dry run.** Before submitting a batch, the backend runs the pool's checks
+off-ledger against the current state, computes the output it attaches to
+each swap, and holds back the requests the pool would skip.
 
-**Progress tracking.** The venue backend will track each swap as a state
-machine keyed by `SettlementInfo.id` or `transferLegId`, driven by **ACS ingestion**: the backend
-will ingest the active contract set and act whenever a trade becomes
-executable - the required allocations exist and match the current `Pool`
-state. A swap that stops progressing will time out against its deadline and
-mark the workflow stuck, raising an operator alert and a trader-visible status (pending
-step, owing party, the deadline after which the trader can withdraw).
-[Section 5.4](#54-failure-modes-and-recovery) enumerates the stuck states and
-their exits.
+**Skip or fail.** On-ledger, a check on a single request - its signed bound,
+the curve bound on its attached output, its deadline, its grant, its terms -
+skips that request and the batch continues; the result lists every request
+as settled or skipped, with the reason. The batch fails as a whole only on a
+pool-level check (reserve backing, configuration and state match, batch
+shape) or on an error the choice cannot intercept (an archived contract, a
+registry failure). The backend submits a failed batch again, leaving out a
+request that can no longer settle. When a trader's participant node does not
+confirm in time, that trader's allocations cannot be cancelled without the
+same node and stay live until the trader withdraws them after
+`settlementDeadline`.
+
+**Retry or return.** A request held back or skipped for a cause that can
+change - a price or a ratio outside its signed bounds - is retried up to
+three times. After that, or at once for a cause that cannot change, `vo`
+returns it early: `VenueDelegation_CancelRequest` cancels its allocations as
+executor and records a reason code in the cancel's metadata
+(`extraArgs.meta`, key `dex.reference.openzeppelin.com/cancel-reason`). The
+[integration guide](../app/contracts/integration-guide.md#settling-a-batch)
+maps each skip reason to its code.
+
+| Reason code | The request is returned because |
+|---|---|
+| `limit` | a signed bound or the curve bound was still missed after the retries |
+| `deadline` | its settlement deadline was reached |
+| `access` | the trader's grant has ended |
+| `terms` | its terms or its allocations no longer match |
+| `screening`, `retired` | reserved for a venue's own compliance checks and for a retired pool |
+
+**Restart safety.** The backend stores each attempt with its command id
+before submitting it, and after a restart looks for that command in the
+ledger's history before submitting again. A batch cannot settle twice in any
+case: the allocations and the state it cites are consumed.
+
+**Tracking.** The backend keeps a record per request, updated from the
+ledger's transaction history, and shows the trader its status until the
+request settles, is returned or expires.
 
 ### Time Model
 
@@ -915,8 +877,8 @@ states the design-level properties it enforces.
 - **Privacy (INV-7, INV-8, INV-61)**:
   - Traders hold no observer status on the pool's state; what the venue guarantees is that no venue contract or choice exposes reserves, or another trader's requests, legs, receipts or holdings, to a trader. The served reserves are verifiable: every quote comes with the current `PoolState` as a disclosed contract, and receipts name the state a request was priced on. What an instrument's registry reveals inside its own settlement, or publishes, is that registry's property, recorded per instrument by the listing policy.
 - **Auditability (INV-60)**:
-  - Every committed swap is independently verifiable by an auditor, if the adopter appoints one, from its own node's projection: the attached output against the curve, the trader's signed `minOut` bound, and arrival-order batch composition against the ledger order of the allocations ([trust topology](#decentralization-and-trust-topology)). The venue provides these means and no auditor: an adopter's auditor builds its own observability on them.
-  - Every exclusion from a batch is recorded on-ledger and verifiable by the auditor from its own projection: a request the choice skipped, in the choice result; a screening exclusion or a request that exhausted its retries, as an `Allocation_Cancel` carrying its reason code; a trader whose participant node did not confirm, as an entry in the resubmitted batch's exclusion report, with the allocation left unsettled until its owner withdraws it ([execution model](#execution-model)).
+  - Every committed swap is verifiable from `dvv`'s projection: the attached output against the curve and against the trader's signed `minOut` ([party model](#party-and-role-model-topology)).
+  - Every request left out of a batch leaves a trace on-ledger: a skipped request, in the choice result; a returned request, as an `Allocation_Cancel` carrying its reason code ([execution model](#execution-model)).
 - **Pool identity (INV-19, INV-29)**:
   - Every choice addresses the pool, its configuration and its state by contract id, so the target of a batch is explicit and auditable; one pool per instrument pair, in either order, and one pool per `poolId` are enforced by the backend and `dvv` tooling before a proposal is made or accepted; two pools with one `poolId` would share an LP instrument.
 - **LP-token policy (OFF-36)**:
@@ -1024,9 +986,9 @@ submitter, never a race between parties.
 Against an EVM AMM the design also has structural throughput advantages: with no
 public mempool and no global state tree, (a) independent pools settle in parallel,
 (b) there is no public-mempool MEV/front-running tax on the critical path, and (c)
-several allocations can ride one `SettlementFactory_SettleBatch` (they must share one `SettlementInfo`; otherwise batching needs chained `SettleBatch` calls), and
-`Pool_SettleSwaps` batches many swaps into a single net reserve update, amortizing a
-confirmation round-trip and one `Pool` archive-and-recreate over many fills.
+a batch settles many requests in one transaction: each request's allocations settle with
+their own `SettleBatch` calls and the `PoolState` is replaced once, amortizing one
+confirmation round-trip and one state replacement over many fills.
 
 ---
 
