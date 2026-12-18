@@ -1,10 +1,19 @@
 # Privacy-preserving DEX reference architecture
 
-This document describes a *reference design* for a constant-product automated
-market maker decentralized exchange (DEX) on Canton. It draws on reusable OpenZeppelin packages maintained
-in [`OpenZeppelin/canton-contracts`](https://github.com/OpenZeppelin/canton-contracts),
-experimental evidence in this repository, and the Canton Network Token Standard
-V2.
+This document describes the design of the constant-product automated market
+maker decentralized exchange (DEX) implemented in this repository: why it is
+shaped this way on Canton, and which rules its contracts and its backend
+enforce. It settles against the Canton Network Token Standard V2 (CIP-0112)
+and integrates with OpenZeppelin's implementation of that standard in
+[`OpenZeppelin/canton-contracts`](https://github.com/OpenZeppelin/canton-contracts).
+
+| Related document | What it covers |
+|---|---|
+| [Contracts README](../app/contracts/README.md) | What the Daml package provides, how to adopt it, and its security caveats |
+| [Integration guide](../app/contracts/integration-guide.md) | Disclosures per command, settling, cancelling, and replacing the operator |
+| [Contract flows](contracts/flows/) | One page per flow, with the choices involved and a diagram |
+| [Invariants](../artifacts/03-invariants.md) | The numbered on-ledger (`INV-n`) and off-ledger (`OFF-n`) properties |
+| [User stories](user-stories.md) | What each user of the venue can do |
 
 ## 1. Product Definition
 
@@ -35,11 +44,17 @@ bounded below by a signed `minOut` (to account for slippage) - so a trade either
 trader's signed bounds or reverts entirely.
 
 The design settles exclusively against the CIP-0112 / Splice Token Standard V2
-interfaces, so it interoperates with any conformant token registry. The reusable Access Control package provides optional governance building
-blocks. This report is a target architecture, not an
-implementation report: it specifies the on-ledger pool contract snippets, the trader
-wallet requirements, the venue's off-ledger services, and the deployment
-topology of the venue.
+interfaces, so it interoperates with any conformant token registry. It is
+built and tested against the
+[`openzeppelin-token-cip112-v1`](https://github.com/OpenZeppelin/canton-contracts/tree/main/packages/token/token-cip112-v1)
+registry, which `dvv` also uses to issue each pool's LP token.
+
+**Status.** The design is implemented in this repository: the Daml package
+([`app/contracts`](../app/contracts/)), the operator's backend
+([`app/backend`](../app/backend/)), the wallet client
+([`app/client`](../app/client/)) and the demo front end
+([`app/frontend`](../app/frontend/)). This document describes that
+implementation.
 
 ### Operational Scope and Boundaries
 
@@ -57,9 +72,9 @@ concerns.
 | Market Structure | A **spot** exchange whose enabling primitive is the **atomic DvP swap**. The venue built out in full is a constant-product AMM with a single liquidity pool per instrument pair (`x · y = k`). |
 | Core Flows | Four flows (parties defined in [party topology](#party-and-role-model-topology)) modeled over one settlement boundary: **pool creation** (the `dvv` party instantiates a `Pool`), **liquidity provision / removal** (depositing both instruments mints LP tokens; burning LP tokens returns proportional reserves), **swap execution** (two-leg atomic settlement), and **fee collection** (a percentage (`feeBps`) of each swap accrues into reserves, raising LP-token redemption value). |
 | Asset Representation | Fungible digital assets compliant with the CIP-0112 Token Standard V2 holding interfaces. LP tokens represent pool-share ownership and are minted/burned via CIP-0112. |
-| Compliance & Control | D1: the venue backend runs custom operator-defined checks on every settlement before submission - enforced off-ledger. D2: lock-and-sweep seizure is registry-level and optional - each traded instrument's registry, and the LP-token registry for pool shares, may implement it ([seizure](#d2-seizure)). D3: identity established at off-ledger onboarding. D4: every privileged action traces to a named role or party, transferable through access control ([authority transfer](#d4-authority-and-privilege-transfer)) or controllership. |
+| Compliance & Control | D1: the venue backend runs custom operator-defined checks on every settlement before submission - enforced off-ledger. D2: lock-and-sweep seizure is registry-level and optional - each traded instrument's registry, and the LP-token registry for pool shares, may implement it ([seizure](#d2-seizure)). D3: identity established at off-ledger onboarding. D4: every privileged action traces to a named party; the operator's authority is a delegation that `dvv` grants, transfers and revokes ([authority transfer](#d4-authority-and-privilege-transfer)). |
 | Trust Topology | Validation-anchored venue: the `Pool` is signed by the `dvv` party, which also holds the pool's reserves and issues the LP token, and swap correctness is enforced on-ledger by the swap choice rather than by operator discretion. The full party topology and submission model is documented in [party topology](#party-and-role-model-topology). |
-| Component Integration | Direct reuse of `openzeppelin-access-control-v1`, the CIP-0112 Splice interfaces, as well as patterns from the [`OpenZeppelin/canton-token-template`](https://github.com/OpenZeppelin/canton-token-template) and [`OpenZeppelin/canton-stablecoin`](https://github.com/OpenZeppelin/canton-stablecoin) codebases. |
+| Component Integration | Direct reuse of the CIP-0112 Splice interfaces and of OpenZeppelin's CIP-0112 token registry ([`openzeppelin-token-cip112-v1`](https://github.com/OpenZeppelin/canton-contracts/tree/main/packages/token/token-cip112-v1)), as well as patterns from the [`OpenZeppelin/canton-token-template`](https://github.com/OpenZeppelin/canton-token-template) and [`OpenZeppelin/canton-stablecoin`](https://github.com/OpenZeppelin/canton-stablecoin) codebases. |
 
 | Feature Category | Out-of-Scope Architectural Components |
 |---|---|
@@ -159,27 +174,20 @@ every traded registry implements the CIP-0112 Token Standard V2 interfaces,
 and base and quote generally have different registrars.
 
 *A note on contract keys*: they require the 3.5.1+ toolchain, and the design
-does not depend on them. The experiment packages in
-`OpenZeppelin/canton-contracts` referenced by this document are keyless, and
-the reference implementation also addresses the `Pool` by contract id; a key,
-if one is ever added, serves only as an off-ledger index for the backend.
+does not depend on them. The reference implementation addresses the `Pool`
+by contract id; a key, if one is ever added, serves only as an off-ledger
+index for the backend.
 
 ## 2. Architecture Overview
 
-The architecture is assembled from reused OpenZeppelin Daml primitives (role management), as well as the CIP-0112 DvP as the engine for all asset movement. This section maps each component to its library.
+The architecture uses the CIP-0112 DvP as the engine for all asset movement, with OpenZeppelin's CIP-0112 token registry as the registry it is built against. This section maps each component to its library.
 
 ### Core Components and Library Mapping
 
-Tags distinguish experimental packages from upstream standards:
-`[EXPERIMENT]` identifies an experimental package in
-[`OpenZeppelin/canton-contracts`](https://github.com/OpenZeppelin/canton-contracts),
-while `[STANDARD]` identifies upstream Splice Token Standard V2 interface
-packages consumed as pinned dependencies.
-
 | Component Suite | Applied Templates and Libraries | Architectural Function |
 |---|---|---|
-| Access Control `[EXPERIMENT]` | `openzeppelin-access-control-v1`: [`RoleGrant`](https://github.com/OpenZeppelin/canton-contracts/blob/cec416d6e3c2118551c761d5598c403ab27ee342/experiments/access/access-control-v1/daml/OpenZeppelin/AccessControlV1.daml#L58), [`RoleAdmin`](https://github.com/OpenZeppelin/canton-contracts/blob/cec416d6e3c2118551c761d5598c403ab27ee342/experiments/access/access-control-v1/daml/OpenZeppelin/AccessControlV1.daml#L116), [`DefaultAdminTransferOffer`](https://github.com/OpenZeppelin/canton-contracts/blob/cec416d6e3c2118551c761d5598c403ab27ee342/experiments/access/access-control-v1/daml/OpenZeppelin/AccessControlV1.daml#L237), [`requireRole`](https://github.com/OpenZeppelin/canton-contracts/blob/cec416d6e3c2118551c761d5598c403ab27ee342/experiments/access/access-control-v1/daml/OpenZeppelin/AccessControlV1.daml#L287) | Role-based permissioning. Will govern the `dvv` party. |
-| Settlement Model `[STANDARD]` | [CIP-0112 / Splice Token Standard V2](https://github.com/canton-foundation/cips/blob/6f37c896a5a76ec3bc1aa67bc045623ae5df41e5/cip-0112/cip-0112.md) interfaces: `Holding`, `Account`, `InstrumentId` (`Splice.Api.Token.HoldingV2`); `Allocation`, `SettlementFactory` (`Splice.Api.Token.AllocationV2`); `AllocationFactory` (`Splice.Api.Token.AllocationInstructionV2`); `EventLog` (`Splice.Api.Token.TransferEventsV2`) | The interoperability boundary: the DEX will settle against any registry implementing these interfaces. |
+| Settlement Model | [CIP-0112 / Splice Token Standard V2](https://github.com/canton-foundation/cips/blob/6f37c896a5a76ec3bc1aa67bc045623ae5df41e5/cip-0112/cip-0112.md) interfaces, consumed as pinned dependencies: `Holding`, `Account`, `InstrumentId` (`Splice.Api.Token.HoldingV2`); `Allocation`, `SettlementFactory` (`Splice.Api.Token.AllocationV2`); `AllocationFactory` (`Splice.Api.Token.AllocationInstructionV2`); `Metadata`, `ExtraArgs` (`Splice.Api.Token.MetadataV1`); the account and leg helpers of `Splice.TokenStandard.Utils` | The interoperability boundary: the DEX will settle against any registry implementing these interfaces. |
+| Token Registry | [`openzeppelin-token-cip112-v1`](https://github.com/OpenZeppelin/canton-contracts/tree/main/packages/token/token-cip112-v1), OpenZeppelin's implementation of those interfaces in [`OpenZeppelin/canton-contracts`](https://github.com/OpenZeppelin/canton-contracts) | The registry the venue is built and tested against. `dvv` administers an instance of it to issue each pool's LP token, and the demo's traded instruments use it too. |
 
 ## 3. Target Design
 
@@ -854,7 +862,7 @@ Institutional DeFi requires participants to be identified. Identity is establish
 
 ### D4: Authority and Privilege Transfer
 
-Institutional DeFi requires administrative power to be explicit and accountable: every privileged action traces to a named authority. There is no single admin holding every privilege. Each action sits with the role responsible for it: swap execution, reserve custody, and LP-token minting and burning with `dvv` (driven by `vo` under delegation); the emergency brake is `dvv`'s revocation of the operator's delegation. These privileges will be granted, transferred, and revoked through `openzeppelin-access-control-v1` role administration, so authority can move between parties without redeploying. A permission is bound by direct controllership when its holder is fixed for the life of the contract, and through `openzeppelin-access-control-v1` (`RoleGrant` / `requireRole`) when it must be swappable or revocable without recreating the contract.
+Institutional DeFi requires administrative power to be explicit and accountable: every privileged action traces to a named authority. There is no single admin holding every privilege. Each action sits with the role responsible for it: swap execution, reserve custody, and LP-token minting and burning with `dvv` (driven by `vo` under delegation); the emergency brake is `dvv`'s revocation of the operator's delegation. A permission is bound by direct controllership when its holder is fixed for the life of the contract, as `dvv`'s is. When it must be swappable or revocable, it is a contract `dvv` signs that names the holder: the operator's delegation, which `dvv` hands over to a new operator in one transaction without recreating the `Pool`, and a trader's pool-access grant, which the operator issues and revokes through that delegation.
 
 ### Wallet Integration Requirements
 
