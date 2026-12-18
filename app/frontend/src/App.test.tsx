@@ -89,6 +89,7 @@ function createDepositRequest(requestId: string, poolId = bitcoinPool.poolId): D
     requestId,
     poolId,
     traderAccountId: trader.accountId,
+    partyId: 'trader::party',
     status: 'pending',
     baseAmount: '0.25',
     quoteAmount: '100.5',
@@ -281,7 +282,7 @@ it.each([
     expect(list).toHaveBeenCalledTimes(2);
     expect(list.mock.calls[1]?.[0]?.cursor).toBeUndefined();
     await table.findByRole('cell', { name: bitcoinPool.name });
-    expect(table.getByText(trader.accountId)).toBeDefined();
+    expect(table.getByText('trader::party')).toBeDefined();
     expect(table.getByRole('cell', { name: '0.25 dCBTC + 100.5 cUSDC' })).toBeDefined();
     expect(table.getByRole('cell', { name: label })).toBeDefined();
     expect(table.getByRole('cell', { name: settlement })).toBeDefined();
@@ -352,9 +353,10 @@ it('abbreviates IDs in the operator list and shows them in full in the details',
   const { client, show } = operatorSetup();
   const requestId = 'eab1c76f-4d2a-4b8e-9c3f-0a1b2c4be535';
   const traderAccountId = '81369ab5-f775-4120-8d1e-6a2b3c8c05ad';
+  const partyId = 'dex_bob::1220abcde0123456789abcdef0123456789';
   client.depositRequests.listDepositRequests.mockResolvedValue({
     ...createRequestPage(requestId),
-    items: [{ ...createDepositRequest(requestId), traderAccountId }],
+    items: [{ ...createDepositRequest(requestId), traderAccountId, partyId }],
   });
   show();
   await clickButton('Deposit requests');
@@ -369,11 +371,12 @@ it('abbreviates IDs in the operator list and shows them in full in the details',
     'Actions',
   ]);
   expect(table.getByTitle(requestId).textContent).toBe('eab1c76f-4…4be535');
-  expect(table.getByTitle(traderAccountId).textContent).toBe('81369ab5-f775-4120…3c8c05ad');
+  expect(table.getByTitle(partyId).textContent).toBe('dex_bob::1220abcde…23456789');
   fireEvent.click(table.getByRole('button', { name: 'Details for request eab1c76f-4…4be535' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Deposit request eab1c76f-4…4be535' }));
   expect(dialog.getByText(requestId)).toBeDefined();
   expect(dialog.getByText(traderAccountId)).toBeDefined();
+  expect(dialog.getByText(partyId)).toBeDefined();
 });
 
 it('sends explicit searches, appends a page, and refreshes the first page of the active search', async () => {

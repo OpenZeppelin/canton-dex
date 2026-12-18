@@ -24,6 +24,7 @@ export type LiquidityRequestListQuery = Static<typeof LiquidityRequestListQuery>
 export interface LiquidityRequestSummary {
   requestId: string;
   traderAccountId: string;
+  partyId: string;
   poolId: string;
   createdAt: string;
 }

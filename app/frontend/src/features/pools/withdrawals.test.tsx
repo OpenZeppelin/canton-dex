@@ -8,6 +8,7 @@ const pool = createPoolForTest('btc-pool', 'dCBTC');
 const createRequest = (requestId: string, state: LiquidityRequestState = { status: 'pending' }): WithdrawalRequest => ({
   requestId,
   traderAccountId: 'trader-account',
+  partyId: 'trader::party',
   poolId: pool.poolId,
   lpAmount: '7.5',
   toleranceBps: 50,
@@ -28,6 +29,7 @@ it('lists the requests with their pool, LP, tolerance, status and settlement, an
   render(<OperatorWithdrawalRequests client={client} />);
   const table = within(await screen.findByRole('table', { name: 'Withdrawal requests' }));
   expect(table.getByText('dCBTC/cUSDC')).toBeDefined();
+  expect(table.getByTitle('trader::party').textContent).toBe('trader::party');
   expect(table.getByText('7.5 LP')).toBeDefined();
   expect(table.getByText('0.5%')).toBeDefined();
   expect(table.getByText('Unconfirmed')).toBeDefined();

@@ -61,6 +61,7 @@ function RequestDetails({ request, pool }: { request: DepositRequest; pool: Pool
           {[
             ['Requested amounts', formatTokenAmounts(request, pool)],
             ['Request ID', request.requestId],
+            ['Trader party', request.partyId],
             ['Trader account', request.traderAccountId],
             ['Pool ID', request.poolId],
           ].map(([label, value]) => (

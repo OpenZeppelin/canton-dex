@@ -223,14 +223,11 @@ export interface RequestIdentity {
   trader: string;
 }
 
-/** A liquidity request has one row per request ID. Its trader is the account that made it. */
-export const getLiquidityRequestIdentity = ({
-  requestId,
-  traderAccountId,
-}: LiquidityRequestSummary): RequestIdentity => ({
+/** Show the same Canton party as the swap list, regardless of the request ID. */
+export const getLiquidityRequestIdentity = ({ requestId, partyId }: LiquidityRequestSummary): RequestIdentity => ({
   key: requestId,
   reference: requestId,
-  trader: traderAccountId,
+  trader: partyId,
 });
 
 /** A base and a quote amount in the pool's symbols, such as `0.25 dCBTC + 100.5 cUSDC`. */

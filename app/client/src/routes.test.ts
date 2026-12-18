@@ -342,6 +342,7 @@ describe('withdrawal requests', () => {
       ...input,
       requestId,
       traderAccountId: 'trader',
+      partyId: 'trader::party',
       status: 'pending',
       createdAt: onboarding.createdAt,
     };
@@ -405,6 +406,7 @@ describe('deposit requests', () => {
     quoteAmount: '9007199254740993.1245',
     requestId,
     traderAccountId: 'trader',
+    partyId: 'trader::party',
     createdAt: onboarding.createdAt,
   };
 
