@@ -7,7 +7,7 @@ import {
   type PoolSeed,
   type SeedRecovery,
 } from '@canton-dex/shared';
-import { createCachedLoader, toLedgerRejection } from '../canton/helpers.js';
+import { createCachedLoader, toFirstSubmissionRejection, toLedgerRejection } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import type { Command, Ledger, Transaction } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
@@ -175,7 +175,7 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
     const submitted = await operatorLedger
       .submit([terms.operator], [terms.dvv], commands, { commandId, deduplicationOffset: beginOffset })
       .catch(async (cause: unknown) => {
-        if (!toLedgerRejection(cause)) throw createPendingError(cause);
+        if (!toFirstSubmissionRejection(cause)) throw createPendingError(cause);
         await saveProposalProgress(db, id, { command_rejected: true });
         throw createRejection(cause);
       });

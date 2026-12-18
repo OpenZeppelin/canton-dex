@@ -858,9 +858,13 @@ describe('pool proposals', () => {
       expect(await authorizeCase(label)).toBe(retry);
     });
 
-    it('releases the pair after a rejected command without retrying the same ID', async () => {
+    it.each([
+      ['an invalid command', 'INVALID_ARGUMENT'],
+      ['a failed Daml assertion', 'FAILED_PRECONDITION'],
+      ['a spent holding', 'NOT_FOUND'],
+    ])('releases the pair after %s without retrying the same ID', async (_label, code) => {
       const requestId = randomUUID();
-      const submit = mockSeed().mockRejectedValue(createCantonError({ code: 'INVALID_ARGUMENT' }));
+      const submit = mockSeed().mockRejectedValue(createCantonError({ code }));
       expect((await authorizeProposal(requestId)).statusCode).toBe(409);
       expect((await authorizeProposal(requestId)).statusCode).toBe(409);
       expect(submit).toHaveBeenCalledOnce();
