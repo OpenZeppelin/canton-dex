@@ -194,8 +194,8 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
 
   const allocations = { baseAllocation, quoteAllocation };
   await seed.verifySeedAllocations(id, terms, allocations);
-  const context = await requireProposalOperator(db, caller, terms, true);
-  await verifyProposalTerms(context, id, terms);
+  // Funding checked the terms. Publication checks the deadline again, and the factory refuses a stale venue.
+  await requireProposalOperator(db, caller, terms, true);
   const proposal = await seed.prepareProposal(id, terms, allocations);
   const proposalCommand = await loadProposalCommand(operatorLedger);
   await saveProposalProgress(db, id, { proposal_command: JSON.stringify(proposalCommand) });

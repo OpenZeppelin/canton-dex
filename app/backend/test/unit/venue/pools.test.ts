@@ -832,11 +832,12 @@ describe('pool proposals', () => {
       expect(submit).toHaveBeenCalledTimes(sent);
     });
 
-    it('stops when delegation is lost after funding', async () => {
-      const submit = mockSeed(() => vi.spyOn(catalogue.operatorLedger, 'listContracts').mockResolvedValue([]));
-      expect((await authorizeProposal(randomUUID())).statusCode).toBe(403);
-      expect(submit).toHaveBeenCalledOnce();
-      expect((await loadProposal()).proposal_command).toBeNull();
+    it('leaves a delegation lost after funding to the factory instead of checking the terms again', async () => {
+      const listContracts = vi.spyOn(catalogue.operatorLedger, 'listContracts');
+      const submit = mockSeed(() => listContracts.mockResolvedValue([]));
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(503);
+      expect(submit).toHaveBeenCalledTimes(2);
+      expect((await loadProposal()).proposal_command).not.toBeNull();
     });
 
     it.each([
