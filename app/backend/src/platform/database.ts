@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { Kysely, PostgresDialect, sql, type ColumnType, type Generated } from 'kysely';
+import { Kysely, PostgresDialect, sql, type ColumnType, type Generated, type GeneratedAlways } from 'kysely';
 import pg from 'pg';
 import type {
   CancelReason,
@@ -292,6 +292,7 @@ export interface Database {
     creation: NullableJson<PoolCreation>;
     base_recovery_update_id: Nullable<string>;
     quote_recovery_update_id: Nullable<string>;
+    open_seed: GeneratedAlways<boolean>;
     status: Nullable<PoolProposal['status']>;
   };
 }

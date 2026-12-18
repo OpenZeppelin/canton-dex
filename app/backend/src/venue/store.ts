@@ -63,9 +63,6 @@ export async function ensureProposalCommand(db: Db, requestId: string, command: 
   return { outcome: 'recorded', command: recorded } as const;
 }
 
-const openSeed = sql<boolean>`(base_allocation_cid IS NOT NULL AND base_recovery_update_id IS NULL)
-                           OR (quote_allocation_cid IS NOT NULL AND quote_recovery_update_id IS NULL)`;
-
 export function listUnresolvedProposals(db: Db, userId: string) {
   return db
     .selectFrom('pool_proposals')
@@ -73,7 +70,7 @@ export function listUnresolvedProposals(db: Db, userId: string) {
     .select(sql<string>`xmin::text`.as('revision'))
     .where('ledger_user_id', '=', userId)
     .where(sql<boolean>`status IS DISTINCT FROM 'CREATED'`)
-    .where(sql<boolean>`(status IN ('PENDING', 'EXPIRED') OR (status IS NULL AND NOT command_rejected) OR ${openSeed})`)
+    .where(sql<boolean>`(status IN ('PENDING', 'EXPIRED') OR (status IS NULL AND NOT command_rejected) OR open_seed)`)
     .execute();
 }
 
@@ -92,7 +89,7 @@ export function findOwnSeed(db: Db, accountId: string, operator: string, request
 export async function listOperatorSeeds(db: Db, accountId: string, operator: string) {
   const rows = await selectOwnSeeds(db, accountId, operator)
     .where(sql<boolean>`status IS DISTINCT FROM 'CREATED'`)
-    .where(sql<boolean>`(status = 'EXPIRED' OR ${openSeed})`)
+    .where(sql<boolean>`(status = 'EXPIRED' OR open_seed)`)
     .orderBy(sql`terms->>'settlementDeadline'`, 'desc')
     .execute();
   return rows.map((row) => {

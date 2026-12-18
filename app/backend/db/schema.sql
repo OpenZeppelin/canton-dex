@@ -172,6 +172,10 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
     creation JSONB,
     base_recovery_update_id TEXT,
     quote_recovery_update_id TEXT,
+    -- A seed allocation stays open from its funding until the operator recovers it.
+    open_seed BOOLEAN NOT NULL GENERATED ALWAYS AS (
+        (base_allocation_cid IS NOT NULL AND base_recovery_update_id IS NULL)
+        OR (quote_allocation_cid IS NOT NULL AND quote_recovery_update_id IS NULL)) STORED,
     status TEXT CHECK (status IN ('PENDING', 'CREATED', 'REJECTED', 'WITHDRAWN', 'EXPIRED')),
     CHECK ((status IS NULL) = (proposal_cid IS NULL))
 );
@@ -179,9 +183,7 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
 CREATE UNIQUE INDEX IF NOT EXISTS pool_proposals_open_pair
     ON pool_proposals ((terms->>'dvv'), pair)
     WHERE status IN ('PENDING', 'EXPIRED')
-       OR (status IS NULL AND (NOT command_rejected
-           OR (base_allocation_cid IS NOT NULL AND base_recovery_update_id IS NULL)
-           OR (quote_allocation_cid IS NOT NULL AND quote_recovery_update_id IS NULL)));
+       OR (status IS NULL AND (NOT command_rejected OR open_seed));
 
 -- The transaction the venue prepared for a Snap to sign, once per request ID.
 CREATE TABLE IF NOT EXISTS swap_snap_preparations (
