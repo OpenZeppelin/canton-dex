@@ -62,9 +62,9 @@ else (no)
 endif
 |DEX backend\nApp · off-ledger|
 :Link party to account;
-#palegreen:Exercise **VenueDelegation_GrantPoolAccess** as venueOperator
+:Exercise **VenueDelegation_GrantPoolAccess** as venueOperator
 Create and confirm **PoolAccess** signed by dvv
-for each approved pool;
+for each approved pool; <<#palegreen>>
 :Complete onboarding;
 |Trader\nUser · app + wallet|
 :View **PoolAccess**;

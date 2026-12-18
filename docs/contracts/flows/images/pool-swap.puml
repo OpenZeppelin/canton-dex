@@ -41,14 +41,14 @@ else (no: settle)
         :Take the full input into the pool account
         Pay amountOut from the reserve holding
         Book (+amountIn, −amountOut); LP supply untouched;
-        #palegreen:Create **SwapReceipt** citing the consumed state;
+        :Create **SwapReceipt** citing the consumed state; <<#palegreen>>
       else (no)
         :Skip the swap with its **SkipReason**
         Allocations untouched;
       endif
     endwhile (no)
-    #palegreen:Replace **PoolState** once
-    (left in place if every swap was skipped);
+    :Replace **PoolState** once
+    (left in place if every swap was skipped); <<#palegreen>>
   }
   |DEX backend\nApp · off-ledger|
   :Requeue transient skips; after the retry cap or

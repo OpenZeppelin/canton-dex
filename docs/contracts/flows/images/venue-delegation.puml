@@ -5,8 +5,8 @@ skinparam activityBorderColor #8899AA
 
 |dvv\nParty|
 start
-#palegreen:Create **PoolFactory** and **VenueDelegation**
-naming the venue operator;
+:Create **PoolFactory** and **VenueDelegation**
+naming the venue operator; <<#palegreen>>
 |venueOperator\nParty|
 :Grant and revoke access, settle batches
 and cancel requests through **VenueDelegation_***
@@ -19,12 +19,12 @@ if (Operator change?) then (replace)
   |DEX\nContracts · on-ledger|
   partition "Atomic handover transaction" {
     :Archive the delegation and the factory;
-    #palegreen:Create **VenueDelegation** and **PoolFactory**
-    naming the new operator;
+    :Create **VenueDelegation** and **PoolFactory**
+    naming the new operator; <<#palegreen>>
     while (next listed pool?) is (yes)
       :Archive its **PoolConfig** and **PoolState**;
-      #palegreen:Create identical successors
-      observed by the new operator;
+      :Create identical successors
+      observed by the new operator; <<#palegreen>>
     endwhile (no)
     :**Pool**, grants and pending allocations untouched;
   }
@@ -34,8 +34,8 @@ if (Operator change?) then (replace)
     on the new delegation with the pool's
     configuration and state;
     |DEX\nContracts · on-ledger|
-    #palegreen:Replace them with successors
-    observed by the current operator;
+    :Replace them with successors
+    observed by the current operator; <<#palegreen>>
   else (no)
   endif
   |venueOperator\nParty|
