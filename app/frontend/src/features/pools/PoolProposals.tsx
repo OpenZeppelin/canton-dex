@@ -366,10 +366,11 @@ export function PoolProposalReviews({
 }) {
   const reviews = useAsync((signal) => governance.listPoolProposalReviews({ signal }), { pollWhile: () => true });
   const [selected, setSelected] = useState<PoolProposalDecision>();
-  const rows = reviews.error ? undefined : reviews.data;
+  // A failed refresh keeps the last list and the review in progress.
+  const rows = reviews.data;
   const current =
     selected && rows?.find((row) => row.proposalCid === selected.proposalCid && row.reviewId === selected.reviewId);
-  if (selected && !current) setSelected(undefined);
+  if (selected && rows && !current) setSelected(undefined);
 
   async function onAccept(decision: PoolProposalDecision) {
     try {

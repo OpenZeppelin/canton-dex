@@ -2092,6 +2092,19 @@ describe('pool proposals', () => {
     expect(link.getAttribute('href')).toBe('#' + screen.getByRole('heading', { name: pool.name }).id);
   });
 
+  it('keeps the review open while a refresh fails', async () => {
+    const client = createClientForTest();
+    client.pools.listPools.mockResolvedValue([]);
+    client.governance.listPoolProposalReviews
+      .mockResolvedValueOnce([proposal])
+      .mockRejectedValue(new Error('Refresh failed'));
+    render(<VenuePools client={client} role="DVV" />);
+    await clickButton('Review proposal');
+    fireEvent(document, new Event('visibilitychange'));
+    await screen.findByText(/Refresh failed/);
+    expect(screen.getByRole('button', { name: 'Accept and create pool' })).toBeDefined();
+  });
+
   it.each([
     ['a lost response', new Error('Response lost')],
     ['a stale review', new DexClientError('http', 'Review changed', { status: 409 })],
