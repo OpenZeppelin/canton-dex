@@ -843,12 +843,11 @@ describe('pool proposals', () => {
       expect(submit).toHaveBeenCalledTimes(sent);
     });
 
-    it('leaves a delegation lost after funding to the factory instead of checking the terms again', async () => {
-      const listContracts = vi.spyOn(catalogue.operatorLedger, 'listContracts');
-      const submit = mockSeed(() => listContracts.mockResolvedValue([]));
-      expect((await authorizeProposal(randomUUID())).statusCode).toBe(503);
-      expect(submit).toHaveBeenCalledTimes(2);
-      expect((await loadProposal()).proposal_command).not.toBeNull();
+    it('stops when delegation is lost after funding', async () => {
+      const submit = mockSeed(() => vi.spyOn(catalogue.operatorLedger, 'listContracts').mockResolvedValue([]));
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(403);
+      expect(submit).toHaveBeenCalledOnce();
+      expect(await loadProposal()).toMatchObject({ proposal_command: null, command_rejected: false });
     });
 
     it.each([
@@ -943,6 +942,19 @@ describe('pool proposals', () => {
       expect(await listProposals()).toMatchObject([
         { ...terms, requestId, status: 'PENDING', seed: { base: 'locked', quote: 'locked', canRecover: false } },
       ]);
+    });
+
+    it('refuses to publish a pair that a pool created outside the DEX took after funding', async () => {
+      const requestId = randomUUID();
+      const submit = mockSeed();
+      submit.mockImplementationOnce((_actAs, _readAs, _commands, options) => {
+        mockProposalVenue(createContract(pool.id, 'outside', { ...otherPool, ...settings }));
+        vi.mocked(canton.listServiceUserRights).mockResolvedValue(operatorRights);
+        return Promise.resolve(mockSeedTransaction(options));
+      });
+      expect((await authorizeProposal(requestId)).statusCode).toBe(409);
+      expect(submit).toHaveBeenCalledOnce();
+      expect(await loadProposal()).toMatchObject({ command_rejected: true, base_allocation_cid: 'base' });
     });
 
     it('takes a funding that a concurrent retry committed over its own refused submission', async () => {

@@ -248,9 +248,20 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
 
   const funding = allocations;
   await seed.verifySeedAllocations(id, terms, funding);
-  // Funding checked the terms. Publication checks the deadline again, and the factory refuses a stale venue.
-  await requireProposalOperator(db, caller, 'submit', terms);
+  // Funding checked the terms. Publication checks the pair and the deadline again; the factory refuses a stale venue.
+  const context = await requireProposalOperator(db, caller, 'submit', terms);
   const loadProposalCommands = async () => [await seed.prepareProposal(id, terms, funding)];
+  if (!row?.proposal_command) {
+    // A pool or proposal created outside the DEX since funding can take the pair. The seed is then recoverable.
+    const venue = await context.ledger.loadProposalVenue(context.operator, context.dvv);
+    try {
+      context.ledger.verifyPoolAvailable(venue, id, terms);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 409)
+        await saveProposalProgress(db, id, { command_rejected: true });
+      throw error;
+    }
+  }
   const publication = row?.proposal_command
     ? ({ outcome: 'recorded', command: row.proposal_command } as const)
     : await ensureProposalCommand(db, id, await loadProposalCommand(operatorLedger));
