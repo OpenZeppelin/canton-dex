@@ -12,6 +12,8 @@ import {
 import { PoolProposalReviews, PoolProposals } from './PoolProposals';
 import './pools.css';
 
+const createdPoolElementId = 'created-pool';
+
 /**
  * The venue's pools and pool proposals. The operator sees its delegated pools, each with its pause, and proposes new
  * pools; the DVV sees its pools and accepts proposals. The backend records a paused pool's requests but settles none.
@@ -20,11 +22,22 @@ import './pools.css';
 export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATOR' | 'DVV' }) {
   const pools = useAsync((signal) => client.pools.listPools({ signal }), { pollWhile: () => true });
   const [createdId, setCreatedId] = useState<string>();
+  const [highlighted, setHighlighted] = useState(false);
   const created = !pools.error && pools.data?.find((pool) => pool.poolId === createdId);
   const operator = role === 'OPERATOR';
   function onCreated(poolId: string) {
     setCreatedId(poolId);
+    setHighlighted(false);
     pools.reload();
+  }
+
+  /** Brings the new pool's card into view and focus, and marks it until the focus moves on. */
+  function onViewCreated() {
+    const card = document.getElementById(createdPoolElementId);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.focus({ preventScroll: true });
+    setHighlighted(true);
   }
 
   const changePause = useAction(async ({ poolId, paused }: PoolSummary) => {
@@ -48,8 +61,22 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
           {pools.data.map((pool) => {
             const action = pool.paused ? 'Resume' : 'Pause';
             return (
-              <Card role="group" aria-label={pool.name} className="pool-catalogue-card" key={pool.poolId}>
-                <h2 id={pool === created ? 'created-pool' : undefined}>{pool.name}</h2>
+              <Card
+                role="group"
+                aria-label={pool.name}
+                className={
+                  pool === created && highlighted ? 'pool-catalogue-card pool-card-highlighted' : 'pool-catalogue-card'
+                }
+                key={pool.poolId}
+                {...(pool === created && {
+                  id: createdPoolElementId,
+                  tabIndex: -1,
+                  onBlur: () => {
+                    setHighlighted(false);
+                  },
+                })}
+              >
+                <h2>{pool.name}</h2>
                 <p className="break-words text-sm text-muted-foreground">{formatPoolSpotPrice(pool, pools.error)}</p>
                 <p className="text-sm text-muted-foreground">
                   {pools.error ? 'Status unavailable' : pool.paused ? operatorPoolPausedLabel : poolRunningLabel}
@@ -75,9 +102,9 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
       {created && (
         <p role="status">
           Pool created.{' '}
-          <a className="underline" href="#created-pool">
+          <Button variant="link" type="button" className="h-auto p-0" onClick={onViewCreated}>
             View {created.name}
-          </a>
+          </Button>
         </p>
       )}
       {operator ? (

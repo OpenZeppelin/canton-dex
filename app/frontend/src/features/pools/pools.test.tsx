@@ -2165,8 +2165,13 @@ describe('pool proposals', () => {
     expect(acceptPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
     expect(screen.queryByText(/Pool created/)).toBeNull();
     catalogue.resolve([pool]);
-    const link = await screen.findByRole('link', { name: 'View dCBTC/deXAU' });
-    expect(link.getAttribute('href')).toBe('#' + screen.getByRole('heading', { name: pool.name }).id);
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    await clickButton('View dCBTC/deXAU');
+    const card = screen.getByRole('group', { name: pool.name });
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(card);
+    expect(card.className).toContain('pool-card-highlighted');
   });
 
   it('keeps the review open while a refresh fails', async () => {
