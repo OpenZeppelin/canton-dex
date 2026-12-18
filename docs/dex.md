@@ -112,10 +112,12 @@ operator's API rather than read on-ledger.
 
 **No in-place mutation.** State changes by archive-and-recreate, therefore changing `contractId`s. Two things follow. First, the pool
 needs an identity that survives each recreate: the design keeps one
-long-lived `Pool` contract as the anchor and moves the figures that change
-(reserves, LP supply, the reserve holdings) into a separate `PoolState`
-contract, so the `Pool` contract id is stable and every allocation and every
-choice names it. Pools are addressed by contract id in every choice, never
+long-lived `Pool` contract as the anchor and moves what changes into two
+other contracts. `PoolConfig` holds what `dvv` may change: the fee, the
+registries' factories and the current operator. `PoolState` holds the figures
+every batch changes: reserves, LP supply and the reserve holdings. The `Pool`
+contract id is therefore stable and every allocation and every choice names
+it. Pools are addressed by contract id in every choice, never
 resolved by contract key, so the pool a batch targets is explicit in the
 transaction. Keys are not unique on Canton, so uniqueness - one `Pool` per
 instrument pair, in either order of the two instruments - is an obligation
@@ -163,8 +165,11 @@ The design assigns each role a deliberate position on each axis
 ([trust topology](#decentralization-and-trust-topology)).
 
 **New versus existing components.** The venue adds one organization - the
-venue operator - and three components: the `Pool`, the delegation contracts,
-and the LP-token registry; its `dvv` hosting consortium can be assembled from
+venue operator - and one Daml package ([section 4](#4-contracts)): the pool
+contracts, the factory that creates them, the delegation that carries `dvv`'s
+authority to the operator, and the traders' access grants. The LP token needs
+no code of its own: it is an instrument `dvv` issues in a CIP-0112 registry
+it administers. The `dvv` hosting consortium can be assembled from
 the operator and existing covalidation offerings
 ([trust topology](#decentralization-and-trust-topology)). Everything else
 already exists. Each traded asset is administered by its issuer's own
@@ -172,11 +177,6 @@ already exists. Each traded asset is administered by its issuer's own
 asset's holdings, allocations, and settlement factory; the design assumes
 every traded registry implements the CIP-0112 Token Standard V2 interfaces,
 and base and quote generally have different registrars.
-
-*A note on contract keys*: they require the 3.5.1+ toolchain, and the design
-does not depend on them. The reference implementation addresses the `Pool`
-by contract id; a key, if one is ever added, serves only as an off-ledger
-index for the backend.
 
 ## 2. Architecture Overview
 
@@ -242,7 +242,7 @@ validated**, and **who submits transactions in its name**. The following table a
 
 | Party | Hosting and validation | Who submits in its name |
 |---|---|---|
-| `dvv` | multi-hosted on several participant nodes, confirmation threshold above 1; optionally also hosted on an auditor's node, with observation permission or confirming | submits `Pool` parameter and configuration changes, as externally signed, consortium-approved transactions (pool creation, `feeBps`, delegation grant and revocation); for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4.2](#42-component-venue-operator-delegation)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
+| `dvv` | multi-hosted on several participant nodes, confirmation threshold above 1; optionally also hosted on an auditor's node, with observation permission or confirming | submits `Pool` parameter and configuration changes, as externally signed, consortium-approved transactions (pool creation, `feeBps`, delegation grant and revocation); for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4](#4-contracts)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
 | `vo` | single-organization backend on its own participant, threshold 1 | submits its own commands: the delegation exercises for swaps, provision, and removal |
 | `INSTRUMENT_REGISTRAR`s | external organizations, vetted by the listing policy | submit their own registry operations, never venue flows |
 | Trader / LP | their own participant node or locally hosted, their own keys | submit allocations from their wallet (CIP-0103) |
@@ -251,7 +251,7 @@ The **`dvv` party** is decentralized also because **cross-registry atomicity
 is executor trust**: an executor could settle one registry's batch without
 the other, or settle through the factory directly. Multi-hosting removes
 that key - the delegation choices
-([section 4.2](#42-component-venue-operator-delegation)) are the only path to
+([section 4](#4-contracts)) are the only path to
 the executor authority. Whoever holds the `dvv` party's external signing keys
 is not bound by the pool choices, so "the only path" holds under the
 assumption that the consortium confines those keys to consortium-approved
@@ -611,7 +611,7 @@ Assumptions:
   trader withdraws them after `settlementDeadline`. The resubmitted
   `Pool_Swap` records the exclusion on the batch itself: its choice metadata
   (`meta`, key `dex.reference.openzeppelin.com/excluded-no-confirmation`,
-  [section 4.1](#41-component-pool-state-and-configuration)) lists the
+  [section 4](#4-contracts)) lists the
   settlement ids of the excluded requests, so an auditor can tell why
   pending allocations are missing from it. If no swap remains to resubmit, the next batch on that pool
   carries the report. The report is the operator's assertion; the auditor
@@ -904,7 +904,7 @@ Deployment order:
    integration (KYC/KYB connections, the check policy), and
    optionally the auditor's checker replaying from its own node.
 4. The `dvv` party signs the operator's delegation contracts
-   ([section 4.2](#42-component-venue-operator-delegation)).
+   ([section 4](#4-contracts)).
 5. Pool creation as a `dvv` consortium-approved transaction (the `dvv` party
    is the sole `Pool` signatory), whose acceptance settles the seed in the same transaction
    ([section 5.1](#51-security-invariants) reserve integrity).
@@ -1010,143 +1010,25 @@ changed through governed choices rather than code changes.
 
 ---
 
-## 4. Sample Component Structure
+## 4. Contracts
 
-These snippets show the **shape** of each component - types, signatories,
-keys, and choice declarations - with choice bodies summarized in comments
-rather than implemented. They are **design sketches**, not yet implemented in any 
-end-to-end Daml Script.
+The venue's Daml package has nine templates. `dvv` signs every one of them
+except `PoolProposal`, which the operator signs.
 
-### 4.1 Component: Pool State and Configuration
+| Templates | What they are |
+|---|---|
+| `PoolFactory`, `PoolProposal` | Pool creation: the operator proposes a pool with its seed and `dvv` accepts it |
+| `Pool`, `PoolConfig`, `PoolState` | A pool: its fixed identity; its fee, registry factories and current operator; its reserves, LP supply and reserve holdings |
+| `PoolAccess` | One trader's grant for one pool, and the trader's entry point for swap, deposit and withdrawal requests |
+| `VenueDelegation` | `dvv`'s standing authority to the current operator, and the operator's only entry point for grants, settlement and early cancel |
+| `SwapReceipt`, `LiquidityReceipt` | The record of one settled request, or of the seed |
 
-The `Pool` holds the constant-product AMM state; `PoolAssetState` factors out
-the per-asset half (instrument, reserve holding, reserves).
-
-- **Stable identity.** The `Pool` is a long-lived anchor addressed by
-  contract id in every choice; the figures that change live in a separate
-  `PoolState`, replaced once per batch. No contract key is relied on, since
-  keys are not unique; the sketch below keeps the per-asset state inline for
-  brevity.
-- **Single entry point.** `Pool_Swap` - nonconsuming on the `Pool`,
-  consuming the `PoolState`, controlled by `dvv` - executes a **batch of
-  swaps** in arrival order: each fills on the reserves the previous one left,
-  and the state is replaced once with the net update.
-- **Trader bounds.** Each trader locks only their input; the operator
-  attaches `Δout`, and the choice checks it at settlement on live reserves:
-  at least the signed `minOut` and never beyond the curve
-  ([the AMM math](#the-amm-math)). Input amounts come from the allocations,
-  never from the operator; the settlement factories come from the pool's
-  configuration, set by `dvv`, never from the batch. Each swap names the
-  trader's pool-access grant, re-checked at settlement.
-- **Skipped and excluded swaps.** A swap that fails any of its own checks -
-  `minOut`, the curve bound, deadline, grant, terms - is skipped and listed
-  in the choice result while the rest of the batch settles; only pool-level
-  checks or errors the choice cannot intercept fail the batch. `meta`
-  carries, under documented keys, the allocations the operator left out of
-  this batch and why, so an auditor can account for every pending allocation
-  ([execution model](#execution-model)).
-
-```daml
-module OpenZeppelin.Experimental.Dex.Amm where
-
-import Splice.Api.Token.HoldingV2 (Holding, InstrumentId)
-import Splice.Api.Token.AllocationV2
-import Splice.Api.Token.MetadataV1 (Metadata)
-
-data PoolAssetState = PoolAssetState with
-    instrumentId : InstrumentId
-    holdingCid : ContractId Holding   -- single consolidated reserve holding, owned by dvv
-    reserves : Decimal
-
-data SwapSpec = SwapSpec with
-    inputAllocationCid : ContractId Allocation
-    receiptAllocationCid : ContractId Allocation
-    accessCid : ContractId PoolAccess   -- the trader's grant, re-checked at settlement
-    baseToQuote : Bool
-    amountOut : Decimal   -- attached by the operator; checked against minOut and the curve, not recomputed
-    -- no input amount: amountIn is read from the input allocation's funding
-
-template Pool
-  with
-    dvv : Party
-    vo : Party
-    baseState : PoolAssetState
-    quoteState : PoolAssetState
-    feeBps : Decimal
-    lpTokenSupply : Decimal
-  where
-    signatory dvv
-    observer vo
-    -- addressed by contract id in every choice; no key is relied on
-
-    -- Body (omitted): verify the reserve holdings back the reserves; walk the
-    -- batch in arrival order, checking each swap's grant, terms, deadline and
-    -- attached amountOut (>= minOut, within the fee-exclusive curve bound) on
-    -- the reserves left by the previous swap, and skipping any swap that fails
-    -- its own checks; allocate the pool's leg under the dvv authority (it owns
-    -- the reserve holdings) through the factories fixed in the pool's
-    -- configuration; settle each swap's pair with one
-    -- SettlementFactory_SettleBatch per registry, no next-iteration funding;
-    -- verify the backing again; replace the state with the net reserves;
-    -- record a receipt per settled swap.
-    nonconsuming choice Pool_Swap : SwapBatchResult   -- new state, receipts, skipped swaps with reasons
-      with
-        swaps : [SwapSpec]   -- each carries its own SettlementInfo on its allocations
-        stateCid : ContractId PoolState
-        venueOperator : Party   -- supplied by the delegation from its own field
-        meta : Metadata   -- exclusion report and other batch annotations, documented keys
-      controller dvv, venueOperator   -- reachable only through the delegation, where dvv's authority is present
-
-    -- Pool_Provision
-    -- Pool_Removal
-```
-
-The declarations follow the vendored Splice V2 API shapes.
-
-### 4.2 Component: Venue Operator Delegation
-
-The `dvv` party's authority is reachable only through choices on contracts it
-signs ([trust topology](#decentralization-and-trust-topology)). The delegation
-contract is that surface: `dvv` signs it, `vo` controls
-its choices, and exercising one carries the `dvv` authority into the inner
-exercise, satisfying `Pool_Swap`'s controller. The operator also uses the delegation to grant and revoke pool access. The choices here are the
-venue's **only permitted call patterns**: the operator picks when and with what
-arguments, and can reach nothing else. Replacing a lost operator is a new
-delegation; revocation is a `dvv` choice
-([section 5.4](#54-failure-modes-and-recovery)). No participant submits as
-`dvv` for venue flows: the operator's node hosts `dvv` with confirmation
-permission at most, so a batch carries `dvv`'s authority solely through
-this contract and `dvv` never signs a batch. The inner `Pool` choices name
-the operator as a choice-argument controller beside `dvv`, supplied by the
-delegation from its own field, so they are reachable only from here.
-
-```daml
--- Nonconsuming: one delegation serves every batch until revoked.
-template VenueDelegation
-  with
-    dvv : Party
-    vo : Party
-  where
-    signatory dvv
-    observer vo
-
-    -- Body (omitted): exercise poolCid swapArgs with venueOperator = vo,
-    -- settling the whole batch of swaps in one call; the pool is named by
-    -- contract id, never by key.
-    nonconsuming choice VenueDelegation_Swap : SwapBatchResult
-      with
-        poolCid : ContractId Pool
-        swapArgs : Pool_Swap
-      controller vo
-
-    -- Provision and removal delegations follow the same shape; the LP's
-    -- authority rides its allocations, so no extra controller is needed.
-    -- VenueDelegation_Cancel: early return of one request's allocations
-    -- (Allocation_Cancel with a reason code in the choice metadata).
-
-    choice VenueDelegation_Revoke : ()
-      controller dvv
-```
+The `Pool`'s settle and cancel choices need `dvv` and the operator together,
+so the operator reaches them only through `VenueDelegation`, which carries
+`dvv`'s authority. The contracts README lists
+[every template and choice](../app/contracts/README.md#what-it-provides) and
+[who controls each and what it replaces](../app/contracts/README.md#authority-and-lifecycle);
+the [contract flows](contracts/flows/) walk through each choice.
 
 ---
 
