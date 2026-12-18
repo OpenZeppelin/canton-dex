@@ -64,9 +64,8 @@ Update the pair when the registry replaces the factory.
   trader and the terms; those cids are the only ones a cancel may cite.
 - The minimums ride on the receipt allocations as canonical decimal text under `minOutKey`,
   `minLpOutKey`, `minBaseOutKey` and `minQuoteOutKey`; wallets render these keys before the
-  trader signs. Other keys, such as the quote hash under
-  `dex.reference.openzeppelin.com/quote-hash`, ride through untouched: settlement compares the
-  keys it requires and ignores the rest.
+  trader signs. Other keys ride through untouched: settlement compares the keys it requires and
+  ignores the rest.
 - Each request choice takes one holding per asset; consolidation is the wallet's.
 - Deadlines are minutes. The request choice fails at or past the deadline; settlement skips the
   request as `Expired` at or past it. Keep the margin above the ledger-time tolerance plus the

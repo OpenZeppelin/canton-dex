@@ -360,230 +360,75 @@ on the booked reserves is **non-decreasing**, with the fee as margin:
 ```
 
 The fee-exclusive form `(reserveIn + amountInWithFee) · (reserveOut − Δout) ≥ reserveIn · reserveOut`
-holds as well, exactly because `Δout` is floored, and it is the form the
-pool asserts on the output the operator attaches: it is tight, so the
-curve's floored output passes and any larger output fails, which is what
-keeps the fee with the providers. The LP-token supply is
+holds as well, exactly because `Δout` is floored, and it is the bound the
+pool enforces on the output the operator attaches: the pool compares that
+output with the curve's floored output, the largest value that satisfies the
+bound, so any larger output fails, which is what keeps the fee with the
+providers. The pool accepts a smaller output down to the trader's `minOut`;
+the backend attaches the curve's output. The LP-token supply is
 unchanged by swaps, so reserves per LP share never decrease across any
 sequence of swaps, provisions and removals.
 
 ![One swap on the constant-product curve: the tangent at the pre-swap reserves is the spot price, the chord to the post-swap reserves is the effective price, and the retained fee leaves the post-swap point above the curve](images/dex-constant-product-curve.svg)
 
-**DAML implementation of the swap legs**: The trader will lock exactly
-(`amountIn`, input instrument) in an **iterated allocation**
-([CIP-0112 iterated settlement](https://github.com/canton-foundation/cips/blob/6f37c896a5a76ec3bc1aa67bc045623ae5df41e5/cip-0112/cip-0112.md#436-committed-allocations-and-iterated-settlement))
-carrying their signed `minOut` in its metadata (under a documented key such as
-`dex.reference.openzeppelin.com/min-out-amount`) and the hash of the quote the
-venue served ([wallet integration](#wallet-integration-requirements)), and will pre-approve the output
-with an unfunded iterated allocation at the output registry. The settlement
-choice reads `amountIn` from the allocation's funding - the operator supplies
-no input amount - and attaches a sender leg for the full locked amount. The
-operator computes `Δout` off-ledger from the curve and attaches it as the
-receiver leg (`extraTransferLegSides`); the choice does not recompute it
-but checks it on live reserves: `Δout` must be positive, at least the
-trader's `minOut`, and within the fee-exclusive constant-product bound
-above, which caps it at the curve's output so the operator can give away
-neither the fee nor the reserves. Both allocations settle with no
-next-iteration funding, so a swap never fills partially and never leaves
-proceeds locked. A swap that fails any of its own checks - its `minOut`,
-the curve bound, its deadline, its grant, its terms - is **skipped**: the
-choice settles nothing for it, reports it in its result, and the batch
-continues; the backend returns a swap skipped for a transient cause to the
-head of its queue and cancels one skipped for a non-transient cause
-(`Allocation_Cancel`, with a reason code in the choice metadata,
-[D1 screening](#d1-compliance-through-off-ledger-screening)); a transient
-cause is cancelled only after a configured number of failed attempts. The
-quote hash in the metadata is carried for attribution; the choice does not
-check it, and compares metadata only on the documented `minOut` key. A stale quote therefore fills at the live price or waits,
-never below the signed `minOut`, since the executor authority is reachable
-only through the pool's settlement choices
-([trust topology](#decentralization-and-trust-topology)). `minOut` is the
-trader's own bound, derived from a slippage tolerance the trader chooses;
-the venue applies no slippage threshold of its own. Traded registries must
-implement iterated allocations and support allocating and settling in one
-transaction, part of the instrument listing policy
-([section 5.3](#53-threat-model)).
-
-### Data and State Flow
-
-The diagrams below decompose the design around the shared `Atomic settlement` hub:
-
-- **A** is the off-ledger compliance and identity gate in front of it.
-- **B** is a liquidity provision funding the pool.
-- **C** is the operator-driven swap: the control chain through the `Pool`, its `PoolState` and the holdings it moves.
-
-**A. Compliance and identity, off-ledger.** Identity will be established at
-onboarding against the operator's KYC/KYB systems; every quote and settlement
-submission will pass operator-defined checks. The ledger will see
-only submissions that cleared the gate.
-
-```mermaid
-flowchart TD
-    Trader([Trader])
-    Backend["Venue backend"]
-    Kyb[("KYC/KYB system<br/>off-ledger")]
-    Checks[("Custom checks<br/>off-ledger")]
-    Settle{{Atomic settlement}}
-
-    Trader -->|"onboard (KYC)"| Backend
-    Backend -->|"verify identity"| Kyb
-    Backend -->|"check each settlement"| Checks
-    Backend ==>|"submit only if cleared"| Settle
-```
-
-**B. Liquidity provision (LP minting).** The provider will commit both
-instruments into the pool's reserves (holdings owned by `dvv`), and the venue operator will drive
-`Pool_SettleDeposits` through its delegation, scheduled through the same batch
-pipeline as swaps since it consumes the same `Pool`
-([section 5.5](#55-throughput-and-contention)). The LP-token mint is itself a transfer
-leg from the special `cip-112/mint` account, authorized by the `dvv` party
-as that registry's admin and settled in the same transaction: if the settlement
-does not happen, no LP tokens will be minted. The authorization is implicit -
-`dvv` signs the `Pool`, so `Pool_SettleDeposits` already carries its
-authority, and no separate mint signature or approval step exists.
-
-```mermaid
-flowchart LR
-    LP([Liquidity Provider])
-    Compliance(["Compliance (see A)"])
-    Operator([Venue Operator])
-    Governance([dvv party])
-    Settle{{Atomic settlement}}
-    PoolAcct[("dvv reserve holdings<br/>one per asset")]
-    Mint[("cip-112/mint account")]
-    LPtok["LP-token holding"]
-
-    Compliance -.->|"gates submission"| Operator
-    Operator ==>|"drives provision (delegation)"| Settle
-    LP -->|"commit Δbase + Δquote + receipt allocation"| Settle
-    Governance -.->|"mint authority, implicit"| Settle
-    Mint -->|"mint leg (same tx)"| Settle
-    Settle -->|"credit Δbase + Δquote"| PoolAcct
-    Settle ==>|"no settlement, no mint"| LPtok
-    LPtok -->|"to provider"| LP
-```
-
-**C. Swap.** Compliance (from A) will gate the operator's submission. The venue
-operator will exercise `Pool_SettleSwaps` through its delegation on the
-`Pool`; the choice will re-derive the curve, enforce each trader's
-signed `minOut`, settle one `SettleBatch` per registry - swapping the trader's
-and the pool's legs in one transaction - and replace the `PoolState`
-with the net reserve update.
-
-```mermaid
-flowchart TD
-    Compliance(["Compliance (see A)"])
-    Operator([Venue Operator])
-    Pool[["Pool"]]
-    Settle{{Atomic settlement}}
-    Trader([Trader])
-    PoolAcct[("dvv reserve holdings<br/>one per asset")]
-
-    Compliance -.->|"gates submission"| Operator
-    Operator ==>|"Pool_SettleSwaps (delegation)"| Pool
-    Pool ==>|"SettleBatch per registry"| Settle
-    Settle -.->|"replace PoolState"| Pool
-    Trader -->|"commit Δin A"| Settle
-    Settle -->|"credit Δout B"| Trader
-    PoolAcct -->|"commit Δout B"| Settle
-    Settle -->|"credit Δin A"| PoolAcct
-```
-
 ### The Settlement Flow: Step by Step
 
-The execution of a swap is the primary critical path. The flow will guarantee
-that funds are never locked without a resolution path and that execution is
-atomic.
+A swap, a deposit and a withdrawal follow the same three steps. The swap is
+described here; the
+[contracts README](../app/contracts/README.md#requests) tabulates what each
+request kind signs and locks.
 
-The flow demonstrates per-authorizer allocation requests and atomic
-co-settlement via
-`SettlementFactory_SettleBatch`. Each registry implements both the
-`AllocationFactory` and `SettlementFactory` interfaces for its own asset, and
-base and quote live at different registries. The privacy boundary: the trader
-will see their allocation and receipt, not the backend pool routing.
+![Life of a swap, deposit or withdrawal request](contracts/images/request-lifecycle.svg)
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Trader
-    participant VenueUI as Venue UI
-    participant Wallet
-    participant RegA as Registry A (base)
-    participant RegB as Registry B (quote)
-    participant VenueOperator
-    participant PoolAcct as dvv reserve holdings
-    participant PoolContract as Pool State
+1. **Quote, off-ledger.** The venue UI asks the backend for the pool's
+   current state. The backend answers only for a trader that holds an access
+   grant for the pool ([D3](#d3-know-your-customer)): the reserves, the fee
+   and the current `PoolState` as a disclosed contract. The UI computes the
+   output for the trader's amount and, from a slippage tolerance the trader
+   chooses, `minOut`, and shows both in token units before signing. Nothing
+   is created on-ledger for a quote.
+2. **Request, the trader's transaction.** The trader signs one transaction
+   that exercises `PoolAccess_RequestSwap` on its grant. The choice checks
+   the grant and the terms and creates two allocations, both committed until
+   the trader's `settlementDeadline` and both naming `dvv` as executor. At
+   the input registry it locks a fixed leg of exactly `amountIn` to the
+   pool's account. At the output registry it creates a receipt-only
+   allocation carrying `minOut` in its metadata (key
+   `dex.reference.openzeppelin.com/min-out-amount`). Their shared settlement
+   id encodes the signed terms, so no term can change afterwards.
+3. **Settlement, the operator's transaction.** `vo` exercises
+   `Pool_SettleSwaps` through its delegation over a **batch of pending
+   swaps**, attaching to each the output it computed off-ledger from the
+   curve. The choice walks the batch in arrival order, each swap on the
+   reserves the previous one left. It checks the grant, the terms, the
+   deadline and the allocations, and it accepts the attached output only if
+   it is positive, at least `minOut` and at most the curve's output on the
+   live reserves ([the AMM math](#the-amm-math)). A swap that fails a check
+   of its own is skipped and reported in the result, and the batch continues
+   ([execution model](#execution-model)). For every other swap the pool
+   allocates its own legs from the recorded reserve holdings and settles the
+   trader's and the pool's allocations with one
+   `SettlementFactory_SettleBatch` per registry. Finally it replaces the
+   `PoolState` once with the net reserve update and creates a receipt per
+   settled swap, citing the state the batch consumed.
 
-    Note over Trader, VenueOperator: Quote - off-ledger, no Daml tx
-    Trader->>VenueUI: Initiate swap (Token A for Token B)
-    VenueUI->>VenueOperator: request pool state
-    VenueOperator-->>VenueUI: Pool reserves + settlement info
-    VenueUI->>VenueUI: compute legs + minOut client-side
-    VenueUI->>Wallet: prepare allocations (CIP-0103)
-    rect rgb(235, 245, 235)
-    Note over Wallet, RegB: Trader's allocations - one Daml tx
-    Wallet->>RegA: AllocationFactory_Allocate (locks A, minOut in metadata)
-    RegA-->>Wallet: iterated Allocation (send A)
-    Wallet->>RegB: AllocationFactory_Allocate (unfunded receipt for B)
-    RegB-->>Wallet: iterated Allocation (receive B)
-    end
-    rect rgb(240, 248, 255)
-    Note over VenueOperator, PoolContract: Private venue-operator execution - one Daml tx for the whole batch
-    VenueOperator->>PoolContract: Pool_SettleSwaps (batch of swaps)
-    PoolContract->>RegA: allocate pool leg + SettleBatch (A legs)
-    PoolContract->>RegB: allocate pool leg + SettleBatch (B legs, >= minOut)
-    RegA->>PoolAcct: credit Δin Token A
-    RegB->>Wallet: credit Δout Token B to trader
-    PoolContract->>PoolContract: Replace PoolState (net reserves), receipts
-    end
+Everything in step 3 commits in one Daml transaction: the reserve update and
+every settlement leg land together or not at all, so the published price and
+the assets delivered never diverge. A swap settles in full or not at all:
+both allocations settle with no next-iteration funding, so nothing fills
+partially and no proceeds stay locked. `minOut` is the trader's own bound;
+the venue applies no slippage threshold of its own, and a stale quote fills
+at the live price or waits, never below `minOut`.
 
-    RegA-->>Wallet: settlement events (EventLog)
-    RegB-->>Wallet: settlement events (EventLog)
-    Wallet-->>Trader: Swap confirmed
-```
+A request that does not settle ends in one of two ways: the operator returns
+it early with a reason code, or after `settlementDeadline` the trader
+withdraws the allocations at the registries without any venue contract
+([failure modes](#54-failure-modes-and-recovery)).
 
-1. **Intent and Quotation.** A trader will request a quote (swap Token A → Token B)
-   through the **venue UI**, which will later drive the trader's wallet over the
-   [CIP-0103](https://github.com/canton-foundation/cips/blob/6f37c896a5a76ec3bc1aa67bc045623ae5df41e5/cip-0103/cip-0103.md)
-   dApp API for the allocation signatures (step 2). The venue operator backend will check the trader against its
-   KYC/KYB systems and custom compliance checks
-   ([D1 screening](#d1-compliance-through-off-ledger-screening)) and serve,
-   **off-ledger**, the current reserves together with the current
-   `PoolState` as a disclosed contract, so the trader's participant can
-   verify the figures against a `dvv`-signed state, a quote signed by the
-   operator, and the settlement info naming `dvv` as executor - but no
-   amounts: the **UI computes the exact legs and, from a slippage tolerance
-   the trader chooses, `minOut` client-side**, showing `minOut` in token
-   units before signing, so the operator learns a trade's size only from
-   the committed allocation. Nothing will be created
-   on-ledger for a quote. The same screening will re-run before the settle
-   submission in step 3.
-2. **Trader Allocation.** Through the UI, the trader will sign and submit a
-   **single transaction** exercising `AllocationFactory_Allocate` at each
-   registry: at the input registry it will lock their Token A into an iterated
-   `Allocation` (send `Δin` Token A, `minOut` in its metadata), and at the
-   output registry it will create an unfunded iterated receipt allocation for
-   Token B - both designating `dvv` as the authorized executor.
-3. **Atomic Batch Settlement.** `vo` will exercise, through its
-   delegation, `Pool_SettleSwaps` over a **batch of pending swaps**, each with the
-   settlement id its own allocations carry and each with the `Δout` the
-   backend computed. The venue's choice will check each swap in arrival
-   order on the reserves left by the previous one - the attached `Δout`
-   against `minOut` and the curve, the deadline, the grant, the terms - and
-   skip any swap that fails its own checks (reporting it in the result for
-   the backend to re-queue or cancel), attach the actual legs to the
-   iterated allocations, allocate the pool's output leg from the recorded
-   reserve holding (the `dvv` party owns the reserve holdings and signs the
-   `Pool`, so no per-swap pool signature is needed), and settle each swap's
-   pair of allocations with one `SettlementFactory_SettleBatch` per
-   registry, all inside the one transaction. The
-   registries' own implementations then move the holdings, credit each
-   trader's output, and emit `EventLog` events; the choice finally replaces
-   the `PoolState` with the batch's net reserve update and records a receipt
-   per settled swap naming the state the batch started from. This will all commit in one
-   Daml transaction: the reserve update and every settlement leg will land
-   together or not at all, so the published price and the assets delivered
-   will never diverge.
+Traded registries must implement iterated allocations and support allocating
+and settling in one transaction, part of the instrument listing policy
+([section 5.3](#53-threat-model)). The [contract flows](contracts/flows/)
+walk through each flow choice by choice, with a diagram.
 
 ### Execution Model
 
@@ -884,12 +729,6 @@ A trader-facing wallet must support, per CIP-0112:
 - letting the trader set the slippage tolerance behind `minOut` (and the
   provider's share minimum and ratio band), and showing the resulting bound
   in token units next to the quoted output before signing;
-- carrying the hash of the operator-signed quote in the allocation metadata
-  (key `dex.reference.openzeppelin.com/quote-hash`: the hex SHA-256 of the
-  canonical quote, signed with the venue's published quote-signing key),
-  so the quote the trader acted on is bound to the request for attribution;
-  the pool does not check the hash, and an auditor, if any, compares it with
-  the pool state at that time allowing for batches settled in between;
 - exercising the unilateral withdraw once the deadline lapses;
 - accepting disclosed contracts (verifying served reserves against the
   current `PoolState`);
@@ -1075,8 +914,8 @@ states the design-level properties it enforces.
   - Per instrument, the reserves accounted for in the pool state equal the one `dvv`-owned holding the state records for that asset.
 - **Privacy (INV-7, INV-8, INV-61)**:
   - Traders hold no observer status on the pool's state; what the venue guarantees is that no venue contract or choice exposes reserves, or another trader's requests, legs, receipts or holdings, to a trader. The served reserves are verifiable: every quote comes with the current `PoolState` as a disclosed contract, and receipts name the state a request was priced on. What an instrument's registry reveals inside its own settlement, or publishes, is that registry's property, recorded per instrument by the listing policy.
-- **Auditability (INV-60, INV-62)**:
-  - Every committed swap is independently verifiable by an auditor, if the adopter appoints one, from its own node's projection: the attached output against the curve, the trader's signed `minOut` bound, and arrival-order batch composition against the ledger order of the allocations ([trust topology](#decentralization-and-trust-topology)). Every quote the operator serves is signed and its hash rides in the allocation for attribution; the pool does not check it, and an auditor comparing a quote with the pool state of that time allows for batches settled in between. The venue provides these means and no auditor: an adopter's auditor builds its own observability on them.
+- **Auditability (INV-60)**:
+  - Every committed swap is independently verifiable by an auditor, if the adopter appoints one, from its own node's projection: the attached output against the curve, the trader's signed `minOut` bound, and arrival-order batch composition against the ledger order of the allocations ([trust topology](#decentralization-and-trust-topology)). The venue provides these means and no auditor: an adopter's auditor builds its own observability on them.
   - Every exclusion from a batch is recorded on-ledger and verifiable by the auditor from its own projection: a request the choice skipped, in the choice result; a screening exclusion or a request that exhausted its retries, as an `Allocation_Cancel` carrying its reason code; a trader whose participant node did not confirm, as an entry in the resubmitted batch's exclusion report, with the allocation left unsettled until its owner withdraws it ([execution model](#execution-model)).
 - **Pool identity (INV-19, INV-29)**:
   - Every choice addresses the pool, its configuration and its state by contract id, so the target of a batch is explicit and auditable; one pool per instrument pair, in either order, and one pool per `poolId` are enforced by the backend and `dvv` tooling before a proposal is made or accepted; two pools with one `poolId` would share an LP instrument.
