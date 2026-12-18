@@ -17,6 +17,7 @@ import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import { isSameProposal, minDeadlineMs } from './helpers.js';
 import type { OperatorPools, OperatorPoolsResult, TraderPools } from './pools.js';
 import {
+  ensureProposalCommand,
   findOwnSeed,
   findSeedReservation,
   listOperatorProposals,
@@ -136,6 +137,26 @@ async function loadProposalTransaction(
   return history.result;
 }
 
+/** The command's transaction in the actor's history, if it committed. A history Canton cannot show answers 503. */
+async function findCommandTransaction(ledger: Ledger, actor: string, { commandId, beginOffset }: PoolProposalCommand) {
+  const history = await scanHistory(
+    ledger,
+    beginOffset,
+    () => ({ scope: 'parties', parties: [actor] }),
+    [],
+    (tx) => (tx.commandId === commandId ? tx : undefined),
+  ).catch((cause: unknown) => {
+    throw createPendingError(cause);
+  });
+  if (history.outcome === 'incomplete') throw createPendingError();
+  return history.outcome === 'found' ? history.result : undefined;
+}
+
+/**
+ * Funds the seed, then publishes the proposal. A retry with the same request ID resumes where the last call stopped:
+ * it finds each recorded command in the history, or submits it again under its command ID and deduplication offset,
+ * so Canton commits it at most once.
+ */
 export async function authorizePoolProposal(db: Db, caller: Caller, requestId: string, terms: PoolProposalTerms) {
   const id = requestId.toLowerCase();
   const { pools, seed } = await loadVenueLedger();
@@ -150,7 +171,7 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
         const funding = await seed.prepareSeed(id, terms);
         const command = await loadProposalCommand(operatorLedger);
         await saveSeedAuthorization(db, id, caller.account.id, terms, userId, command);
-        return { outcome: 'reserved', funding, command } as const;
+        return { outcome: 'reserved', funding, seedCommand: command } as const;
       } catch (error) {
         if (!(error instanceof HttpError) || error.status !== 409) throw error;
         previous = await findSeedReservation(db, id);
@@ -161,45 +182,72 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
     if (previous.ledger_user_id !== userId || !isSameProposal(previous.terms, terms))
       throw new HttpError(409, 'The request ID belongs to another proposal');
     if (previous.command_rejected) throw createRejection();
-    if (!previous.proposal_cid) throw createPendingError();
-    return { outcome: 'published' } as const;
+    if (previous.proposal_cid) return { outcome: 'published' } as const;
+    return { outcome: 'unpublished', row: previous } as const;
   }
-  const authorized = await reserveSeed();
-  if (authorized.outcome === 'published') return { requestId: id };
+  const reservation = await reserveSeed();
+  if (reservation.outcome === 'published') return { requestId: id };
 
-  async function submitCommands({ commandId, beginOffset }: PoolProposalCommand, commands: readonly Command[]) {
+  /** Only a first submission may record a rejection: a repeat cannot tell whether an earlier attempt committed. */
+  async function submitCommands(
+    command: PoolProposalCommand,
+    commands: readonly Command[],
+    submission: 'first' | 'repeat',
+  ) {
     if (isReviewClosed(Date.parse(terms.settlementDeadline))) {
-      await saveProposalProgress(db, id, { command_rejected: true });
+      if (submission === 'first') await saveProposalProgress(db, id, { command_rejected: true });
       throw new HttpError(409, 'The review window closed before submission');
     }
+    const { commandId, beginOffset } = command;
     const submitted = await operatorLedger
       .submit([terms.operator], [terms.dvv], commands, { commandId, deduplicationOffset: beginOffset })
       .catch(async (cause: unknown) => {
-        if (!toFirstSubmissionRejection(cause)) throw createPendingError(cause);
+        const rejection = submission === 'first' ? toFirstSubmissionRejection(cause) : toLedgerRejection(cause);
+        if (!rejection) throw createPendingError(cause);
         await saveProposalProgress(db, id, { command_rejected: true });
         throw createRejection(cause);
       });
-    return loadProposalTransaction(operatorLedger, terms.operator, { commandId, beginOffset }, submitted);
+    return loadProposalTransaction(operatorLedger, terms.operator, command, submitted);
   }
 
-  const funded = await submitCommands(authorized.command, authorized.funding);
-  const { baseAllocation, quoteAllocation, outcome } = seed.getSeedAllocations(funded, terms);
-  await saveProposalProgress(db, id, {
-    base_allocation_cid: baseAllocation,
-    quote_allocation_cid: quoteAllocation,
-    command_rejected: outcome === 'rejected',
-  });
-  if (outcome === 'rejected') throw new HttpError(409, 'The token registry rejected the seed');
-  if (outcome !== 'funded') throw createPendingError();
+  async function resumeCommand(command: PoolProposalCommand, loadCommands: () => Promise<readonly Command[]>) {
+    const committed = await findCommandTransaction(operatorLedger, terms.operator, command);
+    return committed ?? submitCommands(command, await loadCommands(), 'repeat');
+  }
 
-  const allocations = { baseAllocation, quoteAllocation };
-  await seed.verifySeedAllocations(id, terms, allocations);
+  const row = reservation.outcome === 'unpublished' ? reservation.row : undefined;
+  let allocations =
+    row?.base_allocation_cid && row.quote_allocation_cid
+      ? { baseAllocation: row.base_allocation_cid, quoteAllocation: row.quote_allocation_cid }
+      : undefined;
+  if (!allocations) {
+    const funded =
+      reservation.outcome === 'reserved'
+        ? await submitCommands(reservation.seedCommand, reservation.funding, 'first')
+        : await resumeCommand(reservation.row.seed_command, () => seed.prepareSeed(id, terms));
+    const { baseAllocation, quoteAllocation, outcome } = seed.getSeedAllocations(funded, terms);
+    await saveProposalProgress(db, id, {
+      base_allocation_cid: baseAllocation,
+      quote_allocation_cid: quoteAllocation,
+      command_rejected: outcome === 'rejected',
+    });
+    if (outcome === 'rejected') throw new HttpError(409, 'The token registry rejected the seed');
+    if (outcome !== 'funded') throw createPendingError();
+    allocations = { baseAllocation, quoteAllocation };
+  }
+
+  const funding = allocations;
+  await seed.verifySeedAllocations(id, terms, funding);
   // Funding checked the terms. Publication checks the deadline again, and the factory refuses a stale venue.
   await requireProposalOperator(db, caller, terms, true);
-  const proposal = await seed.prepareProposal(id, terms, allocations);
-  const proposalCommand = await loadProposalCommand(operatorLedger);
-  await saveProposalProgress(db, id, { proposal_command: JSON.stringify(proposalCommand) });
-  const proposed = await submitCommands(proposalCommand, [proposal]);
+  const loadProposalCommands = async () => [await seed.prepareProposal(id, terms, funding)];
+  const publication = row?.proposal_command
+    ? ({ outcome: 'recorded', command: row.proposal_command } as const)
+    : await ensureProposalCommand(db, id, await loadProposalCommand(operatorLedger));
+  const proposed =
+    publication.outcome === 'saved'
+      ? await submitCommands(publication.command, await loadProposalCommands(), 'first')
+      : await resumeCommand(publication.command, loadProposalCommands);
   const cid = await seed.findProposalCid(proposed, terms);
   if (!cid) throw createPendingError();
   await saveProposalProgress(db, id, { proposal_cid: cid, status: 'PENDING' });
