@@ -207,14 +207,14 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
   intermediate swaps or liquidity operations, or to move reserves or LP-token
   supply, the `dvv` authority will be reachable only through choices on contracts
   it signs ([trust topology](#decentralization-and-trust-topology)).
-- **Venue Operator (`vo`)** - the party that represents the off-ledger
+- **Venue Operator (`venueOperator`, `vo` for short)** - the party that represents the off-ledger
   backend: serves the `Pool` reserves for client-side quoting, runs the
   compliance gate, and decides when to
   execute which action. It acts through **delegation contracts** signed by
   `dvv`, whose choices it controls; those choices encode the only
   permitted call patterns (batch swapping, provisioning and withdrawing), so the operator
   times and orders actions but holds no venue authority of its own.
-- **Instrument Registrars (`INSTRUMENT_REGISTRAR`)** - the token-standard
+- **Instrument Registrars** (each instrument's `admin`) - the token-standard
   registries of the traded instruments.
 - **Trader** - an end-user authoring swap `Allocation`s from their wallet:
   only they can lock their input, and it stays in their own account until
@@ -244,7 +244,7 @@ validated**, and **who submits transactions in its name**. The following table a
 |---|---|---|
 | `dvv` | multi-hosted on several participant nodes, confirmation threshold above 1; optionally also hosted on an auditor's node, with observation permission or confirming | submits `Pool` parameter and configuration changes, as externally signed, consortium-approved transactions (pool creation, `feeBps`, delegation grant and revocation); for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4](#4-contracts)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
 | `vo` | single-organization backend on its own participant, threshold 1 | submits its own commands: the delegation exercises for swaps, provision, and removal |
-| `INSTRUMENT_REGISTRAR`s | external organizations, vetted by the listing policy | submit their own registry operations, never venue flows |
+| Instrument registrars | external organizations, vetted by the listing policy | submit their own registry operations, never venue flows |
 | Trader / LP | their own participant node or locally hosted, their own keys | submit allocations from their wallet (CIP-0103) |
 
 The **`dvv` party** is decentralized also because **cross-registry atomicity
@@ -283,7 +283,7 @@ applies no slippage threshold of its own - and each cancel carries a coarse reas
 (`extraArgs.meta`, key `dex.reference.openzeppelin.com/cancel-reason`), so an auditor needs no data feed
 beyond the ledger ([D1 screening](#d1-compliance-through-off-ledger-screening)).
 A swap dropped because its trader's participant node did not confirm cannot be
-cancelled, since the cancel needs that same node for confirmation; the resubmitted `Pool_Swap`
+cancelled, since the cancel needs that same node for confirmation; the resubmitted `Pool_SettleSwaps`
 instead names the timed-out allocations and the cause in its own choice
 metadata, which the auditor sees as a `dvv` stakeholder
 ([execution model](#execution-model)).
@@ -315,7 +315,7 @@ governed by super-validator vote. The residual assumptions per component:
 
 ### The AMM Math
 
-A pool's reserve ratio (`quoteState.reserves / baseState.reserves`) denotes the **marginal spot price** - the
+A pool's reserve ratio (`quoteReserve / baseReserve`) denotes the **marginal spot price** - the
 limiting price of an infinitesimally small trade. A concrete trade's effective
 price depends on its `Δin` (or target `Δout`) through the swap arithmetic and is
 always worse than the reserve ratio - the
@@ -425,14 +425,14 @@ flowchart TD
 ```
 
 **B. Liquidity provision (LP minting).** The provider will commit both
-instruments into the pool's reserves (holdings owned by `dvv`), and the venue operator will drive the
-provision choice through its delegation, scheduled through the same batch
+instruments into the pool's reserves (holdings owned by `dvv`), and the venue operator will drive
+`Pool_SettleDeposits` through its delegation, scheduled through the same batch
 pipeline as swaps since it consumes the same `Pool`
 ([section 5.5](#55-throughput-and-contention)). The LP-token mint is itself a transfer
 leg from the special `cip-112/mint` account, authorized by the `dvv` party
 as that registry's admin and settled in the same transaction: if the settlement
 does not happen, no LP tokens will be minted. The authorization is implicit -
-`dvv` signs the `Pool`, so the provision choice already carries its
+`dvv` signs the `Pool`, so `Pool_SettleDeposits` already carries its
 authority, and no separate mint signature or approval step exists.
 
 ```mermaid
@@ -457,7 +457,7 @@ flowchart LR
 ```
 
 **C. Swap.** Compliance (from A) will gate the operator's submission. The venue
-operator will exercise `Pool_Swap` through its delegation on the
+operator will exercise `Pool_SettleSwaps` through its delegation on the
 `Pool`; the choice will re-derive the curve, enforce each trader's
 signed `minOut`, settle one `SettleBatch` per registry - swapping the trader's
 and the pool's legs in one transaction - and replace the `PoolState`
@@ -473,7 +473,7 @@ flowchart TD
     PoolAcct[("dvv reserve holdings<br/>one per asset")]
 
     Compliance -.->|"gates submission"| Operator
-    Operator ==>|"Pool_Swap (delegation)"| Pool
+    Operator ==>|"Pool_SettleSwaps (delegation)"| Pool
     Pool ==>|"SettleBatch per registry"| Settle
     Settle -.->|"replace PoolState"| Pool
     Trader -->|"commit Δin A"| Settle
@@ -522,7 +522,7 @@ sequenceDiagram
     end
     rect rgb(240, 248, 255)
     Note over VenueOperator, PoolContract: Private venue-operator execution - one Daml tx for the whole batch
-    VenueOperator->>PoolContract: Pool_Swap (batch of swaps)
+    VenueOperator->>PoolContract: Pool_SettleSwaps (batch of swaps)
     PoolContract->>RegA: allocate pool leg + SettleBatch (A legs)
     PoolContract->>RegB: allocate pool leg + SettleBatch (B legs, >= minOut)
     RegA->>PoolAcct: credit Δin Token A
@@ -558,7 +558,7 @@ sequenceDiagram
    output registry it will create an unfunded iterated receipt allocation for
    Token B - both designating `dvv` as the authorized executor.
 3. **Atomic Batch Settlement.** `vo` will exercise, through its
-   delegation, `Pool_Swap` over a **batch of pending swaps**, each with the
+   delegation, `Pool_SettleSwaps` over a **batch of pending swaps**, each with the
    settlement id its own allocations carry and each with the `Δout` the
    backend computed. The venue's choice will check each swap in arrival
    order on the reserves left by the previous one - the attached `Δout`
@@ -581,7 +581,7 @@ sequenceDiagram
 ### Execution Model
 
 In an EVM AMM a swap is one synchronous RPC round-trip. In our Canton DEX, only the final
-settlement will be atomic: `Pool_Swap` will commit the curve check, both legs,
+settlement will be atomic: `Pool_SettleSwaps` will commit the curve check, both legs,
 and the reserve update in one Daml transaction.
 
 Every earlier step will be a separate asynchronous ledger command from a
@@ -594,7 +594,7 @@ Step-by-step execution of a swap:
 |---|---|---|---|
 | 1 | Quote request | trader (venue UI) | synchronous off-ledger RPC; nothing on-ledger |
 | 2 | Trader allocation (locks funds) | trader wallet | ledger command; trader online to sign |
-| 3 | `Pool_Swap` settle batch (many swaps; allocates the pool legs in the same transaction) | venue operator (`dvv` delegation) | one atomic Daml transaction for the whole batch of trades; final at the mediator verdict; preceded by the backend's off-ledger compliance checks |
+| 3 | `Pool_SettleSwaps` settle batch (many swaps; allocates the pool legs in the same transaction) | venue operator (`dvv` delegation) | one atomic Daml transaction for the whole batch of trades; final at the mediator verdict; preceded by the backend's off-ledger compliance checks |
 
 Assumptions:
 
@@ -609,7 +609,7 @@ Assumptions:
   cannot be cancelled: the trader signs their allocation, so
   `Allocation_Cancel` needs the same node to confirm. They stay live until the
   trader withdraws them after `settlementDeadline`. The resubmitted
-  `Pool_Swap` records the exclusion on the batch itself: its choice metadata
+  `Pool_SettleSwaps` records the exclusion on the batch itself: its choice metadata
   (`meta`, key `dex.reference.openzeppelin.com/excluded-no-confirmation`,
   [section 4](#4-contracts)) lists the
   settlement ids of the excluded requests, so an auditor can tell why
@@ -694,13 +694,13 @@ LP-token mint riding the same settlement as a normal transfer leg:
 1. **Deposit Allocation.** The LP will allocate its two deposits (`Δbase`,
    `Δquote`) into the pool's reserves (holdings owned by `dvv`), plus an unfunded receipt allocation at
    the LP-token registry authorizing receipt of the minted shares.
-2. **Provision and Mint.** `vo` will exercise the provision choice
+2. **Provision and Mint.** `vo` will exercise `Pool_SettleDeposits`
    through its delegation. One transaction will settle both deposits and the
    mint - a **transfer leg from the special `cip-112/mint` account** to the
    LP, authorized by `dvv` as that registry's admin on the send
    side and by the LP's receipt allocation on the receive side. The mint is a
    normal settlement leg: it emits an event and ensures exact-cover. The choice will compute the shares from the deposit it settles
-   (`min(Δbase / baseState.reserves, Δquote / quoteState.reserves) · totalSupply`)
+   (`min(Δbase / baseReserve, Δquote / quoteReserve) · lpTokenSupply`)
    and replace the `PoolState` with the increased reserves and
    supply. The seed never enters a batch: it settles inside the pool's
    acceptance, is the only provision that takes its amounts in full, and
@@ -710,7 +710,7 @@ LP-token mint riding the same settlement as a normal transfer leg:
 The provider signs bounds of its own, the counterpart of the trader's
 `minOut`: the maximum of each asset it is willing to deposit, a minimum
 number of shares, and a band for the pool's quote-per-base ratio at
-settlement. The provision choice takes only the ratio-matching amounts
+settlement. `Pool_SettleDeposits` takes only the ratio-matching amounts
 (rounded up, so the provider absorbs every rounding remainder) and the
 registry returns the rest in the same transaction; a provision whose ratio
 at settlement is outside the band or whose shares fall below the minimum is
@@ -719,10 +719,10 @@ protects a provider from being scheduled after a swap that moved the price,
 whether the move was honest drift or the operator's own trade.
 
 Removal will be the inverse. The LP will allocate its LP-token
-holding, and `vo` will exercise, through its delegation, the removal choice: in one transaction it
+holding, and `vo` will exercise, through its delegation, `Pool_SettleWithdrawals`: in one transaction it
 will settle the LP tokens as a burn leg **to the special `cip-112/burn` account**
 and the withdrawal
-of the proportional `(shares / totalSupply)` of each reserve from the
+of the proportional `(shares / lpTokenSupply)` of each reserve from the
 `dvv`-owned holdings back to the LP as transfer legs, replacing the `PoolState` with reduced reserves and
 supply. The provider signs minimum payouts per instrument, enforced the same
 way; payouts round down, so the pool keeps the remainder, and the seed's
@@ -740,7 +740,7 @@ Every flow, swaps included, will pass the same off-ledger compliance checks
 before the operator submits it.
 
 **Reserves vs. actual holdings - where the pool's value physically lives.** The
-`Pool`'s `baseState.reserves` / `quoteState.reserves` are `Decimal` *accounting* figures;
+`PoolState`'s `baseReserve` / `quoteReserve` are `Decimal` *accounting* figures;
 they are **not** the assets themselves. The real value will live in TSv2
 holdings **owned by the `dvv` party** (per asset) and every flow
 above will move holdings into or out of `dvv`'s ownership, in the same
@@ -817,7 +817,7 @@ Consequences:
 - **No compliance data on ledger.** Identity and check results live in the
   operator's off-ledger KYC/KYB and compliance systems. The only on-ledger
   traces are an enumerated reason code on a cancelled allocation and the
-  exclusion report on a `Pool_Swap` batch ([execution model](#execution-model)),
+  exclusion report on a `Pool_SettleSwaps` batch ([execution model](#execution-model)),
   both carrying no PII and no screening detail, so the right-to-erasure
   conflict does not arise, and no third party learns who was screened or why.
 - **The optional auditor sees what the `dvv` sees.** Observation-mode hosting of
@@ -945,9 +945,9 @@ the expected rejection of a v1 workflow facing populated v2 data.
 As a worked example, take a new rule requiring jurisdictional approval on
 every swap.
 
-Adding a new `Pool_SwapWithJurisdiction` choice is not enough: the old
-`Pool_Swap` stays callable, so the control would be optional. The v2 release
-therefore changes the body of `Pool_Swap` itself to require a jurisdictional
+Adding a new `Pool_SettleSwapsWithJurisdiction` choice is not enough: the old
+`Pool_SettleSwaps` stays callable, so the control would be optional. The v2 release
+therefore changes the body of `Pool_SettleSwaps` itself to require a jurisdictional
 approval, stored as a new `Optional` configuration field on the `Pool`.
 Existing pools read as `None` under v2 code, so the release
 must define what `None` means: here, "swaps disabled until configured",
@@ -958,7 +958,7 @@ DAR: while it stays vetted, a caller can pin the old package id and run the
 old choice body, so a deprecation marker is not an access control. But once
 a pool is recreated with the field set (a consuming configuration choice,
 under the pool signatory's authority), its data no longer downgrades to a
-v1 view, so the old `Pool_Swap` cannot execute against it. The rollout is
+v1 view, so the old `Pool_SettleSwaps` cannot execute against it. The rollout is
 therefore: vet the v2 DAR on every affected participant, halt swap intake, drain
 pending allocations (settle the ready ones, cancel or deadline-lapse the
 rest), recreate each pool with the field set, switch wallets and services to
@@ -1098,8 +1098,8 @@ failure path, in the style of the token standard's
 
 | Vector | Attack | Mitigation |
 |---|---|---|
-| Malicious venue operator state manipulation | Venue operator submits a settlement batch favoring their own holdings, bypassing the price curve or extracting excessive slippage. | `Pool_Swap` checks every attached output on live reserves against the fee-exclusive constant-product bound ([section 5.1](#51-security-invariants)) and binds every fill to the trader's signed input and `minOut`; an off-curve or below-minimum fill is skipped on-ledger and never settles. |
-| Executor partial settlement / `Pool_Swap` bypass | With allocations committed at two registries, a settlement-executor key settles the trader's input batch without the pool's output batch (taking the input), or exercises a settlement factory directly, skipping the curve and reserve update. | The executor authority is reachable only through `dvv`-signed delegation choices calling `Pool_Swap`, which settles both registries in one transaction ([trust topology](#decentralization-and-trust-topology)). A compromised backend can delay or reorder, never partially settle. |
+| Malicious venue operator state manipulation | Venue operator submits a settlement batch favoring their own holdings, bypassing the price curve or extracting excessive slippage. | `Pool_SettleSwaps` checks every attached output on live reserves against the fee-exclusive constant-product bound ([section 5.1](#51-security-invariants)) and binds every fill to the trader's signed input and `minOut`; an off-curve or below-minimum fill is skipped on-ledger and never settles. |
+| Executor partial settlement / `Pool_SettleSwaps` bypass | With allocations committed at two registries, a settlement-executor key settles the trader's input batch without the pool's output batch (taking the input), or exercises a settlement factory directly, skipping the curve and reserve update. | The executor authority is reachable only through `dvv`-signed delegation choices calling `Pool_SettleSwaps`, which settles both registries in one transaction ([trust topology](#decentralization-and-trust-topology)). A compromised backend can delay or reorder, never partially settle. |
 | Compliance evasion | A non-compliant or unverified party attempts to trade, or a settlement is submitted that was never checked. | The backend screens every party and settlement before submission and logs each decision ([D1 screening](#d1-compliance-through-off-ledger-screening)). Residual: enforcement is operational, not ledger-enforced; mitigated by the on-ledger cancel reason codes and the auditor. |
 | Failed SCU rollout | A poorly executed upgrade makes a live `Pool` or pending allocation unusable, or a client selects an unintended package version. | Releases preserve the SCU-compatible surface, define `None` semantics, and test v1 state under the v2 workflow; breaking changes use an explicit migration ([SCU process](#smart-contract-upgrade-process)). |
 | Malicious venue package upgrade | An SCU release deploys choices that abuse the `dvv` party's authority (new delegation shapes, an altered curve). | Upgrades bind at the vetting layer: the `dvv` party's hosting nodes vet only third-party-audited venue DARs, and an upgrade takes effect only once their confirmation threshold accepts it ([SCU process](#smart-contract-upgrade-process)). |
@@ -1179,7 +1179,7 @@ Against an EVM AMM the design also has structural throughput advantages: with no
 public mempool and no global state tree, (a) independent pools settle in parallel,
 (b) there is no public-mempool MEV/front-running tax on the critical path, and (c)
 several allocations can ride one `SettlementFactory_SettleBatch` (they must share one `SettlementInfo`; otherwise batching needs chained `SettleBatch` calls), and
-`Pool_Swap` batches many swaps into a single net reserve update, amortizing a
+`Pool_SettleSwaps` batches many swaps into a single net reserve update, amortizing a
 confirmation round-trip and one `Pool` archive-and-recreate over many fills.
 
 ---
@@ -1266,7 +1266,7 @@ Applying the earn rule to the swap's transactions
 | Transaction | Who pays traffic | Confirms, so earns (if featured) |
 | --- | --- | --- |
 | Trader allocation | trader | instrument registry admin (signs the holding and allocation); the venue only observes and earns nothing |
-| Settle | venue | `dvv` party (signs the `Pool`, confirms `Pool_Swap`); a featured registry splits the envelopes it also confirms |
+| Settle | venue | `dvv` party (signs the `Pool`, confirms `Pool_SettleSwaps`); a featured registry splits the envelopes it also confirms |
 
 The settle, being the heaviest of them ([section 6.1](#61-traffic-costs)),
 debits the venue the most credit. Important to note, the venue's own traffic purchases also mint `ValidatorRewardCoupon`s to its validator operator, a further rebate on the traffic bill.
