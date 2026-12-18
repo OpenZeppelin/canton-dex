@@ -3,18 +3,26 @@ import {
   decimalToUnits,
   EMPTY_EXTRA_ARGS,
   isAtLeastMinimum,
-  isPositiveDecimal,
   SwapTerms,
   toSwapSettlementId,
+  unitsToDecimal,
   type CancelReason,
+  type SwapPricingPool,
   type SwapRequest,
 } from '@canton-dex/shared';
 import { Value } from '@sinclair/typebox/value';
-import { parseDecimal, requireList, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
+import {
+  ledgerTimeToleranceMs,
+  parseDecimal,
+  requireList,
+  requireObject,
+  requireText,
+  toDisclosedContract,
+} from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
-import { createExerciseCommand, getChoiceExercises, type Transaction } from '../canton/ledger.js';
-import type { SwapSettlementResult } from '../platform/database.js';
-import { createSettlementDryRun } from '../settlements/dry-run.js';
+import { HTTP_DEADLINE_MS, createExerciseCommand, getChoiceExercises, type Transaction } from '../canton/ledger.js';
+import type { ClosedSwapAttempt, SwapSettlementResult } from '../platform/database.js';
+import { createSettlementDryRun, type DryRunOutcome } from '../settlements/dry-run.js';
 import {
   createRejectionLookupError,
   type SettlementAttempt,
@@ -41,9 +49,10 @@ export type SwapSettlementRequest = Pick<
 > & { cancelReason: CancelReason | null };
 type Attempt = SettlementAttempt<SwapSettlementRequest>;
 
-export function requireSettlementSwap({ requests }: Attempt): SwapSettlementRequest {
-  const [request, duplicate] = requests;
-  if (!request || duplicate) throw new Error('Expected one request in the swap settlement attempt');
+function requireSettlementSwap({ requests }: Attempt): SwapSettlementRequest {
+  const [request] = requests;
+  if (!request || (requests.length > 1 && requests.some(({ cancelReason }) => cancelReason)))
+    throw new Error('Expected swaps to settle or one swap to cancel');
   return request;
 }
 
@@ -52,56 +61,62 @@ export async function loadSwapSettlementState(poolId: string, operator: string) 
   return { stateCid: poolState.contractId, configCid: configuration.contractId };
 }
 
-function getSwapAmountOut(terms: SwapTerms, { poolContract, poolState, configuration }: SettlementPool) {
-  const price = calculateSwapOutput(
-    { direction: terms.direction, amountIn: terms.amountIn },
-    {
-      baseReserve: parseDecimal(poolState.value.baseReserve),
-      quoteReserve: parseDecimal(poolState.value.quoteReserve),
-      baseDecimals: parseTokenDecimals(poolContract.value.baseToken),
-      quoteDecimals: parseTokenDecimals(poolContract.value.quoteToken),
-      feeBps: parseFeeBps(configuration),
-    },
-  );
+function getSwapPricingPool({ poolContract, poolState, configuration }: SettlementPool): SwapPricingPool {
+  return {
+    baseReserve: parseDecimal(poolState.value.baseReserve),
+    quoteReserve: parseDecimal(poolState.value.quoteReserve),
+    baseDecimals: parseTokenDecimals(poolContract.value.baseToken),
+    quoteDecimals: parseTokenDecimals(poolContract.value.quoteToken),
+    feeBps: parseFeeBps(configuration),
+  };
+}
+
+function priceSwap(state: SwapPricingPool, terms: SwapTerms): DryRunOutcome<SwapPricingPool> & { amountOut: string } {
+  const price = calculateSwapOutput(terms, state);
   if (price.outcome === 'invalid-pool') throw new Error('Cannot price the current pool state');
   // The pool skips a zero output before it prices the swap, where a reserve above the largest Decimal aborts.
-  return price.outcome === 'priced' ? price.amountOut : '0';
+  if (price.outcome !== 'priced') return { outcome: 'skipped', reason: 'OutputNotPositive', amountOut: '0' };
+  const { amountOut } = price;
+  if (!isAtLeastMinimum(amountOut, terms.minOut)) return { outcome: 'skipped', reason: 'BelowMinOut', amountOut };
+  const baseIn = terms.direction === 'BaseToQuote';
+  const input = decimalToUnits(terms.amountIn);
+  const output = decimalToUnits(amountOut);
+  const baseReserve = unitsToDecimal(decimalToUnits(state.baseReserve) + (baseIn ? input : -output));
+  const quoteReserve = unitsToDecimal(decimalToUnits(state.quoteReserve) + (baseIn ? -output : input));
+  return { outcome: 'settled', amountOut, state: { ...state, baseReserve, quoteReserve } };
 }
 
 async function loadSettlementDryRun(attempt: Attempt) {
   if (requireSettlementSwap(attempt).cancelReason) return () => [];
-  return createSettlementDryRun<SettlementPool, SwapSettlementRequest>(
-    await loadSettlementPool(attempt.operator, attempt.poolId),
+  return createSettlementDryRun<SwapPricingPool, SwapSettlementRequest>(
+    getSwapPricingPool(await loadSettlementPool(attempt.operator, attempt.poolId)),
     ({ terms }) => terms.settlementDeadline,
-    (state, { terms, cancelReason }) => {
-      if (cancelReason) return { outcome: 'settled', state };
-      const amountOut = getSwapAmountOut(terms, state);
-      if (isAtLeastMinimum(amountOut, terms.minOut)) return { outcome: 'settled', state };
-      return { outcome: 'skipped', reason: isPositiveDecimal(amountOut) ? 'BelowMinOut' : 'OutputNotPositive' };
-    },
+    (state, { terms }) => priceSwap(state, terms),
   );
 }
 
-function createSwapSettlementArgument(operator: string, request: SwapSettlementRequest, pool: SettlementPool) {
-  const { terms, partyId, grantCid, inputAllocation, outputAllocation } = request;
+function createSwapSettlementArgument({ operator, requests }: Attempt, pool: SettlementPool) {
   const assetArgs = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };
+  let state = getSwapPricingPool(pool);
   return {
     venueOperator: operator,
     configCid: pool.configuration.contractId,
     stateCid: pool.poolState.contractId,
-    requests: [
-      {
+    requests: requests.map(({ terms, partyId, grantCid, inputAllocation, outputAllocation }) => {
+      const price = priceSwap(state, terms);
+      if (price.outcome === 'settled' && Date.parse(terms.settlementDeadline) > Date.now()) state = price.state;
+      return {
         accessCid: grantCid,
         request: { trader: partyId, terms, inputAllocation, outputAllocation },
-        amountOut: getSwapAmountOut(terms, pool),
+        amountOut: price.amountOut,
         tokenArgs: { input: assetArgs, output: assetArgs },
-      },
-    ],
+      };
+    }),
     meta: { values: {} },
   };
 }
 
-async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<SwapSettlementResult>> {
+async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<ClosedSwapAttempt>> {
   const { operator, poolId, commandId, beginOffset } = attempt;
   const request = requireSettlementSwap(attempt);
   const { inputAllocation, outputAllocation, cancelReason } = request;
@@ -109,6 +124,9 @@ async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<
   const { dvv, delegation, delegationCid, poolContract } = pool;
   const choice = cancelReason ? CANCEL_REQUEST_CHOICE : SETTLE_SWAPS_CHOICE;
   try {
+    const disclosedContracts = cancelReason
+      ? [toDisclosedContract(poolContract)]
+      : await listSettlementDisclosures(pool, ['base', 'quote']);
     const args = cancelReason
       ? {
           cancel: {
@@ -119,11 +137,8 @@ async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<
             cancelArgs: EMPTY_EXTRA_ARGS,
           },
         }
-      : { batch: createSwapSettlementArgument(operator, request, pool) };
+      : { batch: createSwapSettlementArgument(attempt, pool) };
     const exercise = createExerciseCommand(delegation, delegationCid, choice, { poolCid: poolId, ...args });
-    const disclosedContracts = cancelReason
-      ? [toDisclosedContract(poolContract)]
-      : await listSettlementDisclosures(pool, ['base', 'quote']);
     const transaction = await operatorLedger.submit([operator], [dvv], [exercise], {
       commandId,
       deduplicationOffset: beginOffset,
@@ -133,31 +148,44 @@ async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<
     return { outcome: 'submitted' };
   } catch (error) {
     // The engine checks for a committed command through the evidence offset before closing the attempt.
-    const result = await findSwapRejection(dvv, beginOffset, request).catch((lookupError: unknown) => {
+    const requestResults = await findSwapRejections(dvv, attempt).catch((lookupError: unknown) => {
       throw createRejectionLookupError(error, lookupError);
     });
-    if (!result) throw error;
-    return { outcome: 'rejected', ledgerOffset: result.ledgerOffset, result };
+    const offsets = Object.values(requestResults).map(({ ledgerOffset }) => ledgerOffset);
+    if (!offsets.length) throw error;
+    return { outcome: 'rejected', ledgerOffset: Math.max(...offsets), result: { outcome: 'rejected', requestResults } };
   }
 }
 
 /** The ended grant of a swap to settle, or an inactive allocation of the swap. */
-async function findSwapRejection(
+async function findSwapRejections(dvv: string, { beginOffset, requests }: Attempt) {
+  const grants = new Set(requests.filter((request) => !request.cancelReason).map((request) => request.grantCid));
+  const rejections = new Map(
+    await Promise.all([...grants].map(async (id) => [id, await findGrantRejection(dvv, beginOffset, id)] as const)),
+  );
+  const results = await Promise.all(
+    requests.map(async (request) => {
+      const rejection = rejections.get(request.grantCid) ?? (await findAllocationRejection(dvv, beginOffset, request));
+      return rejection ? [[request.inputAllocation, rejection] as const] : [];
+    }),
+  );
+  return Object.fromEntries(results.flat());
+}
+
+async function findAllocationRejection(
   dvv: string,
   beginOffset: number,
-  { inputAllocation, outputAllocation, grantCid, cancelReason }: SwapSettlementRequest,
-): Promise<Extract<SwapSettlementResult, { ledgerOffset: number }> | undefined> {
-  if (!cancelReason) {
-    const result = await findGrantRejection(dvv, beginOffset, grantCid);
-    if (result) return result;
-  }
+  { inputAllocation, outputAllocation, terms, cancelReason }: SwapSettlementRequest,
+) {
+  if (!cancelReason && Date.now() + HTTP_DEADLINE_MS + ledgerTimeToleranceMs >= Date.parse(terms.settlementDeadline))
+    return;
   for (const contractId of [inputAllocation, outputAllocation]) {
     const proof = await findInactiveContract(dvv, beginOffset, contractId);
-    if (proof) return { outcome: 'allocation-inactive', contractId, ledgerOffset: proof.ledgerOffset };
+    if (proof) return { outcome: 'allocation-inactive' as const, contractId, ledgerOffset: proof.ledgerOffset };
   }
 }
 
-function parseSettlement(tx: Transaction, templateId: string, attempt: Attempt): SwapSettlementResult {
+function parseSettlement(tx: Transaction, templateId: string, attempt: Attempt): ClosedSwapAttempt {
   const { operator, poolId } = attempt;
   const request = requireSettlementSwap(attempt);
   const choice = request.cancelReason ? CANCEL_REQUEST_CHOICE : SETTLE_SWAPS_CHOICE;
@@ -181,45 +209,56 @@ function parseSettlement(tx: Transaction, templateId: string, attempt: Attempt):
       Object.keys(result).length !== 0
     )
       throw new Error('Committed cancellation differs from the recorded swap');
-    return { outcome: 'returned', updateId };
+    return { outcome: 'committed', requestResults: { [request.inputAllocation]: { outcome: 'returned', updateId } } };
   }
   const batch = requireObject(args.batch);
   const requests = requireList(batch.requests);
-  if (requests.length !== 1) throw new Error('Expected one request in the swap settlement');
-  const item = requireObject(requests[0]);
-  const recorded = requireObject(item.request);
+  const outcomes = requireList(result.outcomes);
   if (
     batch.venueOperator !== operator ||
-    item.accessCid !== request.grantCid ||
-    recorded.trader !== request.partyId ||
-    recorded.inputAllocation !== request.inputAllocation ||
-    recorded.outputAllocation !== request.outputAllocation ||
-    !Value.Check(SwapTerms, recorded.terms) ||
-    toSwapSettlementId(recorded.terms) !== request.swapId
+    requests.length !== attempt.requests.length ||
+    outcomes.length !== requests.length
   )
-    throw new Error('Committed settlement differs from the recorded swap');
-  const outcomes = requireList(result.outcomes);
-  if (outcomes.length !== 1) throw new Error('Expected one outcome in the swap settlement');
-  const { tag, value } = requireObject(outcomes[0]);
-  const outcome = requireObject(value);
+    throw new Error('Expected one swap and outcome per recorded request');
   const stateCid = requireText(result.stateCid);
   const previousState = requireText(batch.stateCid);
-  if (tag === 'Skipped' && stateCid === previousState)
-    return {
-      outcome: 'skipped',
-      updateId,
-      stateCid,
-      configCid: requireText(batch.configCid),
-      reason: parseSkipReason(outcome.reason),
-    };
-  if (tag !== 'Settled' || stateCid === previousState) throw new Error('Invalid outcome or state in swap settlement');
-  const amountOut = parseDecimal(outcome.outcome);
-  if (!isPositiveDecimal(amountOut) || decimalToUnits(amountOut) < decimalToUnits(request.terms.minOut))
-    throw new Error('Invalid recorded swap payout');
-  return { outcome: 'settled', updateId, stateCid, receiptCid: requireText(outcome.receiptCid), amountOut };
+  const lastSettled = outcomes.findLastIndex((outcome) => requireObject(outcome).tag === 'Settled');
+  if ((lastSettled === -1) !== (stateCid === previousState)) throw new Error('Invalid pool state in swap settlement');
+  const requestResults: Record<string, SwapSettlementResult> = {};
+  for (const [index, swap] of attempt.requests.entries()) {
+    const item = requireObject(requests[index]);
+    const recorded = requireObject(item.request);
+    if (
+      item.accessCid !== swap.grantCid ||
+      recorded.trader !== swap.partyId ||
+      recorded.inputAllocation !== swap.inputAllocation ||
+      recorded.outputAllocation !== swap.outputAllocation ||
+      !Value.Check(SwapTerms, recorded.terms) ||
+      toSwapSettlementId(recorded.terms) !== swap.swapId
+    )
+      throw new Error('Committed settlement differs from the recorded swap');
+    const { tag, value } = requireObject(outcomes[index]);
+    const outcome = requireObject(value);
+    if (tag === 'Skipped') {
+      requestResults[swap.inputAllocation] = {
+        outcome: 'skipped',
+        updateId,
+        stateCid: index > lastSettled ? stateCid : previousState,
+        configCid: requireText(batch.configCid),
+        reason: parseSkipReason(outcome.reason),
+      };
+      continue;
+    }
+    if (tag !== 'Settled') throw new Error('Invalid outcome in swap settlement');
+    const amountOut = parseDecimal(outcome.outcome);
+    if (!isAtLeastMinimum(amountOut, swap.terms.minOut)) throw new Error('Invalid recorded swap payout');
+    const receiptCid = requireText(outcome.receiptCid);
+    requestResults[swap.inputAllocation] = { outcome: 'settled', updateId, stateCid, receiptCid, amountOut };
+  }
+  return { outcome: 'committed', requestResults };
 }
 
-export const swapSettlementLedger: Required<SettlementLedger<SwapSettlementRequest, SwapSettlementResult>> = {
+export const swapSettlementLedger: Required<SettlementLedger<SwapSettlementRequest, ClosedSwapAttempt>> = {
   loadOperator: () => operatorLedger.loadPrimaryParty(),
   loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
   loadSettlementDryRun,

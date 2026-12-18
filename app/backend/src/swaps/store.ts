@@ -10,7 +10,7 @@ import type {
 } from '@canton-dex/shared';
 import { toSwapSettlementId } from '@canton-dex/shared';
 import { sql, type ExpressionBuilder, type InferResult } from 'kysely';
-import type { Database, Db, RecordedSkipReason, SkipReason, StoredSettlementResult } from '../platform/database.js';
+import type { Database, Db, RecordedSkipReason, SkipReason, SwapSettlementResult } from '../platform/database.js';
 import type { RequestPageResult } from '../liquidity-requests/store.js';
 import { toIsoInstant } from '../platform/helpers.js';
 
@@ -83,7 +83,7 @@ export function saveSwapHistoryPage(
 function selectSwapSettlementResult(eb: ExpressionBuilder<Database, 'swap_requests'>) {
   return eb
     .selectFrom('settlements')
-    .select('result')
+    .select(sql<SwapSettlementResult | null>`result->'requestResults'->swap_requests.input_allocation`.as('result'))
     .where('kind', '=', 'swap')
     .whereRef('command_id', '=', 'swap_requests.settlement_id')
     .as('settlementResult');
@@ -141,7 +141,7 @@ export const isSwapSettlementDeferred = (reason: RecordedSkipReason) => DEFERRED
 function toSwapSettlement(
   commandId: string | null,
   cancelReason: string | null,
-  result: StoredSettlementResult | null,
+  result: SwapSettlementResult | null,
   deferralReason: string | null,
 ): SwapSettlement | undefined {
   if (!commandId) return deferralReason ? { outcome: 'deferred', reason: deferralReason } : undefined;
