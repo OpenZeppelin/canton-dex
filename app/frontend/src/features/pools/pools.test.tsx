@@ -34,6 +34,7 @@ import {
   swapReservesConflictMessage,
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
+  formatTimeLeft,
 } from './helpers';
 import { VenuePools } from './VenuePools';
 import { RequestResult } from './RequestResult';
@@ -1845,6 +1846,17 @@ it('checks a restored swap at once and offers a new review once the venue report
   await clickButton('New swap');
   expect(screen.getByRole('heading', { name: 'Swap' })).toBe(document.activeElement);
   expect(screen.getByRole('form', { name: 'Swap' })).toBeDefined();
+});
+
+describe('time left before a deadline', () => {
+  it.each([
+    ['a day', 86_340_000, '23 h 59 min'],
+    ['minutes', 330_000, '5 min'],
+    ['seconds', 44_100, '45 s'],
+    ['a passed deadline', -1_000, '0 s'],
+  ])('shows %s in its largest units', (_label, timeLeftMs, text) => {
+    expect(formatTimeLeft(timeLeftMs)).toBe(text);
+  });
 });
 
 describe('pool proposals', () => {

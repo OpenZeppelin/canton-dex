@@ -20,7 +20,7 @@ import { useEffect, useState, type SubmitEvent } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { LocalTime } from '../../app/LocalTime';
 import { DefinitionList } from './DefinitionList';
-import { formatTolerance } from './helpers';
+import { formatTimeLeft, formatTolerance } from './helpers';
 import { useTimeReached } from './useTimeReached';
 
 type Admin = DexClient['admin'];
@@ -306,7 +306,7 @@ function ReviewCountdown({ untilMs }: { untilMs: number }) {
       clearInterval(timer);
     };
   }, []);
-  return <p className="text-sm">{Math.ceil((untilMs - now) / SECOND_MS)} s left to accept.</p>;
+  return <p className="text-sm">{formatTimeLeft(untilMs - now)} left to accept.</p>;
 }
 
 function ProposalReview({

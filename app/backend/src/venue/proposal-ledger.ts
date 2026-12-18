@@ -14,7 +14,8 @@ import {
 import { loadPackages, loadRegistryPackages } from './packages.js';
 import { getFactoryCids, operatorLedger, parseTokenDecimals } from './pools.js';
 
-const reviewWindowMs = 15 * 60_000;
+/** How long the DVV can accept a proposal, unless the registry's maximum TTL is shorter. */
+export const reviewWindowMs = 24 * 60 * 60_000;
 
 export interface DvvSnapshot {
   ledger: Ledger;

@@ -11,7 +11,7 @@ import {
 import { AllocationV2 } from '@canton-network/core-token-standard-v2';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { requireObject } from '../../../src/canton/helpers.js';
+import { ledgerTimeToleranceMs, requireObject } from '../../../src/canton/helpers.js';
 import * as canton from '../../../src/canton/ledger.js';
 import * as faucet from '../../../src/faucet/packages.js';
 import type { Caller } from '../../../src/iam/authentication.js';
@@ -23,7 +23,7 @@ import { AccessDenied, HttpError } from '../../../src/platform/errors.js';
 import * as authority from '../../../src/venue/pool-authority.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { minDeadlineMs, toLpSymbol, toPoolAccountId, toPoolPairKey } from '../../../src/venue/helpers.js';
-import { loadProposalVenue, verifyPoolAvailable } from '../../../src/venue/proposal-ledger.js';
+import { loadProposalVenue, reviewWindowMs, verifyPoolAvailable } from '../../../src/venue/proposal-ledger.js';
 import { reconcilePoolProposals } from '../../../src/venue/proposal-reconciliation.js';
 import { registerVenueRoutes } from '../../../src/venue/route.js';
 import * as seed from '../../../src/venue/seed.js';
@@ -451,8 +451,8 @@ describe('pool proposals', () => {
     vi.spyOn(Date, 'now').mockReturnValue(0);
     const { options } = await loadProposalVenue('operator', 'dvv');
     expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, factory, pool, proposal, tokenRules]);
-    expect(options.settlementDeadline).toBe('1970-01-01T00:15:00.000Z');
-    expect(options.reviewUntilMs).toBe(795_000);
+    expect(options.settlementDeadline).toBe('1970-01-01T23:59:00.000Z');
+    expect(options.reviewUntilMs).toBe(86_235_000);
     expect(options.tokens).toEqual([
       { admin: 'dvv', id: base.id, decimals: 6 },
       { admin: 'dvv', id: 'USD', decimals: 6 },
@@ -488,6 +488,20 @@ describe('pool proposals', () => {
       expect(options.tokens.map(({ id }) => id)).toEqual(['USD', quote.id]);
     },
   );
+
+  it.each([
+    ['a day under a longer maximum TTL', '172800000000', reviewWindowMs],
+    ['the maximum TTL less the ledger time tolerance', '86400000000', 86_400_000 - ledgerTimeToleranceMs],
+  ])('gives the DVV %s to accept', async (_label, microseconds, windowMs) => {
+    const { maxTTL } = mockProposalVenue();
+    maxTTL.microseconds = microseconds;
+    vi.spyOn(Date, 'now').mockReturnValue(0);
+    const { options } = await loadProposalVenue('operator', 'dvv');
+    expect(options).toMatchObject({
+      settlementDeadline: new Date(windowMs).toISOString(),
+      reviewUntilMs: windowMs - minDeadlineMs,
+    });
+  });
 
   it('requires enough time to review under the registry maximum TTL', async () => {
     const { maxTTL } = mockProposalVenue();

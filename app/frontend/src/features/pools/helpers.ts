@@ -84,6 +84,18 @@ export function formatTolerance(toleranceBps: number) {
 export const formatFee = (feeAmount: string, symbol: string, feeBps: number) =>
   `${feeAmount} ${symbol} (${String(feeBps)} bps)`;
 
+const SECOND_MS = 1_000;
+const MINUTE_MS = 60 * SECOND_MS;
+const HOUR_MS = 60 * MINUTE_MS;
+
+/** The time left before a deadline in its largest units, such as `23 h 59 min`, `5 min` or `45 s`. */
+export function formatTimeLeft(timeLeftMs: number) {
+  if (timeLeftMs >= HOUR_MS)
+    return `${String(Math.floor(timeLeftMs / HOUR_MS))} h ${String(Math.floor((timeLeftMs % HOUR_MS) / MINUTE_MS))} min`;
+  if (timeLeftMs >= MINUTE_MS) return `${String(Math.floor(timeLeftMs / MINUTE_MS))} min`;
+  return `${String(Math.max(0, Math.ceil(timeLeftMs / SECOND_MS)))} s`;
+}
+
 /** A reserve without trailing zeros, such as `100` for `100.0000000000`. */
 export const formatReserve = (reserve: string) => unitsToDecimal(decimalToUnits(reserve));
 
