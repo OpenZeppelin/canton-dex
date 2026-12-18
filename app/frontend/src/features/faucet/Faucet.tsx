@@ -16,7 +16,7 @@ import { parseSnapKeyIndex } from '../../app/helpers';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import './faucet.css';
 import { useWalletConnection } from '../../app/walletConnection';
-import { useWalletAttempt } from '../../app/walletAttempt';
+import { useWalletAttempt, useWalletRejection } from '../../app/walletAttempt';
 
 /** Where the claim stands: prepared and signed for the Snap wallet, or granted and requested from the CIP-0103 wallet. */
 type ClaimStep = 'idle' | 'prepared' | 'signed' | 'granted' | 'requested';
@@ -55,6 +55,10 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const [prep, setPrep] = useState<FaucetPreparation>();
   const [grant, setGrant] = useState<WalletFaucetGrant>();
   const [requestedGrantId, setRequestedGrantId] = useState<string>();
+  function discardClaim(id: string) {
+    clearActivityReference(identity, { kind: 'claim', id });
+    if (isMounted()) setRequestedGrantId((current) => (current === id ? undefined : current));
+  }
   const requestedApproval = grant !== undefined && grant.grantId === requestedGrantId;
   const review = grant ?? prep;
   const [signed, setSigned] = useState<FaucetSubmission>();
@@ -97,9 +101,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       if (grant.partyId !== partyId) throw new Error('The claim belongs to another party.');
       if (!requestedApproval) {
         const discardRejectedClaim = (cause: unknown) => {
-          if (!isUserRejection(cause)) return;
-          clearActivityReference(identity, { kind: 'claim', id: grant.grantId });
-          if (isMounted()) setRequestedGrantId((id) => (id === grant.grantId ? undefined : id));
+          if (isUserRejection(cause)) discardClaim(grant.grantId);
         };
         const approved = await withReservation(async () => {
           const accounts = await wallet.listAccounts();
@@ -186,6 +188,10 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     setPrep(undefined);
     setSigned(undefined);
     balances.reload();
+  });
+  useWalletRejection(requestedGrantId, (id) => {
+    discardClaim(id);
+    action.clearError();
   });
   useEffect(() => {
     onClaimActive(action.pending || !!review);

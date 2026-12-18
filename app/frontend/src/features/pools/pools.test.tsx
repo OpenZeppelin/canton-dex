@@ -1851,6 +1851,28 @@ it('pauses the checks of a pending swap while the tab is hidden and checks at on
   hidden.mockRestore();
 });
 
+it('releases a restored swap when the reconnected Gateway reports its rejection', async () => {
+  const key = pendingSwapKey('btc-pool');
+  sessionStorage.setItem(key, JSON.stringify(pendingSwapIntent));
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('pending'));
+  const connection = createWalletConnectionForTest('trader');
+  vi.mocked(createWalletConnection).mockReturnValue(connection);
+  renderPools(client);
+  await clickButton('View pool dCBTC/cUSDC');
+  await screen.findByText('Waiting for Canton to record your swap.');
+  const cip103Wallet = createCip103WalletForTest();
+  act(() => {
+    connection.setSnapshot({ cip103Wallet });
+  });
+  expect(cip103Wallet.watchRejection).toHaveBeenCalledWith(pendingSwapIntent.requestId, expect.any(Function));
+  act(() => cip103Wallet.watchRejection.mock.lastCall?.[1]());
+  await screen.findByRole('form', { name: 'Swap' });
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
+});
+
 it('checks a restored swap at once and offers a new review once the venue reports it expired without a record', async () => {
   sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
   const client = createClientForTest();

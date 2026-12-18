@@ -80,6 +80,8 @@ export interface Cip103Wallet {
     onLateFailure?: (reason: Error) => void,
     resuming?: boolean,
   ): Promise<void>;
+  /** Reports an explicit rejection after the original approval was lost, including one received before mounting. */
+  watchRejection?(commandId: string, onRejected: () => void): () => void;
   openCreation?(): void;
   readonly creationInstructions?: string | undefined;
   reserve?(): void;

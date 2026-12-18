@@ -651,7 +651,7 @@ it('asks the linked CIP-0103 wallet to submit before confirming the deposit with
   expect(client.depositRequests.submitDeposit).not.toHaveBeenCalled();
 });
 
-it('keeps a failed CIP-0103 approval pending until the backend reports the request expired', async () => {
+async function loseDepositApproval() {
   const { client, reviewDeposit, connection } = depositSetup('cip103');
   connection.setSnapshot({ snapSession: null, cip103Wallet: createCip103WalletForTest() });
   vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103LiquidityRequest').mockImplementation(
@@ -660,19 +660,50 @@ it('keeps a failed CIP-0103 approval pending until the backend reports the reque
       return Promise.reject(new Error('Wallet Gateway unavailable'));
     },
   );
-  client.depositRequests.reconcileDeposit
-    .mockImplementationOnce(createStatusReply('pending'))
-    .mockImplementation(createStatusReply('expired'));
+  client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('pending'));
   await reviewDeposit();
   await clickButton('Sign deposit request');
   await screen.findByText('Wallet Gateway unavailable');
   expect(screen.getByText(/the request expires and you can review a new quote/)).toBeDefined();
+  return { client, connection, requestId: client.depositRequests.prepareDeposit.mock.calls[0]?.[0] ?? '' };
+}
 
-  await clickButton('Check status');
-  await screen.findByText('The deposit preparation expired. Review a new quote.');
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sign deposit request' }).disabled).toBe(true);
-  const requestId = client.depositRequests.prepareDeposit.mock.calls[0]?.[0];
-  expect(client.depositRequests.reconcileDeposit.mock.calls).toEqual([[requestId], [requestId]]);
+it.each(['manually', 'automatically'])(
+  'rechecks an uncertain deposit %s until the venue reports expiry',
+  async (mode) => {
+    if (mode === 'automatically') vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { client, requestId } = await loseDepositApproval();
+    client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('expired'));
+    if (mode === 'automatically') await act(() => vi.advanceTimersByTimeAsync(30_000));
+    else await clickButton('Check status');
+    await screen.findByText('The deposit preparation expired. Review a new quote.');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sign deposit request' }).disabled).toBe(true);
+    expect(client.depositRequests.reconcileDeposit.mock.calls).toEqual([[requestId], [requestId]]);
+  },
+);
+
+it('clears a restored deposit and its activity when a reconnected Gateway reports rejection during a check', async () => {
+  const { client, connection, requestId } = await loseDepositApproval();
+  act(() => {
+    connection.setSnapshot({ cip103Wallet: null });
+  });
+  const check = Promise.withResolvers<LiquidityRequestStatus>();
+  client.depositRequests.reconcileDeposit.mockReturnValueOnce(check.promise);
+  await leaveAndReopenBitcoinPool();
+  await selectTab('Deposit');
+  await screen.findByRole('button', { name: 'Check status' });
+  const cip103Wallet = createCip103WalletForTest();
+  act(() => {
+    connection.setSnapshot({ cip103Wallet });
+  });
+  expect(cip103Wallet.watchRejection).toHaveBeenCalledWith(requestId, expect.any(Function));
+  act(() => cip103Wallet.watchRejection.mock.lastCall?.[1]());
+  await resolveInAct(check, { outcome: 'pending', requestId });
+  await screen.findByRole('button', { name: 'Review deposit' });
+  fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+  await selectTab('Deposits');
+  await screen.findByText('No deposits recorded in this browser.');
+  expect(client.depositRequests.prepareDeposit).toHaveBeenCalledOnce();
 });
 
 it.each([
