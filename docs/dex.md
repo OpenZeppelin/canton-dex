@@ -28,8 +28,7 @@ venue - independent trading firms and crypto-native operators included - with
 **financial institutions** as the target adopters: banks,
 broker-dealers, asset managers, and regulated trading venues operating this
 kind of exchange for their clients. It assumes an accountable operator
-organization, integrates the KYC/KYB and compliance systems adopters
-already run, and
+organization, admits only the traders that operator has onboarded, and
 keeps positions and swaps private by default.
 
 For such a trading venue to work, the trader and the pool must be able to swap funds atomically: neither leg of the trade completes unless the other does (atomicity), and no intermediary holds the assets along the way (non-custodial). Therefore, the swapping architecture centers on the
@@ -72,7 +71,7 @@ concerns.
 | Market Structure | A **spot** exchange whose enabling primitive is the **atomic DvP swap**. The venue built out in full is a constant-product AMM with a single liquidity pool per instrument pair (`x · y = k`). |
 | Core Flows | Four flows (parties defined in [party topology](#party-and-role-model-topology)) modeled over one settlement boundary: **pool creation** (the operator proposes a pool with its seed and `dvv` accepts it), **liquidity provision / removal** (depositing both instruments mints LP tokens; burning LP tokens returns proportional reserves), **swap execution** (two-leg atomic settlement), and **fee collection** (a percentage (`feeBps`) of each swap accrues into reserves, raising LP-token redemption value). |
 | Asset Representation | Fungible digital assets compliant with the CIP-0112 Token Standard V2 holding interfaces. LP tokens represent pool-share ownership and are minted/burned via CIP-0112. |
-| Compliance & Control | D1: the venue backend runs custom operator-defined checks on every settlement before submission - enforced off-ledger. D2: lock-and-sweep seizure is registry-level and optional - each traded instrument's registry, and the LP-token registry for pool shares, may implement it ([seizure](#d2-seizure)). D3: identity established at off-ledger onboarding. D4: every privileged action traces to a named party; the operator's authority is a delegation that `dvv` grants, transfers and revokes ([authority transfer](#d4-authority-and-privilege-transfer)). |
+| Compliance & Control | D1: a trader requests and settles only under an access grant the venue issues per trader and pool; the decision behind a grant is taken off-ledger ([compliance](#d1-compliance-through-pool-access)). D2: lock-and-sweep seizure is registry-level and optional - each traded instrument's registry, and the LP-token registry for pool shares, may implement it ([seizure](#d2-seizure)). D3: identity is established at off-ledger onboarding ([know-your-customer](#d3-know-your-customer)). D4: every privileged action traces to a named party; the operator's authority is a delegation that `dvv` grants, transfers and revokes ([authority transfer](#d4-authority-and-privilege-transfer)). |
 | Trust Topology | Validation-anchored venue: the `Pool` is signed by the `dvv` party, which also holds the pool's reserves and issues the LP token, and swap correctness is enforced on-ledger by the swap choice rather than by operator discretion. The full party topology and submission model is documented in [party topology](#party-and-role-model-topology). |
 | Component Integration | Direct reuse of the CIP-0112 Splice interfaces and of OpenZeppelin's CIP-0112 token registry ([`openzeppelin-token-cip112-v1`](https://github.com/OpenZeppelin/canton-contracts/tree/main/packages/token/token-cip112-v1)), as well as patterns from the [`OpenZeppelin/canton-token-template`](https://github.com/OpenZeppelin/canton-token-template) and [`OpenZeppelin/canton-stablecoin`](https://github.com/OpenZeppelin/canton-stablecoin) codebases. |
 
@@ -208,8 +207,8 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
   supply, the `dvv` authority will be reachable only through choices on contracts
   it signs ([trust topology](#decentralization-and-trust-topology)).
 - **Venue Operator (`venueOperator`, `vo` for short)** - the party that represents the off-ledger
-  backend: serves the `Pool` reserves for client-side quoting, runs the
-  compliance gate, and decides when to
+  backend: serves the `Pool` reserves for client-side quoting, onboards
+  traders, and decides when to
   execute which action. It acts through **delegation contracts** signed by
   `dvv`, whose choices it controls; those choices encode the only
   permitted call patterns (granting and revoking pool access, settling
@@ -258,7 +257,7 @@ nodes is what enforces it. One hosting candidate is the [covalidation service pr
 
 | Organization | Hosts the `dvv` party (confirmation threshold 2 of 3) | For the `vo` party | Other responsibilities |
 |---|---|---|---|
-| Venue operator | yes, confirming | hosts it; sole submitter of venue flows | halting the venue; applies compliance gate; records exclusion causes ([D1 screening](#d1-compliance-through-off-ledger-screening)) |
+| Venue operator | yes, confirming | hosts it; sole submitter of venue flows | onboards traders and grants pool access ([D1](#d1-compliance-through-pool-access)); pauses pools; records a reason code on each request it returns |
 | Venue validator A (covalidation offering) | yes, confirming | - | - |
 | Venue validator B (covalidation offering) | yes, confirming | - | - |
 
@@ -282,14 +281,13 @@ production venue is the topology above: `dvv` spread across the participant
 nodes of several organizations, and each `dvv` transaction signed by that
 consortium.
 
-**Halting.** The venue pauses trading in cases of need: the operator stops
-submitting. There is no on-ledger pause flag; halting is a backend
-function, and the control is that the operator backend is the only
-submitter of venue flows. In-flight traders reclaim their
-funds after `settlementDeadline`.
-
-**Compliance and identity checks** are off-ledger backend functions
-([D1 screening](#d1-compliance-through-off-ledger-screening)).
+**Pausing.** The operator pauses a pool in its backend, which then quotes
+and prepares no new request for that pool, opens no settlement and returns
+no request until the pool resumes. There is no on-ledger pause flag: the
+control is that the operator's backend is the only submitter of venue
+flows, so a batch already submitted still settles. A request already on the
+ledger waits, and its trader can withdraw it at the registries after
+`settlementDeadline`.
 
 **Traders and liquidity providers** trust only their own keys and their own
 participant node: the design is non-custodial.
@@ -369,7 +367,7 @@ request kind signs and locks.
 
 1. **Quote, off-ledger.** The venue UI asks the backend for the pool's
    current state. The backend answers only for a trader that holds an access
-   grant for the pool ([D3](#d3-know-your-customer)): the reserves, the fee
+   grant for the pool ([D1](#d1-compliance-through-pool-access)): the reserves, the fee
    and the current `PoolState` as a disclosed contract. The UI computes the
    output for the trader's amount and, from a slippage tolerance the trader
    chooses, `minOut`, and shows both in token units before signing. Nothing
@@ -525,9 +523,6 @@ signed. The [contracts README](../app/contracts/README.md#limits) lists the
 limits the package enforces on fees, token precision, seed size and batch
 size.
 
-Every flow, swaps included, will pass the same off-ledger compliance checks
-before the operator submits it.
-
 **Reserves and holdings.** `baseReserve` and `quoteReserve` in the
 `PoolState` are accounting figures. The assets are two holdings `dvv` owns
 in the pool's account, one per instrument, which the `PoolState` records by
@@ -560,16 +555,16 @@ Consequences:
   status would broadcast every reserve update (the venue's full
   flow, reconstructable by anyone) and multiply the swap's write cost per
   recipient ([section 6.1](#61-traffic-costs)). Reserves are not secret,
-  though: the operator's API serves the current reserves to screened
-  traders with every quote, together with the current `PoolState` as a
+  though: the operator's API serves them with every quote, to any trader
+  with access to the pool, together with the current `PoolState` as a
   disclosed contract, whose authenticated payload the trader's participant
   checks against the served figures; the receipt of a settled request names
   the state the batch started from. Only the first request of a batch is
   priced on exactly that state; later ones are priced on the reserves earlier
   requests left, which no receipt reveals, so that no trader learns another's
   fill.
-  Configuration parameters - the instrument pair, `feeBps` - and the venue's
-  halt status are published through the operator's API. Whether an
+  Configuration parameters - the instrument pair, `feeBps` - and each pool's
+  pause status are published through the operator's API. Whether an
   instrument's own registry reveals reserves, pending orders or
   counterparties to parties outside the venue is a property of that
   registry, recorded per instrument by the listing policy. The venue
@@ -587,22 +582,34 @@ Consequences:
   batch choices have no observers. What a registry reveals inside its own
   settlement is outside the venue's control.
 - **The venue operator sees everything.**
-- **No compliance data on ledger.** Identity and check results live in the
-  operator's off-ledger KYC/KYB and compliance systems. The only on-ledger
-  traces are an enumerated reason code on a cancelled allocation and the
-  exclusion report on a `Pool_SettleSwaps` batch ([execution model](#execution-model)),
-  both carrying no PII and no screening detail, so the right-to-erasure
-  conflict does not arise, and no third party learns who was screened or why.
+- **No identity contract on ledger**
+  ([know-your-customer](#d3-know-your-customer)).
 - **The optional auditor sees what the `dvv` sees.** Observation-mode hosting of
   `dvv` is a deliberate disclosure that turns the venue's private
   view into an accountable one
   ([trust topology](#decentralization-and-trust-topology)).
 
-### D1: Compliance through Off-Ledger Screening
+### D1: Compliance through Pool Access
 
-Institutional DeFi requires that sanctioned or unverified parties cannot trade. The design enforces this **off-ledger, at the venue backend**: the backend will run custom checks on each party and settlement - through the compliance systems the operator already runs - before submitting; no attester party, attestation contract, or on-ledger registry will be operated. The gate covers every trade path because the `dvv` party is the **sole settlement executor**, exercised only through the operator's delegated submissions.
+Institutional DeFi requires that sanctioned or unverified parties cannot
+trade. The venue decides off-ledger who may trade and records each decision
+on-ledger as a **pool-access grant**: a contract naming one trader and one
+pool, signed by `dvv` and issued by the operator through its delegation. No
+attester party, attestation contract or on-ledger registry is involved.
+Every request is a choice on the trader's grant, and settlement checks the
+grant again; because `dvv` is the executor of every allocation, no
+settlement path avoids that check. The operator revokes a grant through the
+delegation, which blocks new requests and the settlement of pending ones
+alike. The grant is not optional: a venue that wants an open pool issues one
+to every applicant.
 
-The trade-off is explicit: compliance is an operational guarantee of the venue, not a ledger-enforced one - a compromised or negligent operator can submit an unscreened settlement, and the ledger holds no evidence that a settled swap was screened ([section 5.3](#53-threat-model)) - so every screening decision must be checkable by the **auditor**. A funded allocation that fails screening is cancelled on-ledger (`Allocation_Cancel`) rather than silently skipped, with the cause as a coarse reason code in the choice metadata (`extraArgs.meta`, key `dex.reference.openzeppelin.com/cancel-reason`, one of `screening`, `limit`, `access`, `terms`, `deadline`, `retired`). The exclusion and its timing are then visible to the trader and to the auditor, and to nobody else.
+The ledger therefore enforces that every request and every settlement has a
+grant, not that the grant was deserved. Issuing one is the operator's
+decision, which `dvv`'s hosts see as the grant it creates
+([section 5.3](#53-threat-model)). A venue that also screens individual
+requests - against a sanctions list, say - adds the check to the backend's
+dry run and returns a failing request with the `screening` reason code
+([execution model](#execution-model)).
 
 ### D2: Seizure
 
@@ -631,7 +638,15 @@ a lock-and-sweep capability, that power belongs to the venue itself, since
 
 ### D3: Know-your-customer
 
-Institutional DeFi requires participants to be identified. Identity is established **off-ledger, at onboarding**, through the operator's existing KYC/KYB systems; the backend will refuse to quote for or settle with unverified parties, and the ledger will carry no identity contracts. It does carry a **pool-access grant** per trader and pool, signed by `dvv`: the grant records that onboarding succeeded, holds no identity data, and is checked both when a request is created and again when it settles, so revoking it blocks new requests and pending settlements alike. Both D1 and D3 can be **optional per pool** (permissioned versus permissionless) as venue policy.
+Institutional DeFi requires participants to be identified. Identity is
+established **off-ledger, at onboarding**: a trader applies with its legal
+name, country and documents, and the operator rejects the application or
+approves it for the pools it selects, which issues a grant for each
+([D1](#d1-compliance-through-pool-access)). An adopter connects its KYC/KYB
+systems at that review; in the reference deployment the operator reviews
+each application by hand, on simulated documents. The ledger carries no
+identity contract: a grant names only the trader's party and the pool, and a
+returned request carries only a reason code.
 
 ### D4: Authority and Privilege Transfer
 
@@ -834,7 +849,7 @@ failure path, in the style of the token standard's
 |---|---|---|
 | Malicious venue operator state manipulation | Venue operator submits a settlement batch favoring their own holdings, bypassing the price curve or extracting excessive slippage. | `Pool_SettleSwaps` checks every attached output on live reserves against the fee-exclusive constant-product bound ([section 5.1](#51-security-invariants)) and binds every fill to the trader's signed input and `minOut`; an off-curve or below-minimum fill is skipped on-ledger and never settles. |
 | Executor partial settlement / `Pool_SettleSwaps` bypass | With allocations committed at two registries, a settlement-executor key settles the trader's input batch without the pool's output batch (taking the input), or exercises a settlement factory directly, skipping the curve and reserve update. | The executor authority is reachable only through `dvv`-signed delegation choices calling `Pool_SettleSwaps`, which settles both registries in one transaction ([trust topology](#decentralization-and-trust-topology)). A compromised backend can delay or reorder, never partially settle. |
-| Compliance evasion | A non-compliant or unverified party attempts to trade, or a settlement is submitted that was never checked. | The backend screens every party and settlement before submission and logs each decision ([D1 screening](#d1-compliance-through-off-ledger-screening)). Residual: enforcement is operational, not ledger-enforced; mitigated by the on-ledger cancel reason codes and the auditor. |
+| Compliance evasion | A non-compliant or unverified party attempts to trade, or a settlement is submitted that was never checked. | The backend screens every party and settlement before submission and logs each decision ([D1](#d1-compliance-through-pool-access)). Residual: enforcement is operational, not ledger-enforced; mitigated by the on-ledger cancel reason codes and the auditor. |
 | Failed SCU rollout | A poorly executed upgrade makes a live `Pool` or pending allocation unusable, or a client selects an unintended package version. | Releases preserve the SCU-compatible surface, define `None` semantics, and test v1 state under the v2 workflow; breaking changes use an explicit migration ([SCU process](#smart-contract-upgrade-process)). |
 | Malicious venue package upgrade | An SCU release deploys choices that abuse the `dvv` party's authority (new delegation shapes, an altered curve). | Upgrades bind at the vetting layer: the `dvv` party's hosting nodes vet only third-party-audited venue DARs, and an upgrade takes effect only once their confirmation threshold accepts it ([SCU process](#smart-contract-upgrade-process)). |
 | Venue Operator swap re-ordering / private MEV | The venue operator sees traders' allocations before batching and can order or delay batch-settlement submissions to its own benefit (e.g. sandwiching a large swap). MEV does **not** disappear on Canton - it moves from a public mempool into the venue operator's private view. | The signed `minOut` bounds every fill; an auditor, where the venue deploys one, makes ordering abuse provable after the fact ([trust topology](#decentralization-and-trust-topology)); fee revenue from honest volume is another mitigation - the venue and its validators earn more from running a good business than from extraction. |
