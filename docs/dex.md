@@ -217,7 +217,7 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
   authority of its own. It also proposes new pools, which `dvv` accepts.
 - **Instrument Registrars** (each instrument's `admin`) - the token-standard
   registries of the traded instruments.
-- **Trader** - an end-user authoring swap `Allocation`s from their wallet:
+- **Trader** - an end-user requesting swaps from their wallet:
   only they can lock their input, and it stays in their own account until
   settlement.
 - **Liquidity Provider (LP)** - an end-user funding the pool: at provision
@@ -240,7 +240,7 @@ validated**, and **who submits transactions in its name**. The following table a
 | `dvv` | multi-hosted on several participant nodes, confirmation threshold above 1 | submits the venue's governance actions as externally signed, consortium-approved transactions: accepting or rejecting a pool proposal, changing a pool's fee or registry factories, and creating, handing over or revoking the operator's delegation; for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4](#4-contracts)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
 | `vo` | single-organization backend on its own participant, threshold 1 | submits its own commands: pool proposals, and the delegation exercises for pool access, swaps, provision, removal and early cancel |
 | Instrument registrars | external organizations, vetted by the listing policy | submit their own registry operations, never venue flows |
-| Trader / LP | their own participant node or locally hosted, their own keys | submit allocations from their wallet (CIP-0103) |
+| Trader / LP | their own participant node, or the venue's participant with the signing key in the trader's wallet | sign every request with their own key ([wallet integration](#wallet-integration)) |
 
 The **`dvv` party** is decentralized also because **cross-registry atomicity
 is executor trust**: an executor could settle one registry's batch without
@@ -265,7 +265,7 @@ The `dvv` confirmation threshold of 2 of 3 means breaking the guarantees it
 checks takes two colluding organizations; revoking the operator's
 delegation is likewise a 2-of-3
 consortium action. Instrument registrars, traders, and
-LPs stay outside the venue consortium, on their own organizations' nodes.
+LPs stay outside the venue consortium.
 
 Larger deployments grow along the same lines: more covalidation
 organizations hosting `dvv` and a higher confirmation threshold.
@@ -289,8 +289,10 @@ flows, so a batch already submitted still settles. A request already on the
 ledger waits, and its trader can withdraw it at the registries after
 `settlementDeadline`.
 
-**Traders and liquidity providers** trust only their own keys and their own
-participant node: the design is non-custodial.
+**Traders and liquidity providers** keep their own keys, and nothing moves
+their funds outside a request they signed: the design is non-custodial. A
+trader whose party the venue hosts relies on the venue's node to confirm and
+submit for it.
 
 **Infrastructure trust.** The single synchronizer the design assumes is the
 **Global Synchronizer**: traffic is paid in Canton Coin and rewards flow through
@@ -557,8 +559,8 @@ Consequences:
   recipient ([section 6.1](#61-traffic-costs)). Reserves are not secret,
   though: the operator's API serves them with every quote, to any trader
   with access to the pool, together with the current `PoolState` as a
-  disclosed contract, whose authenticated payload the trader's participant
-  checks against the served figures; the receipt of a settled request names
+  disclosed contract, against which the served figures can be checked; the
+  receipt of a settled request names
   the state the batch started from. Only the first request of a batch is
   priced on exactly that state; later ones are priced on the reserves earlier
   requests left, which no receipt reveals, so that no trader learns another's
@@ -652,26 +654,27 @@ returned request carries only a reason code.
 
 Institutional DeFi requires administrative power to be explicit and accountable: every privileged action traces to a named authority. There is no single admin holding every privilege. Each action sits with the role responsible for it: swap execution, reserve custody, and LP-token minting and burning with `dvv` (driven by `vo` under delegation); the emergency brake is `dvv`'s revocation of the operator's delegation. A permission is bound by direct controllership when its holder is fixed for the life of the contract, as `dvv`'s is. When it must be swappable or revocable, it is a contract `dvv` signs that names the holder: the operator's delegation, which `dvv` hands over to a new operator in one transaction without recreating the `Pool`, and a trader's pool-access grant, which the operator issues and revokes through that delegation.
 
-### Wallet Integration Requirements
+### Wallet Integration
 
-A trader-facing wallet must support, per CIP-0112:
+A trader signs one transaction per request, the request choice on its own
+grant ([settlement flow](#the-settlement-flow-step-by-step)), after the
+venue UI has shown its terms in token units. The signing key never leaves
+the wallet. The reference client supports two kinds of wallet:
 
-- creating and accepting allocation instructions, showing the standard
-  allocation content before signing: the locked input leg, the settlement
-  info, and `settlementDeadline`. The `minOut` rides in allocation metadata - its meaning is
-  presented by the venue UI, and the trader's signature covers it.
-  Rendering that key meaningfully to the signer is an explicit assumption on
-  wallet providers integrating with the venue;
-- letting the trader set the slippage tolerance behind `minOut` (and the
-  provider's share minimum and ratio band), and showing the resulting bound
-  in token units next to the quoted output before signing;
-- exercising the unilateral withdraw once the deadline lapses;
-- accepting disclosed contracts (verifying served reserves against the
-  current `PoolState`);
-- tracking swap status (pending step, owing party, deadline);
-- exposing these flows to venue UIs over the
+- **A wallet on the trader's own participant node**, reached over the
   [CIP-0103](https://github.com/canton-foundation/cips/blob/6f37c896a5a76ec3bc1aa67bc045623ae5df41e5/cip-0103/cip-0103.md)
-  dApp API.
+  dApp API. The client builds the command from the grant and holdings it
+  reads on that node; the wallet prepares, signs and submits it.
+- **A key-only wallet** (a MetaMask Snap in the reference client), for an
+  external party the venue registers for the trader and hosts on its own
+  participant. The backend prepares each transaction; before the wallet
+  signs, the client checks that it is the trader's request with the reviewed
+  terms, holdings and deadline and recomputes its hash; the backend then
+  submits it.
+
+On both paths the command carries the `Pool`, its configuration and the
+registries' rules as disclosed contracts, and a withdrawal after
+`settlementDeadline` is signed the same way.
 
 ### Deployment and Bootstrap
 
