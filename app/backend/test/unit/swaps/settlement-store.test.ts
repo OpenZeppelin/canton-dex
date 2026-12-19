@@ -2,18 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SwapSettlementResult } from '../../../src/platform/database.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
-import {
-  findSwapGrantRejection,
-  loadSwapSettlementState,
-  swapSettlementLedger,
-} from '../../../src/swaps/settlement-ledger.js';
+import { findGrantRejection } from '../../../src/settlements/settlement-ledger.js';
+import { loadSwapSettlementState, swapSettlementLedger } from '../../../src/swaps/settlement-ledger.js';
 import { swapSettlementStore } from '../../../src/swaps/settlement-store.js';
 import * as pools from '../../../src/venue/pools.js';
 import { savePoolPause } from '../../../src/venue/store.js';
 import { depositPoolId } from '../../deposit-fixture.js';
+import { createPastDeadline } from '../../settlement-fixture.js';
 import { createSwapRequestRow, createSwapTerms, pauseSwapPool } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
+vi.mock(import('../../../src/settlements/settlement-ledger.js'), { spy: true });
 vi.mock(import('../../../src/swaps/settlement-ledger.js'), { spy: true });
 
 const ledger = vi.mocked(swapSettlementLedger);
@@ -41,9 +40,10 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     vi.spyOn(pools, 'loadVenueDvv').mockResolvedValue('dvv');
-    vi.mocked(findSwapGrantRejection).mockResolvedValue(undefined);
+    vi.mocked(findGrantRejection).mockResolvedValue(undefined);
     ledger.loadOperator.mockResolvedValue('operator');
     ledger.loadLedgerEnd.mockResolvedValue(100);
+    ledger.loadSettlementDryRun.mockResolvedValue(() => []);
     await app.db.deleteFrom('swap_requests').execute();
     await app.db.deleteFrom('settlements').execute();
     await app.db.deleteFrom('swap_history_cursors').execute();
@@ -131,6 +131,27 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect(await poll(settled)).toBeUndefined();
   });
 
+  it('defers a swap until its retry time and settles the next swap in the same pass', async () => {
+    const first = await recordSwap(1);
+    const next = await recordSwap(2);
+    await checkpoint(2);
+    ledger.loadSettlementDryRun.mockResolvedValueOnce((requests) =>
+      requests.filter((r) => r.inputAllocation === first).map((request) => ({ request, reason: 'BelowMinOut' })),
+    );
+
+    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(next);
+    expect(ledger.loadSettlementDryRun).toHaveBeenCalledOnce();
+    expect(await poll()).toBeUndefined();
+    const waiting = await app.db
+      .updateTable('swap_requests')
+      .set({ deferred_until: createPastDeadline() })
+      .where('input_allocation', '=', first)
+      .returning(['settlement_id', 'deferral_reason', 'settlement_deferrals'])
+      .executeTakeFirstOrThrow();
+    expect(waiting).toEqual({ settlement_id: null, deferral_reason: 'BelowMinOut', settlement_deferrals: 1 });
+    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(first);
+  });
+
   it('retries only when state or configuration changes and returns both allocations after three deferrals', async () => {
     const inputAllocation = await recordSwap(1);
     await checkpoint(1);
@@ -139,6 +160,9 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     loadState.mockResolvedValue({ stateCid: 'state-1', configCid: 'config' });
     expect(await poll()).toBeUndefined();
     loadState.mockResolvedValue({ stateCid: 'state-1', configCid: 'new-config' });
+    ledger.loadSettlementDryRun.mockResolvedValueOnce((requests) =>
+      requests.map((request) => ({ request, reason: 'BelowMinOut' })),
+    );
     expect((await poll(deferred('state-1', 'new-config')))?.requests[0]?.cancelReason).toBeNull();
     loadState.mockResolvedValue({ stateCid: 'state-2', configCid: 'new-config' });
     expect((await poll(deferred('state-2', 'new-config')))?.requests[0]?.cancelReason).toBeNull();
@@ -197,14 +221,14 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     await checkpoint(1);
     await poll(deferred('state'));
     loadState.mockResolvedValue({ stateCid: 'state', configCid: 'config' });
-    vi.mocked(findSwapGrantRejection).mockResolvedValue({
+    vi.mocked(findGrantRejection).mockResolvedValue({
       outcome: 'grant-archived',
       contractId: 'access',
       ledgerOffset: 101,
     });
 
     expect((await poll(returned))?.requests[0]).toMatchObject({ inputAllocation, cancelReason: 'Access' });
-    expect(findSwapGrantRejection).toHaveBeenCalledWith('dvv', 1, 'access');
+    expect(findGrantRejection).toHaveBeenCalledWith('dvv', 1, 'access');
   });
 
   async function deferAll(count: number) {
@@ -222,11 +246,11 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     const next = await recordSwap(4);
     await checkpoint(4);
     loadState.mockClear();
-    vi.mocked(findSwapGrantRejection).mockClear();
+    vi.mocked(findGrantRejection).mockClear();
 
     expect((await poll(settled))?.requests[0]).toMatchObject({ inputAllocation: next, cancelReason: null });
     expect(loadState).toHaveBeenCalledOnce();
-    expect(findSwapGrantRejection).not.toHaveBeenCalled();
+    expect(findGrantRejection).not.toHaveBeenCalled();
   });
 
   it('settles a swap until its signed deadline instead of cancelling it within the ledger time tolerance', async () => {
@@ -238,14 +262,14 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
   it('checks one waiting grant per idle pass and returns the revoked one in turn', async () => {
     const [, revoked] = await deferAll(2);
     const rejection = { outcome: 'grant-archived', contractId: 'access', ledgerOffset: 101 } as const;
-    vi.mocked(findSwapGrantRejection).mockReset();
-    vi.mocked(findSwapGrantRejection).mockImplementation((_dvv, offset) =>
+    vi.mocked(findGrantRejection).mockReset();
+    vi.mocked(findGrantRejection).mockImplementation((_dvv, offset) =>
       Promise.resolve(offset === 2 ? rejection : undefined),
     );
 
     const attempts = [await poll(returned), await poll(returned)].filter(Boolean);
     expect(attempts).toMatchObject([{ requests: [{ inputAllocation: revoked, cancelReason: 'Access' }] }]);
-    expect(findSwapGrantRejection).toHaveBeenCalledTimes(2);
+    expect(findGrantRejection).toHaveBeenCalledTimes(2);
   });
 
   it('resumes the original command after a restart and an observed withdrawal', async () => {

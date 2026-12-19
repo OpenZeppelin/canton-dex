@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     issuer TEXT NOT NULL,
     subject TEXT NOT NULL,
     display_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('TRADER', 'OPERATOR')),
+    role TEXT NOT NULL CHECK (role IN ('TRADER', 'OPERATOR', 'DVV')),
     party_id TEXT UNIQUE,
     party_is_remote BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT party_is_remote OR party_id IS NOT NULL),
     UNIQUE (issuer, subject)
@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS onboardings (
     issuance_begin_offset BIGINT CHECK (issuance_begin_offset >= 0),
     issuance_unresolved BOOLEAN NOT NULL DEFAULT false,
     ledger_steps JSONB CHECK (jsonb_typeof(ledger_steps) = 'array' AND jsonb_array_length(ledger_steps) > 0),
+    -- The codes are PARTY_REGISTRATION_BLOCKS in app/shared/src/api.ts.
+    registration_block TEXT CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
+        AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED'))),
 
     CHECK (num_nulls(review_decision, reviewed_by, reviewed_at) IN (0, 3)),
     CHECK ((review_decision IS NOT DISTINCT FROM 'APPROVED') = (approved_pools <> '[]')),
@@ -56,11 +59,6 @@ CREATE TABLE IF NOT EXISTS onboardings (
         AND (NOT issuance_unresolved OR (party_status IS NOT DISTINCT FROM 'CONFIRMED' AND ledger_steps IS NULL))
     )
 );
-
--- The codes are PARTY_REGISTRATION_BLOCKS in app/shared/src/api.ts.
-ALTER TABLE onboardings ADD COLUMN IF NOT EXISTS registration_block TEXT
-    CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
-        AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED')));
 
 CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
     ON onboardings ((coalesce(topology->>'partyId', party_challenge->>'partyId')))
@@ -102,6 +100,8 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     deferred_until TIMESTAMPTZ,
     deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
     settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
+    -- The failed checks for where Canton recorded the request since the last one that ran, which back off its next check.
+    record_check_failures INTEGER NOT NULL DEFAULT 0 CHECK (record_check_failures >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     deferred_until TIMESTAMPTZ,
     deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
     settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
+    record_check_failures INTEGER NOT NULL DEFAULT 0 CHECK (record_check_failures >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -153,6 +154,34 @@ CREATE INDEX IF NOT EXISTS withdrawal_requests_fund_return
 CREATE TABLE IF NOT EXISTS paused_pools (
     pool_id TEXT PRIMARY KEY
 );
+
+-- Authorization reserves the pair. The proposal gets a status only when Canton confirms its CID.
+CREATE TABLE IF NOT EXISTS pool_proposals (
+    request_id UUID PRIMARY KEY,
+    operator_account_id UUID NOT NULL REFERENCES accounts(id),
+    terms JSONB NOT NULL,
+    pair TEXT NOT NULL,
+    ledger_user_id TEXT NOT NULL,
+    seed_command JSONB NOT NULL,
+    base_allocation_cid TEXT,
+    quote_allocation_cid TEXT,
+    proposal_command JSONB,
+    command_rejected BOOLEAN NOT NULL DEFAULT FALSE,
+    proposal_cid TEXT UNIQUE,
+    acceptance_command JSONB,
+    creation JSONB,
+    base_recovery_update_id TEXT,
+    quote_recovery_update_id TEXT,
+    status TEXT CHECK (status IN ('PENDING', 'CREATED', 'REJECTED', 'WITHDRAWN', 'EXPIRED')),
+    CHECK ((status IS NULL) = (proposal_cid IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS pool_proposals_open_pair
+    ON pool_proposals ((terms->>'dvv'), pair)
+    WHERE status IN ('PENDING', 'EXPIRED')
+       OR (status IS NULL AND (NOT command_rejected
+           OR (base_allocation_cid IS NOT NULL AND base_recovery_update_id IS NULL)
+           OR (quote_allocation_cid IS NOT NULL AND quote_recovery_update_id IS NULL)));
 
 -- The transaction the venue prepared for a Snap to sign, once per request ID.
 CREATE TABLE IF NOT EXISTS swap_snap_preparations (
@@ -180,6 +209,9 @@ CREATE TABLE IF NOT EXISTS swap_requests (
     input_recovery_preparation JSONB,
     output_recovery_preparation JSONB,
     settlement_id UUID REFERENCES settlements(command_id),
+    deferred_until TIMESTAMPTZ,
+    deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
+    settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
     cancel_reason TEXT CHECK (cancel_reason IN ('Access', 'Terms', 'Deadline', 'Limit')),
     UNIQUE (update_id, node_id)
 );

@@ -10,7 +10,7 @@ import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
-import { OperatorPools } from './features/pools/OperatorPools';
+import { VenuePools } from './features/pools/VenuePools';
 import { OperatorSwapRequests } from './features/pools/OperatorSwapRequests';
 import { TraderPools } from './features/pools/TraderPools';
 import { OperatorWithdrawalRequests } from './features/pools/OperatorWithdrawalRequests';
@@ -100,11 +100,9 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
             {profile.data && (trader || !profile.error) && (
               <div className="grid gap-6" hidden={Boolean(profile.error)}>
                 <p className="workspace-identity">{profile.data.displayName}</p>
-                {trader ? (
-                  <TraderWorkspace page={page} client={client} profileAvailable={!profile.error} />
-                ) : (
-                  <OperatorWorkspace client={client} />
-                )}
+                {trader && <TraderWorkspace page={page} client={client} profileAvailable={!profile.error} />}
+                {profile.data.role === 'OPERATOR' && <OperatorWorkspace client={client} />}
+                {profile.data.role === 'DVV' && <VenuePools key={profile.data.partyId} client={client} role="DVV" />}
               </div>
             )}
           </>
@@ -166,12 +164,14 @@ function TraderWorkspace({
   );
 }
 
+const operatorSections = ['Onboarding', 'Pools', 'Deposit requests', 'Withdrawal requests', 'Swap requests'] as const;
+
 function OperatorWorkspace({ client }: { client: DexClient }) {
-  const [section, setSection] = useState('Onboarding');
+  const [section, setSection] = useState<(typeof operatorSections)[number]>('Onboarding');
   return (
     <>
       <nav aria-label="Operator" className="flex flex-wrap gap-2">
-        {['Onboarding', 'Pools', 'Deposit requests', 'Withdrawal requests', 'Swap requests'].map((label) => (
+        {operatorSections.map((label) => (
           <Button
             key={label}
             type="button"
@@ -188,7 +188,7 @@ function OperatorWorkspace({ client }: { client: DexClient }) {
       <div hidden={section !== 'Onboarding'}>
         <OperatorOnboarding client={client} />
       </div>
-      {section === 'Pools' && <OperatorPools client={client} />}
+      {section === 'Pools' && <VenuePools client={client} role="OPERATOR" />}
       {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
       {section === 'Withdrawal requests' && <OperatorWithdrawalRequests client={client} />}
       {section === 'Swap requests' && <OperatorSwapRequests client={client} />}

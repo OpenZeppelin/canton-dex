@@ -17,7 +17,7 @@ import {
 import type { Db, OnboardingsTable, StoredPartyChallenge } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import { saveAccountParty } from '../iam/store.js';
-import { APPROVAL_REQUIRED_MESSAGE, createStalePreparationError } from './errors.js';
+import { createApprovalRequiredError, createStalePreparationError } from './errors.js';
 import { toIsoInstant } from '../platform/helpers.js';
 
 const PARTY_PROOF_LIFETIME_MS = 10 * 60_000;
@@ -123,13 +123,13 @@ export function selectOwnOnboarding(db: Db, accountId: string, id?: string) {
   return id === undefined ? own : own.where('id', '=', id);
 }
 
-export async function requirePartyCreationApproval(db: Db, accountId: string): Promise<void> {
+export async function verifyPartyCreationApproval(db: Db, accountId: string): Promise<void> {
   await db
     .selectFrom('onboardings')
     .select('id')
     .where('account_id', '=', accountId)
     .where('review_decision', '=', 'APPROVED')
-    .executeTakeFirstOrThrow(() => new HttpError(403, APPROVAL_REQUIRED_MESSAGE));
+    .executeTakeFirstOrThrow(createApprovalRequiredError);
 }
 
 /** A signed request must follow the same preparation through every reload. */

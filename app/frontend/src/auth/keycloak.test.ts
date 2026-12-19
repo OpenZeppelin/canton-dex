@@ -238,26 +238,63 @@ it('refreshes a token that is about to expire before returning it', async () => 
   expect(keycloak.updateToken).toHaveBeenCalledExactlyOnceWith(30);
 });
 
-it.each([
-  ['the refresh fails', (keycloak: FakeKeycloak) => keycloak.updateToken.mockRejectedValueOnce(new Error('expired'))],
-  ['the session has no token', (keycloak: FakeKeycloak) => (keycloak.token = undefined)],
-])('gives no token when %s', async (_name, arrange) => {
+it('gives no token when the session has none', async () => {
   const { auth, keycloak } = setup();
   signIn(keycloak);
-  arrange(keycloak);
+  keycloak.token = undefined;
   await expect(auth.loadAccessToken()).resolves.toBeNull();
 });
 
-it('refreshes an expired token in the background and clears it when that fails', async () => {
+it('rejects with the cause when the refresh fails while the session stands', async () => {
   const { auth, keycloak } = setup();
-  auth.start();
-  keycloak.onTokenExpired?.();
-  expect(keycloak.updateToken).toHaveBeenCalledExactlyOnceWith(30);
-  await Promise.resolve();
-  expect(keycloak.clearToken).not.toHaveBeenCalled();
-  keycloak.updateToken.mockRejectedValueOnce(new Error('refresh token expired'));
-  keycloak.onTokenExpired?.();
-  await vi.waitFor(() => {
-    expect(keycloak.clearToken).toHaveBeenCalledOnce();
+  signIn(keycloak);
+  const cause = new Error('network');
+  keycloak.updateToken.mockRejectedValueOnce(cause);
+  await expect(auth.loadAccessToken()).rejects.toBe(cause);
+});
+
+it('gives no token when keycloak ends the session on a refused refresh', async () => {
+  const { auth, keycloak } = setup();
+  signIn(keycloak);
+  keycloak.updateToken.mockImplementationOnce(() => {
+    keycloak.authenticated = false;
+    keycloak.token = undefined;
+    return Promise.reject(new Error('400'));
   });
+  await expect(auth.loadAccessToken()).resolves.toBeNull();
+});
+
+it('keeps the session when a background refresh fails and refreshes again once back online', async () => {
+  const { auth, keycloak } = setup();
+  signIn(keycloak);
+  auth.start();
+  await vi.waitFor(() => {
+    expect(auth.getSnapshot().status).toBe('authenticated');
+  });
+  keycloak.updateToken.mockRejectedValueOnce(new Error('network'));
+  keycloak.onTokenExpired?.();
+  await Promise.resolve();
+  window.dispatchEvent(new Event('online'));
+  expect(keycloak.updateToken.mock.calls).toEqual([[30], [30]]);
+  await expect(keycloak.updateToken.mock.results[1]?.value).resolves.toBe(true);
+  expect(keycloak.clearToken).not.toHaveBeenCalled();
+  expect(auth.getSnapshot().status).toBe('authenticated');
+});
+
+it('ends the session when keycloak clears the token after the provider refuses the refresh', async () => {
+  const { auth, keycloak } = setup();
+  signIn(keycloak);
+  auth.start();
+  await vi.waitFor(() => {
+    expect(auth.getSnapshot().status).toBe('authenticated');
+  });
+  keycloak.updateToken.mockImplementationOnce(() => {
+    keycloak.authenticated = false;
+    keycloak.onAuthLogout?.();
+    return Promise.reject(new Error('400'));
+  });
+  keycloak.onTokenExpired?.();
+  expect(auth.getSnapshot()).toEqual({ status: 'anonymous' });
+  window.dispatchEvent(new Event('online'));
+  expect(keycloak.updateToken).toHaveBeenCalledOnce();
 });

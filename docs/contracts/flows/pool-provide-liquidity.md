@@ -24,6 +24,6 @@
 - Each queued request names the trader's `PoolAccess`; a grant that does not match skips the request and an archived grant fails the batch. A deposit below `minLpOut` or outside the signed ratio band is skipped (`BelowMinLpOut`, `RatioOutOfBand`) and requeued by the backend; altered terms, an expired deadline or a mismatched allocation skip it for good and the backend returns its funds through `VenueDelegation_CancelRequest`.
 - Expired allocations are recovered directly through CIP-0112 `Allocation_Withdraw`, without a grant.
 
-Tests: `test_liquidity_lifecycle_mints_refunds_burns`, `test_rounding_favours_pool`, `test_deposit_batch_skips_below_min_lp`, `test_ratio_bounds_enforced_at_settlement`, `test_deposit_terms_rejected_at_request`.
+Tests: `test_liquidity_lifecycle_mints_refunds_burns`, `test_rounding_favours_pool`, `test_deposit_batch_skips_below_min_lp`, `test_ratio_bounds_enforced_at_settlement`, `test_deposit_terms_rejected_at_request`, `test_duplicate_pool_id_lets_shares_redeem_across_pools`.
 
 ![Provide liquidity flow](images/pool-provide-liquidity.png)

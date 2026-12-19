@@ -1,6 +1,6 @@
 import {
   OnboardingApplication,
-  OnboardingPath as OnboardingParams,
+  OnboardingPath,
   PartyChallengeRequest,
   PartyConfirmation,
   PartyKey,
@@ -9,6 +9,7 @@ import {
 } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
+import { sendNullableJson } from '../platform/helpers.js';
 import {
   challengeParty,
   confirmPartyChallenge,
@@ -27,15 +28,15 @@ import {
 const trader = { access: 'TRADER' } as const;
 const operator = { access: 'OPERATOR' } as const;
 
-interface OnboardingPath {
-  Params: OnboardingParams;
+interface OnboardingRoute {
+  Params: OnboardingPath;
 }
 
 /** Registers trader applications, party signing and operator reviews. */
 export function registerOnboardingRoutes(app: FastifyInstance, services: OnboardingServices): void {
   /** Sends the literal JSON body `null` before the trader has applied. */
   app.get('/v1/onboardings/mine', { config: trader }, async (request, reply) =>
-    reply.type('application/json').send(JSON.stringify(await loadOwnOnboarding(services, requireCaller(request)))),
+    sendNullableJson(reply, await loadOwnOnboarding(services, requireCaller(request))),
   );
 
   app.post('/v1/onboardings/mine/wallet-user', { config: trader }, (request) =>
@@ -46,64 +47,64 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
     '/v1/onboardings',
     { config: trader, schema: { body: OnboardingApplication } },
     async (request, reply) => {
-      const onboarding = await submitApplication(services, requireCaller(request).account, request.body);
+      const onboarding = await submitApplication(services, requireCaller(request), request.body);
       return reply.code(201).header('location', `/v1/onboardings/${onboarding.id}`).send(onboarding);
     },
   );
 
-  app.get<OnboardingPath>(
+  app.get<OnboardingRoute>(
     '/v1/onboardings/:onboardingId',
-    { config: trader, schema: { params: OnboardingParams } },
+    { config: trader, schema: { params: OnboardingPath } },
     (request) => loadOwnOnboarding(services, requireCaller(request), request.params.onboardingId),
   );
 
   /** Returns the onboarding record with the prepared topology and the multihash the wallet signs. */
-  app.post<OnboardingPath & { Body: PartyKey }>(
+  app.post<OnboardingRoute & { Body: PartyKey }>(
     '/v1/onboardings/:onboardingId/party/prepare',
-    { config: trader, schema: { params: OnboardingParams, body: PartyKey } },
-    (request) => prepareParty(services, request.params.onboardingId, requireCaller(request), request.body.publicKey),
+    { config: trader, schema: { params: OnboardingPath, body: PartyKey } },
+    (request) => prepareParty(services, requireCaller(request), request.params.onboardingId, request.body.publicKey),
   );
 
   /** Accepts a new signature or retries a saved one. Returns the current registration and grant status. */
-  app.post<OnboardingPath & { Body: PartySubmission }>(
+  app.post<OnboardingRoute & { Body: PartySubmission }>(
     '/v1/onboardings/:onboardingId/party/submit',
-    { config: trader, schema: { params: OnboardingParams, body: PartySubmission } },
-    (request) => submitParty(services, request.params.onboardingId, requireCaller(request), request.body),
+    { config: trader, schema: { params: OnboardingPath, body: PartySubmission } },
+    (request) => submitParty(services, requireCaller(request), request.params.onboardingId, request.body),
   );
 
-  app.post<OnboardingPath & { Body: PartyChallengeRequest }>(
+  app.post<OnboardingRoute & { Body: PartyChallengeRequest }>(
     '/v1/onboardings/:onboardingId/party/challenge',
-    { config: trader, schema: { params: OnboardingParams, body: PartyChallengeRequest } },
-    (request) => challengeParty(services, request.params.onboardingId, requireCaller(request), request.body),
+    { config: trader, schema: { params: OnboardingPath, body: PartyChallengeRequest } },
+    (request) => challengeParty(services, requireCaller(request), request.params.onboardingId, request.body),
   );
 
-  app.post<OnboardingPath & { Body: PartyConfirmation }>(
+  app.post<OnboardingRoute & { Body: PartyConfirmation }>(
     '/v1/onboardings/:onboardingId/party/confirm',
-    { config: trader, schema: { params: OnboardingParams, body: PartyConfirmation } },
+    { config: trader, schema: { params: OnboardingPath, body: PartyConfirmation } },
     (request) =>
-      confirmPartyChallenge(services, request.params.onboardingId, requireCaller(request), request.body.preparationId),
+      confirmPartyChallenge(services, requireCaller(request), request.params.onboardingId, request.body.preparationId),
   );
 
-  app.post<OnboardingPath & { Body: PartyConfirmation }>(
+  app.post<OnboardingRoute & { Body: PartyConfirmation }>(
     '/v1/onboardings/:onboardingId/party/discard',
-    { config: trader, schema: { params: OnboardingParams, body: PartyConfirmation } },
+    { config: trader, schema: { params: OnboardingPath, body: PartyConfirmation } },
     (request) =>
-      discardPartyChallenge(services, request.params.onboardingId, requireCaller(request), request.body.preparationId),
+      discardPartyChallenge(services, requireCaller(request), request.params.onboardingId, request.body.preparationId),
   );
 
-  app.post<OnboardingPath>(
+  app.post<OnboardingRoute>(
     '/v1/onboardings/:onboardingId/issue',
-    { config: trader, schema: { params: OnboardingParams } },
-    (request) => retryIssuance(services, request.params.onboardingId, requireCaller(request)),
+    { config: trader, schema: { params: OnboardingPath } },
+    (request) => retryIssuance(services, requireCaller(request), request.params.onboardingId),
   );
 
   app.get('/v1/admin/onboardings', { config: operator }, (request) =>
     listOnboardings(services, requireCaller(request)),
   );
 
-  app.post<OnboardingPath & { Body: ReviewDecision }>(
+  app.post<OnboardingRoute & { Body: ReviewDecision }>(
     '/v1/admin/onboardings/:onboardingId/review',
-    { config: operator, schema: { params: OnboardingParams, body: ReviewDecision } },
-    (request) => reviewOnboarding(services, request.params.onboardingId, requireCaller(request), request.body),
+    { config: operator, schema: { params: OnboardingPath, body: ReviewDecision } },
+    (request) => reviewOnboarding(services, requireCaller(request), request.params.onboardingId, request.body),
   );
 }

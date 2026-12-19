@@ -1,3 +1,4 @@
+import { PING_PACKAGE_ID } from '@canton-dex/shared';
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import type { LedgerCommonSchemas } from '@canton-network/wallet-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -427,7 +428,7 @@ describe('proving a venue-hosted party', () => {
       operator: OPERATOR,
       beginOffset: 42,
     });
-    expect(registered).toHaveBeenCalledExactlyOnceWith(catalogue.operatorLedger.api, ping.pingPackageId);
+    expect(registered).toHaveBeenCalledExactlyOnceWith(catalogue.operatorLedger.api, PING_PACKAGE_ID);
 
     await expect(admit()).resolves.toBe('venue');
     expect(lookup).toHaveBeenCalledWith(TRADER, synchronizerId);

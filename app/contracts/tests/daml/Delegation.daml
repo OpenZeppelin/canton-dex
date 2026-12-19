@@ -29,8 +29,11 @@ test_settle_requires_delegation = script do
   submitFailsAuthorization (actAs stranger <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
     settleDepositCmd f batch
   submitFailsAuthorization (settlementOptions f disclosures) $ exerciseCmd f.pool.poolCid batch
+  -- The DVV observes Alice's allocations as executor. The base and quote registrars
+  -- disclose her locked holdings.
+  funding <- fundingDisclosures f (requestAllocations item.request)
   -- The delegation supplies the operator: whatever the batch names is replaced.
-  result <- submit (settlementOptions f disclosures) $ settleDepositCmd f (batch with venueOperator = stranger)
+  result <- submit (settlementOptions f (disclosures <> funding)) $ settleDepositCmd f (batch with venueOperator = stranger)
   settledOutcomes result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0]
 
 -- | When the DVV revokes the operator's delegation, settlement stops until the DVV issues a new one.
@@ -145,9 +148,9 @@ test_adopt_recovers_pool_omitted_from_handover = script do
   (_, outcome) <- settleDeposit b3 b3.pool.stateCid item
   outcome.lpAmount === 10.0
 
--- | A pool proposal still open when the operator changes can no longer be accepted, but the DVV can reject it and return the seed.
+-- | A pool proposal still open when the operator changes can no longer be accepted, but the DVV can reject it; the seed returns at its deadline.
 -- Verifies INV-31, INV-48. A proposal pending at a handover cannot be accepted, because its factory is gone; the DVV
--- rejects it and the seed returns.
+-- rejects it without touching the seed, which stays locked until its deadline.
 test_pending_proposal_rejected_after_handover : Script ()
 test_pending_proposal_rejected_after_handover = script do
   venue <- venueFixture
@@ -159,5 +162,6 @@ test_pending_proposal_rejected_after_handover = script do
   _ <- submit venue.parties.dvv $ exerciseCmd venue.delegationCid VenueDelegation_Handover with
     newOperator; factoryCid = venue.factoryCid; pools = []
   submitMustFail (acceptAs venue.parties) $ exerciseCmd proposal acceptArgs
-  submit venue.parties.dvv $ exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
-  assertAllocationsGone seed.provider (seedAllocations seed)
+  submit venue.parties.dvv $ exerciseCmd proposal PoolProposal_Reject
+  queryContractId venue.parties.dvv proposal >>= (=== None)
+  assertAllocationsPending seed.provider (seedAllocations seed)

@@ -25,6 +25,7 @@ import {
   toSubject,
   useOnboardingApp,
 } from '../onboarding/harness.js';
+import { createContract } from '../../ledger-fixture.js';
 
 vi.mock(import('../../../src/deposits/deposit-ledger.js'));
 
@@ -206,7 +207,12 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
   describe('signing deposits', () => {
     const poolId = fixture.depositPoolId;
     const input = { poolId, side: 'base' as const, amount: '2', slippageBps: 50 };
-    const pool = { ...fixture.reserves, stateCid: fixture.stateCid, baseDecimals: 6, quoteDecimals: 6 };
+    const pool = {
+      ...fixture.reserves,
+      state: createContract('pool-state', fixture.stateCid, {}),
+      baseDecimals: 6,
+      quoteDecimals: 6,
+    };
     const recorded = { ...fixture.allocations, updateId: 'update', ledgerOffset: 101, nodeId: 3 };
     const hash = randomBytes(32);
     const findPool = vi.mocked(deposits.findDepositPool, { partial: true });
@@ -280,7 +286,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     ] as const)('rejects %s on the verified party’s next quote', async (label, state, amount, code) => {
       const subject = toSubject('deposit-quote', label);
       const { signer, quote } = await quoteSignerDeposit(subject);
-      expect(quote).toMatchObject({ input, stateCid: pool.stateCid, expectedLpAmount: '3' });
+      expect(quote).toMatchObject({ input, stateCid: pool.state.contractId, expectedLpAmount: '3' });
       expect(Date.parse(quote.settlementDeadline)).toBeGreaterThan(Date.now());
       expect(deposits.findDepositPool).toHaveBeenCalledWith(signer.partyId, poolId);
       findPool.mockResolvedValue(state);
@@ -289,12 +295,12 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
 
     it.each([
       ['replaced state with the same reserves', {}, 'state-2'],
-      ['changed LP minimum', { minLpOut: '0.01' }, pool.stateCid],
-      ['changed LP estimate', { expectedLpAmount: '4' }, pool.stateCid],
-      ['expired deadline', { settlementDeadline: '2020-01-01T00:00:00.000Z' }, pool.stateCid],
+      ['changed LP minimum', { minLpOut: '0.01' }, pool.state.contractId],
+      ['changed LP estimate', { expectedLpAmount: '4' }, pool.state.contractId],
+      ['expired deadline', { settlementDeadline: '2020-01-01T00:00:00.000Z' }, pool.state.contractId],
     ] as const)('requires a new quote for a %s', async (label, changes, currentState) => {
       const { prepare, quote } = await quoteSignerDeposit(toSubject('deposit-review', label.toLowerCase()));
-      findPool.mockResolvedValue({ ...pool, stateCid: currentState });
+      findPool.mockResolvedValue({ ...pool, state: createContract('pool-state', currentState, {}) });
       expect((await prepare({ ...quote, ...changes })).statusCode).toBe(409);
       expect(deposits.prepareDeposit).not.toHaveBeenCalled();
     });

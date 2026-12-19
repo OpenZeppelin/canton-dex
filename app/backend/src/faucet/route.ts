@@ -1,14 +1,15 @@
-import { FaucetClaimLookup, FaucetRequest, FaucetSubmission } from '@canton-dex/shared';
+import { FaucetClaimLookup, FaucetClaimPath, FaucetRequest, FaucetSubmission } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
+import { sendNullableJson } from '../platform/helpers.js';
 import {
   listInstruments,
-  prepareWalletGrant,
-  prepareClaim,
+  prepareCip103Grant,
+  prepareSnapClaim,
   listBalances,
   listClaims,
-  loadClaim,
-  submitClaim,
+  findClaim,
+  submitSnapClaim,
   type FaucetServices,
 } from './workflow.js';
 
@@ -22,26 +23,27 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
   app.post<{ Body: FaucetRequest }>(
     '/v1/faucet/claims',
     { config: trader, schema: { body: FaucetRequest } },
-    (request) => prepareClaim(services, requireCaller(request), request.body),
+    (request) => prepareSnapClaim(services, requireCaller(request), request.body),
   );
 
   app.post<{ Body: FaucetRequest }>(
     '/v1/faucet/wallet-grants',
     { config: trader, schema: { body: FaucetRequest } },
-    (request) => prepareWalletGrant(services, requireCaller(request), request.body),
+    (request) => prepareCip103Grant(services, requireCaller(request), request.body),
   );
 
   /** Verifies the wallet's signature and mints the granted tokens into the trader's holdings. */
   app.post<{ Body: FaucetSubmission }>(
     '/v1/faucet/claims/submit',
     { config: trader, schema: { body: FaucetSubmission } },
-    (request) => submitClaim(services, requireCaller(request), request.body),
+    (request) => submitSnapClaim(services, requireCaller(request), request.body),
   );
 
-  app.get<{ Params: { id: string } }>('/v1/faucet/claims/:id', { config: trader }, async (request, reply) =>
-    reply
-      .type('application/json')
-      .send(JSON.stringify(await loadClaim(services, requireCaller(request), request.params.id))),
+  app.get<{ Params: FaucetClaimPath }>(
+    '/v1/faucet/claims/:id',
+    { config: trader, schema: { params: FaucetClaimPath } },
+    async (request, reply) =>
+      sendNullableJson(reply, await findClaim(services, requireCaller(request), request.params.id)),
   );
 
   app.post<{ Body: FaucetClaimLookup }>(

@@ -64,6 +64,123 @@ it('looks up a page of faucet receipts with one request', async () => {
   ]);
 });
 
+describe('pool proposals', () => {
+  const route = 'https://venue.example.com/v1/admin/pool-proposals';
+  const terms = {
+    operator: 'operator',
+    dvv: 'dvv',
+    factoryCid: 'factory',
+    registryCid: 'rules',
+    base: { admin: 'dvv', id: 'dCBTC', decimals: 6, amount: '0.1' },
+    quote: { admin: 'dvv', id: 'deXAU', decimals: 6, amount: '2.5' },
+    feeBps: 30,
+    settlementDeadline: '2026-12-15T12:00:00.000Z',
+  };
+
+  const { operator, dvv, factoryCid, registryCid, settlementDeadline } = terms;
+  const options = { operator, dvv, factoryCid, registryCid, settlementDeadline, tokens: [], reviewUntilMs: 1 };
+
+  it.each([
+    [
+      'token precision',
+      'loadPoolProposalOptions',
+      { ...options, tokens: [{ admin: dvv, id: 'silver', decimals: 11 }] },
+    ],
+    ['proposal list', 'listPoolProposals', {}],
+    ['seed list', 'listPoolSeeds', [{}]],
+    [
+      'proposal deadline',
+      'listPoolProposals',
+      [{ ...terms, requestId, status: 'PENDING', settlementDeadline: 'invalid' }],
+    ],
+  ] as const)('rejects an invalid %s', async (_, method, body) => {
+    const { client } = createClientWith(body);
+    await expect(client.admin[method]()).rejects.toMatchObject({ kind: 'response' });
+  });
+
+  it('loads options, reviews and authorizes the same terms, then lists pending proposals', async () => {
+    const proposals = [{ ...terms, requestId, status: 'PENDING' }];
+    const { client, calls } = createClientAnswering(({ url }) =>
+      createJsonResponse(200, url === route ? proposals : url.endsWith('/options') ? options : { requestId }),
+    );
+    await expect(client.admin.loadPoolProposalOptions()).resolves.toEqual(options);
+    const review = await client.admin.reviewPoolProposal(requestId.toUpperCase(), terms);
+    expect(review).toEqual({ requestId });
+    await expect(client.admin.authorizePoolProposal(review.requestId, terms)).resolves.toEqual({ requestId });
+    await expect(client.admin.listPoolProposals()).resolves.toEqual(proposals);
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', route + '/options', undefined],
+      ['POST', route + '/' + requestId.toUpperCase() + '/review', JSON.stringify(terms)],
+      ['PUT', route + '/' + requestId + '/authorization', JSON.stringify(terms)],
+      ['GET', route, undefined],
+    ]);
+  });
+
+  it.each([
+    ['another request', { requestId: id }, 200, 'response'],
+    ['a pair conflict', { detail: 'Pair unavailable' }, 409, 'http'],
+  ] as const)('rejects %s', async (_label, body, status, kind) => {
+    const { client } = createClientWith(body, status);
+    await expect(client.admin.reviewPoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
+    await expect(client.admin.authorizePoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
+  });
+
+  it('lists seed funds and requests withdrawals by request ID and side only', async () => {
+    const seed = {
+      requestId,
+      settlementDeadline,
+      base: { id: terms.base.id, amount: terms.base.amount, recovered: false },
+      quote: null,
+      canWithdrawProposal: false,
+      recoverAfterMs: Date.parse(settlementDeadline),
+      canRecover: true,
+    };
+    const { client, calls } = createClientAnswering(({ url }) =>
+      createJsonResponse(200, url.endsWith('/seeds') ? [seed] : { requestId }),
+    );
+    await expect(client.admin.listPoolSeeds()).resolves.toEqual([seed]);
+    await client.admin.recoverPoolSeed(requestId, { side: 'base' });
+    await client.admin.withdrawPoolProposal(requestId);
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', route + '/seeds', undefined],
+      ['POST', route + '/' + requestId + '/recovery', JSON.stringify({ side: 'base' })],
+      ['POST', route + '/' + requestId + '/withdraw', undefined],
+    ]);
+  });
+
+  const reviewId = 'review';
+  const decision = { proposalCid: id, reviewId };
+  const proposal = { ...terms, requestId, proposalCid: id, provider: operator, reviewUntilMs: 1, reviewId };
+
+  it('lists proposals for the DVV and sends only the proposal CID and review ID to accept', async () => {
+    const reviews = [proposal, { ...proposal, proposalCid: 'external', reviewId: null }];
+    const accepted = { proposalCid: id, poolId: 'pool' };
+    const { client, calls } = createClientAnswering(({ method }) =>
+      createJsonResponse(200, method === 'GET' ? reviews : accepted),
+    );
+    await expect(client.governance.listPoolProposalReviews()).resolves.toEqual(reviews);
+    await expect(client.governance.acceptPoolProposal(decision)).resolves.toEqual(accepted);
+    const path = 'https://venue.example.com/v1/governance/pool-proposals';
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', path, undefined],
+      ['POST', `${path}/accept`, JSON.stringify(decision)],
+    ]);
+  });
+
+  it('rejects a proposal review with an invalid deadline', async () => {
+    const { client } = createClientWith([{ ...proposal, settlementDeadline: 'invalid' }]);
+    await expect(client.governance.listPoolProposalReviews()).rejects.toMatchObject({ kind: 'response' });
+  });
+
+  it.each([
+    ['another proposal', { proposalCid: 'other', poolId: 'pool' }, 200, 'response'],
+    ['an outdated review', { detail: 'Review changed' }, 409, 'http'],
+  ] as const)('rejects acceptance with %s', async (_label, body, status, kind) => {
+    const { client } = createClientWith(body, status);
+    await expect(client.governance.acceptPoolProposal(decision)).rejects.toMatchObject({ kind });
+  });
+});
+
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {
   const pools: PoolSummary[] = [
     {
@@ -255,15 +372,23 @@ describe('withdrawal requests', () => {
   });
 
   it.each([
-    ['LP amount', { input: { ...withdrawalQuote.input, lpAmount: '3' } }],
-    ['minimum', { minBaseOut: '9' }],
-  ])('rejects a withdrawal quote with a different %s', async (_, change) => {
+    ['a different LP amount', { input: { ...withdrawalQuote.input, lpAmount: '3' } }, 'a different withdrawal quote'],
+    ['a minimum outside its limits', { minBaseOut: '9' }, 'a withdrawal quote outside its limits'],
+  ])('rejects a withdrawal quote with %s', async (_, change, message) => {
     const { client } = createClientWith({ ...withdrawalQuote, ...change });
-    await expect(client.withdrawalRequests.quoteWithdrawal(withdrawalQuote.input)).rejects.toThrow();
+    await expect(client.withdrawalRequests.quoteWithdrawal(withdrawalQuote.input)).rejects.toMatchObject({
+      kind: 'response',
+      message: `The venue returned ${message}.`,
+    });
   });
 
-  it('rejects a withdrawal status for another request', async () => {
-    const { client } = createClientWith({ requestId: 'another-request', outcome: 'confirmed' });
+  it.each([
+    ['for another request', { requestId: 'another-request', outcome: 'pending' }],
+    ['without its result', { requestId, outcome: 'confirmed' }],
+    ['with an unknown result', { requestId, outcome: 'confirmed', result: { outcome: 'refunded' } }],
+    ['with an unknown outcome', { requestId, outcome: 'submitted' }],
+  ])('rejects a withdrawal status %s', async (_, status) => {
+    const { client } = createClientWith(status);
     await expect(client.withdrawalRequests.reconcileWithdrawal(requestId)).rejects.toMatchObject({ kind: 'response' });
   });
 });
@@ -305,13 +430,20 @@ describe('deposit requests', () => {
   });
 
   it.each([
-    ['pool', { input: { ...quote.input, poolId: 'other' } }],
-    ['budget', { baseAmount: '5' }],
-    ['slippage', { minRatio: '0.1' }],
-    ['price band', { minRatio: '4.4775', maxRatio: '4.5225' }],
-  ])('rejects a deposit quote with a different %s', async (_, change) => {
+    ['a different pool', { input: { ...quote.input, poolId: 'other' } }, 'a different deposit quote'],
+    ['a budget outside its limits', { baseAmount: '5' }, 'a deposit quote outside its limits'],
+    ['a tolerance outside its limits', { minRatio: '0.1' }, 'a deposit quote outside its limits'],
+    [
+      'a price band outside its limits',
+      { minRatio: '4.4775', maxRatio: '4.5225' },
+      'a deposit quote outside its limits',
+    ],
+  ])('rejects a deposit quote with %s', async (_, change, message) => {
     const { client } = createClientWith({ ...quote, ...change });
-    await expect(client.depositRequests.quoteDeposit(quote.input)).rejects.toThrow();
+    await expect(client.depositRequests.quoteDeposit(quote.input)).rejects.toMatchObject({
+      kind: 'response',
+      message: `The venue returned ${message}.`,
+    });
   });
 
   it('reads one page at a time and encodes the search and cursor on demand', async () => {

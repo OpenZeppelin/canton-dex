@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { SwapAuthorization, SwapRequestPage } from '@canton-dex/shared';
 import { describe, expect, it, vi } from 'vitest';
-import * as liquidity from '../../../src/liquidity-requests/workflow.js';
+import * as onboarding from '../../../src/onboarding/workflow.js';
 import { depositPoolId as poolId } from '../../deposit-fixture.js';
+import { createLaterDeadline, createPastDeadline } from '../../settlement-fixture.js';
 import { createSwapRequestRow, createSwapTerms, mockSwapVenue, pauseSwapPool } from '../../swap-fixture.js';
 import { createDelegated, hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
@@ -26,7 +27,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
   it('refuses new swap quotes and authorizations while paused', async () => {
     const subject = 'swap-paused';
     const partyId = 'paused-trader::participant';
-    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId });
+    vi.spyOn(onboarding, 'requireVerifiedParty').mockResolvedValue({ wallet: 'cip103', partyId });
     const { scan } = mockSwapVenue(partyId);
     await pauseSwapPool(app.db);
     const responses = [
@@ -39,7 +40,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
 
   it('discloses only the two token factories to a CIP-0103 wallet', async () => {
     const partyId = 'trader::participant';
-    vi.spyOn(liquidity, 'requireSigningParty').mockResolvedValue({ wallet: 'cip103', partyId });
+    vi.spyOn(onboarding, 'requireVerifiedParty').mockResolvedValue({ wallet: 'cip103', partyId });
     const { config } = mockSwapVenue(partyId);
     const factory = (allocationFactory: string) => ({ allocationFactory });
     config.value.factories = { base: factory('a'), quote: factory('b'), lp: factory('unused') };
@@ -81,6 +82,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
     const record = (updateId: string) => ({ ...createSwapRequestRow(terms, partyId, updateId), pool_id: poolId });
     const settled = record('paid-swap');
     const returned = record('returned-swap');
+    const deferred = record('deferred-swap');
     const waiting = record('waiting-swap');
     const fillId = randomUUID();
     const cancelId = randomUUID();
@@ -106,9 +108,10 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
     await app.db
       .insertInto('swap_requests')
       .values([
+        { ...deferred, ledger_offset: '4', deferral_reason: 'BelowMinOut', deferred_until: createLaterDeadline() },
         { ...settled, ledger_offset: '3', settlement_id: fillId },
         { ...returned, ledger_offset: '2', settlement_id: cancelId, cancel_reason: 'Deadline' },
-        waiting,
+        { ...waiting, deferral_reason: 'BelowMinOut', deferred_until: createPastDeadline() },
       ])
       .execute();
 
@@ -122,6 +125,12 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
     const items = own.json<SwapRequestPage>().items;
     expect(operator.json<SwapRequestPage>().items).toEqual(items);
     expect(items).toMatchObject([
+      {
+        inputAllocation: deferred.input_allocation,
+        settlement: { outcome: 'deferred', reason: 'BelowMinOut' },
+        inputReturned: false,
+        outputReleased: false,
+      },
       { inputAllocation: settled.input_allocation, settlement: payout, inputReturned: false, outputReleased: false },
       {
         inputAllocation: returned.input_allocation,
@@ -131,7 +140,11 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
       },
       { inputAllocation: waiting.input_allocation, inputReturned: false, outputReleased: false },
     ]);
-    expect(items[2]).not.toHaveProperty('settlement');
+    expect(items[3]).not.toHaveProperty('settlement');
+    app.loadOperatorPools.mockResolvedValueOnce(createDelegated([poolId]));
+    const unknown = await app.request('operator', 'GET', path + '?cursor=unknown-input');
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json()).toMatchObject({ detail: 'Invalid request cursor', code: 'INVALID_REQUEST' });
   });
 
   it('returns both committed pairs with a repeated client ID and discloses only the remaining leg after losing access', async () => {

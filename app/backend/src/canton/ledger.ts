@@ -13,7 +13,14 @@ import { status } from '@grpc/grpc-js';
 import { configureSync } from '@logtape/logtape';
 import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
 import type { JsonObject } from './helpers.js';
-import { parseCantonError, parseEpochNanos, requireObject, requireText, toDisclosedContract } from './helpers.js';
+import {
+  createCachedLoader,
+  parseCantonError,
+  parseEpochNanos,
+  requireObject,
+  requireText,
+  toDisclosedContract,
+} from './helpers.js';
 
 /** How long the backend waits for a Ledger API response before it aborts the request. */
 export const HTTP_DEADLINE_MS = 60_000;
@@ -412,7 +419,8 @@ export async function isContractAbsentAtOffset(
 export class Ledger {
   readonly provider: LedgerProviderWithOperations;
   readonly api: LedgerApi;
-  private connecting: Promise<SDKInterface> | undefined;
+  /** The Wallet SDK, initialized once. A failed initialization is retried on the next call. */
+  readonly loadSdk = createCachedLoader<SDKInterface>(() => SDK.create<LedgerTypes>({ ledgerProvider: this.provider }));
 
   /** Creates the provider for the service credentials and participant URL. The Wallet SDK initializes on demand. */
   constructor(
@@ -442,15 +450,6 @@ export class Ledger {
       },
     });
     this.api = createLedgerApi(this.provider, () => this.loadSdk());
-  }
-
-  /** The Wallet SDK, initialized once. A failed initialization is retried on the next call. */
-  loadSdk(): Promise<SDKInterface> {
-    this.connecting ??= SDK.create<LedgerTypes>({ ledgerProvider: this.provider }).catch((error: unknown) => {
-      this.connecting = undefined;
-      throw error;
-    });
-    return this.connecting;
   }
 
   /** Reads the authenticated service user's primary party. Throws if the user has none. */

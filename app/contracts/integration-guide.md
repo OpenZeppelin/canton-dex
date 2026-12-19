@@ -18,6 +18,11 @@ Every participant that hosts a stakeholder vets the three registries' DARs, the 
 interface DARs and `canton-dex-ri`: the DVV's hosts and the operator's node before the venue
 starts, each trader's node before its first request.
 
+The operator needs the DVV's view: the traders' grants, and after a handover the `Pool`, are
+visible only to `dvv`. Hosting `dvv` on the operator's node, as in the table, gives it.
+Alternatively a separate service reads as `dvv` and passes those contracts to the operator as
+explicit disclosures.
+
 ## Patterns
 
 ### Disclosures per command
@@ -28,10 +33,11 @@ explicit disclosures.
 | Command | Disclose | Read as |
 |---|---|---|
 | `PoolFactory_ProposePool` | the two reserve registries' rules contracts | `dvv`, which fetches the seed allocations as their executor |
-| `PoolProposal_Accept`, `PoolProposal_Reject` | the reserve registries' rules contracts | the reserve registrars, for the registries' factories |
+| `PoolProposal_Accept` | the reserve registries' rules contracts | the reserve registrars, for the registries' factories |
+| `PoolProposal_Reject` | nothing | nothing; the rejection reads no other contract |
 | `PoolAccess_Request*` | the three registries' rules, `Pool`, `PoolConfig` | the trader alone |
-| `VenueDelegation_Settle*` | the three registries' rules, `Pool`, `PoolConfig`, the two reserve holdings of the cited `PoolState` | `dvv`, for the traders' allocations and the registries' locked holdings |
-| `VenueDelegation_CancelRequest` | the three registries' rules, `Pool`, `PoolConfig` | `dvv` |
+| `VenueDelegation_Settle*` | the three registries' rules, `Pool`, `PoolConfig`, the two reserve holdings of the cited `PoolState` and any locked holdings the DVV cannot read | `dvv`, for the traders' allocations |
+| `VenueDelegation_CancelRequest` | the three registries' rules, `Pool`, `PoolConfig` and any locked holdings the DVV cannot read | `dvv` |
 | `VenueDelegation_GrantPoolAccess`, `_RevokePoolAccess` | nothing further; the operator observes the configuration | `dvv` |
 
 Disclose current contracts only: a command that discloses a reserve holding a previous batch
@@ -104,8 +110,8 @@ Update the pair when the registry replaces the factory.
   allocation, into whose metadata the pool inserts the code under `cancelReasonKey`.
 - A swap cites exactly its input and its receipt; a deposit or withdrawal may cite any of its
   three allocations that are still pending.
-- `Rejected` is refused here; the seed returns only through `PoolProposal_Reject` or the
-  provider's own `Allocation_Withdraw` after the deadline.
+- A seed cannot be cancelled here, because its allocations bind the factory and not a pool; it
+  returns only through the provider's own `Allocation_Withdraw` after its deadline.
 - A cancel needs the trader's node to confirm. When it does not, the trader withdraws after the
   deadline without any venue contract.
 
@@ -124,7 +130,11 @@ it, because they bind the pool and not a factory. Serve the new configuration ci
    result lists the successor delegation, factory, and configuration and state per pool.
 3. Re-key the backend to the new operator, serve the successor cids, pass on the existing grant
    cids and resume the queues in their original order; grants keep their cids and pending
-   requests settle under the new operator.
+   requests settle under the new operator. The new operator needs the same view of the DVV's
+   contracts as the old one (see Topology), and the old one stops receiving it: unless its
+   organization stays in the consortium, `dvv`'s owners remove its node from `dvv`'s hosting, or
+   its disclosures stop. The handover choice changes neither. Check that `dvv`'s confirmation
+   threshold still matches the consortium.
 4. A pool missing from the list fails settlement with `eConfigurationAuthorityMismatch`; `dvv`
    repairs it with `VenueDelegation_AdoptPools`.
 
@@ -158,7 +168,6 @@ its transfer policy is the adopter's.
 | Settling at the deadline instant | skipped `Expired` | Keep the margin above the ledger-time tolerance (`test_expired_requests_skip_and_recover`) |
 | Cancelling a swap with one leg | `eInvalidSwapAllocations` | Cite the input and the receipt (`test_swap_cancelled_as_pair`) |
 | Citing a cid a request choice did not return | `eAllocationAdminNotSignatory` or `eAllocationSettlementMismatch` | Cite the stored request result (`test_cancel_refuses_foreign_allocation`) |
-| Cancelling a request with `Rejected` | `eCancelReasonReserved` | Use one of the six request codes (`test_swap_cancelled_or_recovered`) |
 | Naming a factory of another admin in a proposal or update | `eAllocationFactoryAdminMismatch` | Use the instrument admin's factories (`test_configuration_update_replaces_and_revalidates`) |
 | Omitting a pool from a handover | its settlements fail `eConfigurationAuthorityMismatch` | `VenueDelegation_AdoptPools` (`test_adopt_recovers_pool_omitted_from_handover`) |
 | Proposing a second pool with an existing `poolId` | the ledger accepts it; both share the LP instrument and account | Enforce uniqueness in the backend and the DVV's tooling (`test_duplicate_pool_id_not_prevented_on_ledger`) |

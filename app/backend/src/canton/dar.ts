@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { type Template } from './ledger.js';
 import { requireObject, requireText } from './helpers.js';
 
@@ -15,6 +16,13 @@ export async function loadDarManifest(darPath: string): Promise<DarManifest> {
   if (!Object.hasOwn(requireObject(manifest.packages), requireText(manifest.main_package_id)))
     throw new Error(`DAR manifest ${path} does not list its main package`);
   return manifest;
+}
+
+/** Lists the manifests that have a matching DAR in the deployment directory. */
+export async function listDarManifests(directory: string) {
+  const files = new Set(await readdir(directory));
+  const dars = [...files].filter((file) => file.endsWith('.dar') && files.has(file.replace(/\.dar$/, '.json')));
+  return Promise.all(dars.map((file) => loadDarManifest(join(directory, file))));
 }
 
 /** Builds template IDs pinned to this package and queries using its name in the DAR. */

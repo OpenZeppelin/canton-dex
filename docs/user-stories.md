@@ -103,9 +103,8 @@ Example:
     sends pool proposals to the backend; fetches proposal status.
   - **Backend:** Checks settings and the minimum seed, submits the seed allocations and then the
     proposal naming them through the authorized participant, and tracks their ledger status.
-  - **DAML:** Checks the settings and the locked seed and records the operator's proposal; `dvv` can reject it,
-    which returns the seed, or the operator can withdraw it, after which the seed returns at
-    its deadline.
+  - **DAML:** Checks the settings and the locked seed and records the operator's proposal; `dvv` can reject it
+    or the operator can withdraw it; either way the seed returns at its deadline.
 
 - **Track pool creation.** Can follow `dvv`'s decision and see when an accepted
   proposal becomes a pool.
@@ -126,7 +125,7 @@ Example:
   - **Client:** Lists proposals and submits acceptance or rejection through the governance API.
   - **Backend:** Lists and submits the DVV's decision and tracks the result.
   - **DAML:** Acceptance settles the seed and creates the pool contracts, already funded,
-    atomically; rejection archives the proposal and returns the seed.
+    atomically; rejection archives the proposal, and the seed returns at its deadline.
 
 ### Pool Discovery
 

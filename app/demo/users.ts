@@ -138,7 +138,7 @@ export async function onboardDemoUser(
   )
     throw new Error(`Unexpected approval for demo trader ${username}`);
   if (onboarding.party_status !== 'CONFIRMED') await linkDemoParty(demo, onboarding, subject, partyHint);
-  const result = await retryIssuance({ db, ledger: onboardingLedger, log: console }, onboarding.id, { account });
+  const result = await retryIssuance({ db, ledger: onboardingLedger, log: console }, { account }, onboarding.id);
   const grantedPoolIds = result.ledgerSteps.map(({ poolId }) => poolId).toSorted();
   if (result.status !== 'COMPLETED' || !isDeepStrictEqual(grantedPoolIds, approvedPoolIds))
     throw new Error(

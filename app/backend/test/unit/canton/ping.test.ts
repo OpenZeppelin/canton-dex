@@ -1,6 +1,7 @@
+import { PING_TEMPLATE_ID } from '@canton-dex/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Ledger } from '../../../src/canton/ledger.js';
-import { findPing, pingTemplateId } from '../../../src/canton/ping.js';
+import { findPing } from '../../../src/canton/ping.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -19,7 +20,7 @@ const query = {
   recordedThrough: '2026-11-26T11:30:00.000Z',
 };
 const ping = {
-  templateId: pingTemplateId,
+  templateId: PING_TEMPLATE_ID,
   createArgument: { id: query.id, initiator: query.initiator, responder: query.responder },
   signatories: [query.initiator],
   observers: [query.responder],

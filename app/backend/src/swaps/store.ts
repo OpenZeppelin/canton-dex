@@ -5,22 +5,27 @@ import type {
   SwapListQuery,
   SwapRecoveryQuery,
   SwapRequest,
-  SwapRequestPage,
   SwapSettlement,
   SwapTerms,
 } from '@canton-dex/shared';
 import { toSwapSettlementId } from '@canton-dex/shared';
 import { sql, type ExpressionBuilder, type InferResult } from 'kysely';
-import type { Database, Db, StoredSettlementResult } from '../platform/database.js';
-import { HttpError } from '../platform/errors.js';
+import type { Database, Db, RecordedSkipReason, SkipReason, StoredSettlementResult } from '../platform/database.js';
+import type { RequestPageResult } from '../liquidity-requests/store.js';
 import { toIsoInstant } from '../platform/helpers.js';
 
 const PAGE_SIZE = 25;
 
 /** PostgreSQL's bytea escape format keeps Daml Text, including NUL, in text and JSONB columns. */
 const encodeText = (text: string) => text.replaceAll('\\', '\\\\').replaceAll('\0', '\\000');
-export const decodeText = (text: string) =>
-  text.replace(/\\(\\|000)/g, (escaped) => (escaped === '\\\\' ? '\\' : '\0'));
+const decodeText = (text: string) => text.replace(/\\(\\|000)/g, (escaped) => (escaped === '\\\\' ? '\\' : '\0'));
+
+/** The swap ID and request ID of a stored swap as Canton wrote them. */
+export const toDecodedSwap = <T extends { swapId: string; terms: SwapTerms }>({ swapId, terms, ...row }: T) => ({
+  ...row,
+  swapId: decodeText(swapId),
+  terms: { ...terms, requestId: decodeText(terms.requestId) },
+});
 
 export type SwapIntentKey = { partyId: string; grantCid: string; requestId: string };
 type CommittedSwapRequest = Omit<SwapRequest, 'inputReturned' | 'outputReleased'> & {
@@ -125,16 +130,21 @@ export function saveRecoveryPreparation(
 }
 
 /** The pool's skip reasons that a later pool state can clear, so the venue retries the swap. */
-export const DEFERRED_SWAP_SKIPS = ['BelowMinOut', 'OutputNotPositive', 'OutputOffCurve'];
+export const DEFERRED_SWAP_SKIPS: ReadonlySet<RecordedSkipReason> = new Set<SkipReason>([
+  'BelowMinOut',
+  'OutputNotPositive',
+  'OutputOffCurve',
+]);
 
-export const isSwapSettlementDeferred = (reason: string) => DEFERRED_SWAP_SKIPS.includes(reason);
+export const isSwapSettlementDeferred = (reason: RecordedSkipReason) => DEFERRED_SWAP_SKIPS.has(reason);
 
 function toSwapSettlement(
   commandId: string | null,
   cancelReason: string | null,
   result: StoredSettlementResult | null,
+  deferralReason: string | null,
 ): SwapSettlement | undefined {
-  if (!commandId) return undefined;
+  if (!commandId) return deferralReason ? { outcome: 'deferred', reason: deferralReason } : undefined;
   if (!result) return { outcome: cancelReason ? 'returning' : 'settling' };
   if (result.outcome === 'settled') return result;
   if (result.outcome === 'returned') return { outcome: 'returned' };
@@ -148,7 +158,7 @@ export async function loadSwapRequestPage(
   db: Db,
   scope: { partyId: string } | { pools: readonly PoolSummary[] },
   { cursor, search }: SwapListQuery,
-): Promise<SwapRequestPage> {
+): Promise<RequestPageResult<SwapRequest>> {
   const visible =
     'pools' in scope
       ? sql<boolean>`pool_id = any(${scope.pools.map(({ poolId }) => poolId)}::text[])`
@@ -173,7 +183,7 @@ export async function loadSwapRequestPage(
       .select(['ledger_offset', 'node_id'])
       .where('input_allocation', '=', cursor)
       .executeTakeFirst();
-    if (!boundary) throw new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
+    if (!boundary) return { outcome: 'invalid-cursor' };
     requests = requests.where(
       sql<boolean>`(ledger_offset, node_id) < (${boundary.ledger_offset}, ${boundary.node_id})`,
     );
@@ -190,6 +200,7 @@ export async function loadSwapRequestPage(
       'created_at as createdAt',
       'settlement_id as commandId',
       'cancel_reason as cancelReason',
+      sql<string | null>`case when deferred_until > now() then deferral_reason end`.as('reason'),
       sql<boolean>`input_withdrawal_update_id IS NOT NULL`.as('inputReturned'),
       sql<boolean>`output_withdrawal_update_id IS NOT NULL`.as('outputReleased'),
     ])
@@ -198,20 +209,22 @@ export async function loadSwapRequestPage(
     .orderBy('node_id', 'desc')
     .limit(PAGE_SIZE + 1)
     .execute();
-  const items = rows.slice(0, PAGE_SIZE).map(({ commandId, cancelReason, settlementResult, ...row }) => {
-    const settlement = toSwapSettlement(commandId, cancelReason, settlementResult);
+  const items = rows.slice(0, PAGE_SIZE).map(({ commandId, cancelReason, settlementResult, reason, ...row }) => {
+    const settlement = toSwapSettlement(commandId, cancelReason, settlementResult, reason);
     const returned = settlement?.outcome === 'returned';
     return {
-      ...row,
-      swapId: decodeText(row.swapId),
-      terms: { ...row.terms, requestId: decodeText(row.terms.requestId) },
+      ...toDecodedSwap(row),
       createdAt: toIsoInstant(row.createdAt),
       ...(settlement && { settlement }),
       inputReturned: row.inputReturned || returned,
       outputReleased: row.outputReleased || returned,
     };
   });
-  return { items, nextCursor: rows.length > PAGE_SIZE ? (items.at(-1)?.inputAllocation ?? null) : null };
+  return {
+    outcome: 'page',
+    items,
+    nextCursor: rows.length > PAGE_SIZE ? (items.at(-1)?.inputAllocation ?? null) : null,
+  };
 }
 
 export function selectCommittedSwap(db: Db, { partyId, grantCid, requestId }: SwapIntentKey) {

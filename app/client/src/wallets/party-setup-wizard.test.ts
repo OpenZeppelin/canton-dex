@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DexClientError } from '../client.js';
 import { createClientWith, createFakeSnapWallet, createFakeCip103Wallet } from '../test-support.js';
-import { isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
+import { isPreparationExpired, PING_TEMPLATE_ID, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
 import { createPartySetupWizard } from './party-setup-wizard.js';
 import { createGatewayWallet } from './gateway-wallet.js';
 import { createExtensionWallet } from './extension-wallet.js';
@@ -28,7 +28,7 @@ const getPreparationIdFor = (partyId: string, version = 1) =>
   `00000000-0000-4000-800${partyId === partyA ? '1' : '2'}-${String(version).padStart(12, '0')}`;
 const challenge: PartyChallenge = {
   preparationId: getPreparationIdFor(partyB),
-  templateId: 'a'.repeat(64) + ':Canton.Internal.Ping:Ping',
+  templateId: PING_TEMPLATE_ID,
   partyId: partyB,
   operator: 'venue::operator',
   challenge: 'Link sam for trader A (nonce)',
@@ -698,12 +698,15 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(provider.openCreation).not.toHaveBeenCalled();
   });
 
-  it('never submits a challenge for a different candidate, even when the names match', async () => {
+  it.each([
+    ['a different candidate, even when the names match', { partyId: partyB }, 'another party'],
+    ['another template', { templateId: 'b'.repeat(64) + ':Canton.Internal.Ping:Ping' }, 'another template'],
+  ])('never submits a challenge for %s', async (_name, change, error) => {
     const { linkExisting, onboarding, provider, challengeParty, confirmPartyChallenge } = setup();
-    challengeParty.mockResolvedValueOnce({ ...challenge, partyId: partyB });
+    challengeParty.mockResolvedValueOnce({ ...challengeFor(partyA), ...change });
     const flow = await linkExisting(partyA);
     await flow.link();
-    expect(flow.getSnapshot().error).toContain('another party');
+    expect(flow.getSnapshot().error).toContain(error);
     expect(provider.approvePing).not.toHaveBeenCalled();
     expect(confirmPartyChallenge).not.toHaveBeenCalled();
     expect(onboarding.verifiedPartyId).toBeNull();

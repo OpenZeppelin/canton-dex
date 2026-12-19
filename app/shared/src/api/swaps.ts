@@ -17,10 +17,10 @@ const epochMs = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 
 export const isVenueTime = (value: unknown): value is number => Value.Check(epochMs, value);
 
-/** Advances a venue time sample with the local monotonic clock. */
+/** Advances a venue time sample with the local clock, keeping the offset between the two. */
 export function createVenueClock(reportedAtMs: number): () => number {
-  const sampledAt = performance.now();
-  return () => reportedAtMs + Math.floor(performance.now() - sampledAt);
+  const offsetMs = reportedAtMs - Date.now();
+  return () => Date.now() + offsetMs;
 }
 
 export const SwapSnapshotQuery = Type.Object({ poolId: contractIdText }, { additionalProperties: false });

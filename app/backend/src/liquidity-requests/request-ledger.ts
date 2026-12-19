@@ -6,34 +6,40 @@ import type {
   SettlementId,
 } from '@canton-dex/shared';
 import { TokenStandardService } from '@canton-network/core-token-standard-service';
+import type { Static, TSchema } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 import { requireObject, requireText, signingWindowMs, toDisclosedContract } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import { listHoldingContracts } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
   createLedgerForCaller,
-  findActiveContractEvent,
   getChoiceExercises,
   isRecordTimePast,
   type Command,
-  type Contract,
   type Transaction,
 } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
+import type { VerifiedParty } from '../onboarding/workflow.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
+import { parsePoolInstrument } from '../venue/helpers.js';
 import { loadPackages } from '../venue/packages.js';
-import { listVenueContracts, loadSynchronizerId, loadVenueDvv, operatorLedger } from '../venue/pools.js';
+import {
+  getFactoryCids,
+  listTokenDisclosures,
+  listVenueContracts,
+  loadSynchronizerId,
+  loadVenueDvv,
+  operatorLedger,
+  parseTokenDecimals,
+} from '../venue/pools.js';
 
 /** The trader holds no single available holding that covers the amount of the request kind. */
 export const createHoldingMissing = (kind: LiquidityRequestKind, amount: string, instrumentId: string) =>
   new HttpError(409, `This ${kind} needs one available holding of at least ${amount} ${instrumentId}`);
 
 type SnapCommand = Pick<LiquidityWalletCommand, 'partyId' | 'synchronizerId' | 'disclosedContracts'>;
-
-/** The trader's verified party, with the key that signs for a Snap wallet. */
-export type SigningParty = Pick<PartyTopology, 'partyId'> &
-  ({ wallet: 'snap'; publicKey: string } | { wallet: 'cip103' });
 
 /** Reads the grant, pool, configuration and reserves from the same snapshot with the DVV's rights. */
 async function findRequestPool(partyId: string, poolId: string) {
@@ -52,73 +58,35 @@ async function findRequestPool(partyId: string, poolId: string) {
     return duplicate ? undefined : contract;
   };
   const configuration = findUniqueContract(config.id);
-  const reserves = findUniqueContract(state.id);
-  if (!selected || !configuration || !reserves || configuration.value.venueOperator !== reserves.value.venueOperator)
+  const poolState = findUniqueContract(state.id);
+  if (!selected || !configuration || !poolState || configuration.value.venueOperator !== poolState.value.venueOperator)
     throw new HttpError(409, 'The venue cannot identify the current pool configuration and reserves');
-  const parsePoolToken = (value: unknown) => {
-    const { instrument, decimals } = requireObject(value);
-    const { admin, id } = requireObject(instrument);
-    return { admin: requireText(admin), id: requireText(id), decimals: Number(requireText(decimals)) };
-  };
-  const base = parsePoolToken(selected.value.baseToken);
-  const quote = parsePoolToken(selected.value.quoteToken);
-  const lp = parsePoolToken(selected.value.lpToken);
+  const { baseToken, quoteToken, lpToken } = selected.value;
   return {
     dvv,
     grant,
     pool: selected,
     config: configuration,
-    base,
-    quote,
-    lp,
-    state: reserves,
-    stateCid: reserves.contractId,
-    baseDecimals: base.decimals,
-    quoteDecimals: quote.decimals,
-    baseReserve: requireText(reserves.value.baseReserve),
-    quoteReserve: requireText(reserves.value.quoteReserve),
-    lpTokenSupply: requireText(reserves.value.lpTokenSupply),
+    base: parsePoolInstrument(baseToken),
+    quote: parsePoolInstrument(quoteToken),
+    lp: parsePoolInstrument(lpToken),
+    state: poolState,
+    // With the reserves, the precisions make the pool quotable by the shared quote functions.
+    baseDecimals: parseTokenDecimals(baseToken),
+    quoteDecimals: parseTokenDecimals(quoteToken),
+    baseReserve: requireText(poolState.value.baseReserve),
+    quoteReserve: requireText(poolState.value.quoteReserve),
+    lpTokenSupply: requireText(poolState.value.lpTokenSupply),
   };
 }
 
 export type RequestPool = NonNullable<Awaited<ReturnType<typeof findRequestPool>>>;
 
-type FactoryKind = 'allocationFactory' | 'settlementFactory';
-
-/** The configuration's factory contract IDs for these pool tokens and kinds, in token order. */
-export function getFactoryCids(
-  config: Contract,
-  tokens: readonly ('base' | 'quote' | 'lp')[],
-  factoryKinds: readonly FactoryKind[],
-) {
-  const factories = requireObject(config.value.factories);
-  return tokens.flatMap((token) => factoryKinds.map((kind) => requireText(requireObject(factories[token])[kind])));
-}
-
-/** Discloses the configured token factories and any reserve holdings the command spends, once per contract. */
-export async function listLiquidityTokenDisclosures(
-  dvv: string,
-  config: Contract,
-  factoryKinds: readonly FactoryKind[],
-  undisclosedMessage: string,
-  holdingCids: readonly string[] = [],
-) {
-  const factoryCids = getFactoryCids(config, ['base', 'quote', 'lp'], factoryKinds);
-  return Promise.all(
-    [...new Set([...factoryCids, ...holdingCids])].map(async (id) => {
-      const event = await findActiveContractEvent(operatorLedger.api, id, dvv, true);
-      if (!event?.createdEventBlob) throw new HttpError(409, undisclosedMessage);
-      return toDisclosedContract(event);
-    }),
-  );
-}
-
 /** The trader's command on their grant, with the pool, configuration, grant and allocation factories disclosed. */
-async function loadRequestCommand(party: SigningParty, pool: RequestPool): Promise<LiquidityWalletCommand> {
-  const factories = await listLiquidityTokenDisclosures(
+async function loadRequestCommand(party: VerifiedParty, pool: RequestPool): Promise<LiquidityWalletCommand> {
+  const factories = await listTokenDisclosures(
     pool.dvv,
-    pool.config,
-    ['allocationFactory'],
+    getFactoryCids(pool.config, ['base', 'quote', 'lp'], ['allocationFactory']),
     'The venue cannot disclose the allocation factory',
   );
   return {
@@ -168,8 +136,11 @@ async function prepareSnapRequest(
   return { ...snap, expiresAt };
 }
 
+const createHistoryUnavailable = (options?: ErrorOptions) =>
+  new HttpError(503, 'The venue cannot verify the request history', undefined, options);
+
 /** What identifies one request in the ledger history: its choice on the grant, its terms and where to start. */
-export interface RequestAllocationQuery<K extends LiquidityRequestKind = LiquidityRequestKind> {
+interface RequestAllocationQuery<K extends LiquidityRequestKind = LiquidityRequestKind> {
   choice: string;
   beginOffset: number;
   preparation: {
@@ -226,10 +197,32 @@ async function findRequestAllocations<K extends LiquidityRequestKind>({
     // Canton filters by package name. The exercise above must match the exact package the trader approved.
     [access.query],
     matchRequest,
-  ).catch(() => undefined);
-  if (!result || result.outcome === 'incomplete')
-    throw new HttpError(503, 'The venue cannot verify the request history');
+  ).catch((cause: unknown) => {
+    throw createHistoryUnavailable({ cause });
+  });
+  if (result.outcome === 'incomplete') throw createHistoryUnavailable();
   return result.outcome === 'found' ? result.result : undefined;
+}
+
+/**
+ * The kind's parser of the settlement ID of terms read from the ledger, which throws on terms of another shape, and the
+ * search for the allocations its request choice returned.
+ */
+export function createRequestHistory<K extends LiquidityRequestKind, T extends TSchema>(
+  kind: K,
+  choice: string,
+  termsSchema: T,
+  toSettlementId: (terms: Static<T>) => SettlementId<K>,
+) {
+  function parseSettlementId(terms: Record<string, unknown>) {
+    if (!Value.Check(termsSchema, terms)) throw new Error(`Invalid ${kind} terms in the ledger history`);
+    return toSettlementId(terms);
+  }
+  return {
+    parseSettlementId,
+    findAllocations: (query: Omit<RequestAllocationQuery<K>, 'choice' | 'parseSettlementId'>) =>
+      findRequestAllocations({ ...query, choice, parseSettlementId }),
+  };
 }
 
 /** Reads pools, prepares and executes the trader's requests, and observes their allocations as the venue. */
@@ -238,7 +231,6 @@ export const requestLedger = {
   loadRequestCommand,
   listTraderHoldings,
   prepareSnapRequest,
-  findRequestAllocations,
   loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
   executeRequest: (
     trader: Caller,

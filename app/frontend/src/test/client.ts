@@ -25,13 +25,13 @@ export function createClientForTest() {
   return {
     loadProfile: vi.fn<DexClient['loadProfile']>().mockRejectedValue(unexpected),
     faucet: {
-      loadClaim: vi.fn<DexClient['faucet']['loadClaim']>().mockRejectedValue(unexpected),
+      findClaim: vi.fn<DexClient['faucet']['findClaim']>().mockRejectedValue(unexpected),
       listClaims: vi.fn<DexClient['faucet']['listClaims']>().mockRejectedValue(unexpected),
       listInstruments: vi.fn<DexClient['faucet']['listInstruments']>().mockRejectedValue(unexpected),
       listBalances: vi.fn<DexClient['faucet']['listBalances']>().mockRejectedValue(unexpected),
-      prepareClaim: vi.fn<DexClient['faucet']['prepareClaim']>().mockRejectedValue(unexpected),
-      prepareWalletGrant: vi.fn<DexClient['faucet']['prepareWalletGrant']>().mockRejectedValue(unexpected),
-      submitClaim: vi.fn<DexClient['faucet']['submitClaim']>().mockRejectedValue(unexpected),
+      prepareSnapClaim: vi.fn<DexClient['faucet']['prepareSnapClaim']>().mockRejectedValue(unexpected),
+      prepareCip103Grant: vi.fn<DexClient['faucet']['prepareCip103Grant']>().mockRejectedValue(unexpected),
+      submitSnapClaim: vi.fn<DexClient['faucet']['submitSnapClaim']>().mockRejectedValue(unexpected),
     },
     onboarding: {
       loadOwnOnboarding: vi.fn<DexClient['onboarding']['loadOwnOnboarding']>().mockRejectedValue(unexpected),
@@ -77,7 +77,20 @@ export function createClientForTest() {
         .fn<DexClient['withdrawalRequests']['listWithdrawalRequests']>()
         .mockRejectedValue(unexpected),
     },
+    governance: {
+      listPoolProposalReviews: vi
+        .fn<DexClient['governance']['listPoolProposalReviews']>()
+        .mockRejectedValue(unexpected),
+      acceptPoolProposal: vi.fn<DexClient['governance']['acceptPoolProposal']>().mockRejectedValue(unexpected),
+    },
     admin: {
+      loadPoolProposalOptions: vi.fn<DexClient['admin']['loadPoolProposalOptions']>().mockRejectedValue(unexpected),
+      reviewPoolProposal: vi.fn<DexClient['admin']['reviewPoolProposal']>().mockRejectedValue(unexpected),
+      authorizePoolProposal: vi.fn<DexClient['admin']['authorizePoolProposal']>().mockRejectedValue(unexpected),
+      listPoolProposals: vi.fn<DexClient['admin']['listPoolProposals']>().mockResolvedValue([]),
+      listPoolSeeds: vi.fn<DexClient['admin']['listPoolSeeds']>().mockResolvedValue([]),
+      withdrawPoolProposal: vi.fn<DexClient['admin']['withdrawPoolProposal']>().mockRejectedValue(unexpected),
+      recoverPoolSeed: vi.fn<DexClient['admin']['recoverPoolSeed']>().mockRejectedValue(unexpected),
       listOnboardings: vi.fn<DexClient['admin']['listOnboardings']>().mockRejectedValue(unexpected),
       reviewOnboarding: vi.fn<DexClient['admin']['reviewOnboarding']>().mockRejectedValue(unexpected),
       pausePool: vi.fn<DexClient['admin']['pausePool']>().mockRejectedValue(unexpected),

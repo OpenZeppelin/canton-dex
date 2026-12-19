@@ -1,4 +1,7 @@
+import { readFile } from 'node:fs/promises';
+import { DecimalRangeError } from '@canton-dex/shared';
 import { expect, it } from 'vitest';
+import { SKIP_REASONS } from '../../../src/platform/database.js';
 import { createSettlementDryRun, type DryRunOutcome } from '../../../src/settlements/dry-run.js';
 import { createLaterDeadline, createPastDeadline } from '../../settlement-fixture.js';
 
@@ -27,4 +30,31 @@ it('continues from the state the requests of the previous call left', () => {
 it('skips a request past its deadline before its own checks, so the next one keeps the state', () => {
   const requests = [toRequest(3, createPastDeadline()), toRequest(4)];
   expect(createDryRun(5)(requests)).toEqual([{ request: requests[0], reason: 'Expired' }]);
+});
+
+it('leaves out a request with an amount outside the Decimal range, so the next one keeps the state', () => {
+  const requests = [toRequest(3), toRequest(4)];
+  const dryRun = createSettlementDryRun(5, getDeadline, (balance, request) => {
+    if (request === requests[0]) throw new DecimalRangeError();
+    return take(balance, request);
+  });
+  expect(dryRun(requests)).toEqual([{ request: requests[0], reason: 'OutOfRange' }]);
+});
+
+it('throws any other error of the checks of a request', () => {
+  const dryRun = createSettlementDryRun(5, getDeadline, () => {
+    throw new RangeError('The amount must be nonnegative decimal text');
+  });
+  expect(() => dryRun([toRequest(1)])).toThrow('nonnegative decimal text');
+});
+
+it('knows every skip reason of the pool contract', async () => {
+  const tokens = await readFile(new URL('../../../../contracts/daml/Lib/Tokens.daml', import.meta.url), 'utf8');
+  const [, constructors = ''] = /data SkipReason\s*=([^]*?)deriving/.exec(tokens) ?? [];
+  expect(
+    constructors
+      .split(/[\s|]+/)
+      .filter(Boolean)
+      .toSorted(),
+  ).toEqual(SKIP_REASONS.toSorted());
 });

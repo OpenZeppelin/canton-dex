@@ -20,6 +20,7 @@ import {
   toSubject,
   useOnboardingApp,
 } from '../onboarding/harness.js';
+import { createContract } from '../../ledger-fixture.js';
 
 vi.mock(import('../../../src/withdrawals/withdrawal-ledger.js'));
 
@@ -116,7 +117,12 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
     const withdrawals = vi.mocked(withdrawalLedger, true);
     const poolId = fixture.depositPoolId;
     const input = { poolId, lpAmount: '15', toleranceBps: 50 };
-    const pool = { ...fixture.reserves, stateCid: fixture.stateCid, baseDecimals: 6, quoteDecimals: 6 };
+    const pool = {
+      ...fixture.reserves,
+      state: createContract('pool-state', fixture.stateCid, {}),
+      baseDecimals: 6,
+      quoteDecimals: 6,
+    };
     const recorded = { ...fixture.allocations, updateId: 'update', ledgerOffset: 101, nodeId: 3 };
     const hash = randomBytes(32);
     const findPool = vi.mocked(withdrawals.findWithdrawalPool, { partial: true });
@@ -224,7 +230,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
       const subject = toSubject('withdraw-review', name);
       await app.registerSigner(subject);
       const quote = (await requestQuote(subject)).json<WithdrawalQuote>();
-      findPool.mockResolvedValue({ ...pool, stateCid: currentState });
+      findPool.mockResolvedValue({ ...pool, state: createContract('pool-state', currentState, {}) });
       const response = await withdrawalRoutes(subject).prepare({ ...quote, ...changes });
       expect(response.statusCode).toBe(409);
       expect(response.json()).toMatchObject({ code: 'WITHDRAWAL_QUOTE_CHANGED' });

@@ -197,6 +197,8 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
     ledger.submitSettlement.mockRejectedValueOnce({ grpcCodeValue });
     await pollSettlements();
     const prior = await loadAttempt(id);
+    // The pool waits out the retry delay of its failed pass.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000);
     ledger.findSettlement.mockResolvedValueOnce({ outcome: 'incomplete' });
     await pollSettlements();
     expect(ledger.submitSettlement).toHaveBeenCalledOnce();

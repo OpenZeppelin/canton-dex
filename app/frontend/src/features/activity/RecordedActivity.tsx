@@ -6,6 +6,7 @@ import { listActivityIds, subscribeToActivityIds, type ActivityReference } from 
 import { ErrorBanner, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { DefinitionList } from '../pools/DefinitionList';
+import { formatRequestResult } from '../pools/helpers';
 
 const PAGE_SIZE = 10;
 type ActivityKind = ActivityReference['kind'];
@@ -21,11 +22,18 @@ interface ActivityStatus {
   recheck?: boolean;
 }
 
-const liquidityStatuses: Record<LiquidityRequestStatus['outcome'], ActivityStatus> = {
+const liquidityStatuses: Record<Exclude<LiquidityRequestStatus['outcome'], 'confirmed'>, ActivityStatus> = {
   pending: { text: 'Waiting for Canton to record the allocations', recheck: true },
-  confirmed: { text: 'Allocations recorded' },
   expired: { text: 'Expired before Canton recorded the allocations' },
 };
+
+/** A recorded request shows its result, and is checked again until the result is final. */
+function getLiquidityActivityStatus(status: LiquidityRequestStatus): ActivityStatus {
+  if (status.outcome !== 'confirmed') return liquidityStatuses[status.outcome];
+  const { result } = status;
+  const final = result.outcome === 'settled' || (result.outcome === 'not-settled' && result.funds !== 'returning');
+  return { text: formatRequestResult({ status: 'confirmed', result }), recheck: !final };
+}
 
 function ActivityRow({
   label,
@@ -72,7 +80,9 @@ function LiquidityActivityRow({
 }) {
   const check =
     kind === 'deposit' ? client.depositRequests.reconcileDeposit : client.withdrawalRequests.reconcileWithdrawal;
-  const { data, error, reload } = useAsync(async (signal) => liquidityStatuses[(await check(id, { signal })).outcome]);
+  const { data, error, reload } = useAsync(async (signal) => getLiquidityActivityStatus(await check(id, { signal })), {
+    pollWhile: (status) => status.recheck === true,
+  });
   return <ActivityRow label={activityTabs[kind].label} id={id} status={data} onCheck={reload} error={error} />;
 }
 

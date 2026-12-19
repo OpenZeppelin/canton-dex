@@ -1,6 +1,6 @@
--- | A hostile implementation of the allocation interface, and the proof that neither cancel
--- path of the DEX ever exercises one: the pool's cancel and a proposal's rejection reach only
--- contracts signed by one of the pool's token admins.
+-- | A hostile implementation of the allocation interface, and the proof that the DEX never
+-- exercises one: the pool's cancel reaches only contracts signed by one of the pool's token
+-- admins, and a proposal's rejection exercises no seed allocation at all.
 module ForeignAllocations where
 
 import DA.Assert ((===))
@@ -11,10 +11,11 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity
-import Lib.Tokens (CancelReason(..))
+import Lib.Tokens (CancelReason(..), PoolToken(..), allocationSpec, iterationFunding)
 import Pool
 import PoolFactory
 import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount)
 import VenueDelegation
@@ -57,10 +58,78 @@ foreignSpecification foreign = A.AllocationSpecification with
   admin = foreign.claimedAdmin; authorizer = basicAccount foreign.attacker; transferLegSides = []
   settlementDeadline = None; nextIterationFunding = Some TextMap.empty; committed = True; meta = emptyMetadata
 
+-- | A seed allocation of the attacker's own, signed by the attacker alone, that reports exactly
+-- the terms a proposal's seed check expects. Its cancel body is ForeignAllocation's.
+template ForeignSeedAllocation
+  with
+    attacker : Party
+    dvv : Party
+    settlement : A.SettlementInfo
+    specification : A.AllocationSpecification
+    createdAt : Time
+  where
+    signatory attacker
+    observer dvv
+
+    interface instance A.Allocation for ForeignSeedAllocation where
+      view = A.AllocationView with
+        originalAllocationCid = None; settlement; allocation = specification
+        holdingCids = []; createdAt; numIterations = 0; expiresAt = None
+        availableActions = Map.empty; meta = emptyMetadata
+      allocation_settleExtraObservers _ = []
+      allocation_cancelExtraObservers _ = []
+      allocation_withdrawExtraObservers _ = []
+      allocation_settleImpl _ _ = abort "a foreign allocation never settles"
+      allocation_withdrawImpl _ _ = abort "a foreign allocation never withdraws"
+      allocation_cancelImpl _ _ = do
+        _ <- create VenueDelegation with dvv; venueOperator = attacker
+        pure A.AllocationResult with
+          output = A.AllocationResult_Cancelled; authorizerHoldingCids = TextMap.empty; meta = emptyMetadata
+
+-- | Rejecting a stranger's proposal runs none of its seed's code with the DVV's authority (finding H-02).
+-- Any party can write a proposal that names itself as both reserve-token admins and seed it with
+-- allocations it signed, so no check against the proposal's own admins can tell them from real
+-- ones. The rejection therefore exercises no seed allocation.
+test_reject_runs_no_seed_code : Script ()
+test_reject_runs_no_seed_code = script do
+  (f, mallory) <- traderFixture (setupWithReserves 100.0 300.0) "Mallory"
+  let parties = f.parties
+  honest <- settingsFor parties
+  terms <- seedTerms 100.0 200.0
+  let token id = PoolToken with instrument = (H.InstrumentId with admin = mallory; id); decimals = 6
+      settings = honest with poolId = "forged"; baseToken = token "FORGED-BASE"; quoteToken = token "FORGED-QUOTE"
+      tokens = settingsTokens settings
+      seedInfo = seedSettlement f.venue.factoryCid settings terms
+      forge poolToken budget = do
+        createdAt <- getTime
+        cid <- submit mallory $ createCmd ForeignSeedAllocation with
+          attacker = mallory; dvv = parties.dvv; settlement = seedInfo; createdAt
+          specification = allocationSpec poolToken (basicAccount mallory) terms.settlementDeadline
+            [] (iterationFunding poolToken budget) emptyMetadata
+        pure (toInterfaceContractId @A.Allocation cid)
+  baseAllocation <- forge tokens.base terms.baseAmount
+  quoteAllocation <- forge tokens.quote terms.quoteAmount
+  let seed = PoolSeed with provider = mallory; terms; baseAllocation; quoteAllocation
+
+  -- Mallory writes the proposal herself: it needs only her signature, and the DVV observes it.
+  proposal <- submit mallory $ createCmd PoolProposal with
+    factoryCid = f.venue.factoryCid; venueOperator = mallory; settings; seed
+
+  -- The DVV rejects the stranger's proposal.
+  rejection <- trySubmit (actAs parties.dvv) $ exerciseCmd proposal PoolProposal_Reject
+
+  -- Nothing may run with the DVV's authority: no delegation may name the attacker.
+  delegations <- query @VenueDelegation mallory
+  let granted = [delegation | (_, delegation) <- delegations, delegation.venueOperator == mallory]
+  assertMsg ("H-02: the DVV's rejection " <> either (const "failed") (const "succeeded") rejection
+      <> " and ran the attacker's cancel with the DVV's authority, creating " <> show (length granted)
+      <> " DVV-signed delegations naming the attacker as venue operator")
+    (null granted)
+
 -- | The venue never runs a stranger's contract with the DVV's authority: a fake allocation cannot be cancelled through the pool or a rejection.
--- Verifies INV-58, INV-67. Neither cancel path exercises a foreign allocation: the pool's cancel and a proposal's
--- rejection both require the admin of one of the pool's tokens to have signed the contract,
--- which a foreign template cannot carry, whether it names its own admin or impersonates one.
+-- Verifies INV-58, INV-67. Neither path exercises a foreign allocation: the pool's cancel requires the admin of one
+-- of the pool's tokens to have signed the contract, which a foreign template cannot carry, whether it names its own
+-- admin or impersonates one; a proposal's rejection exercises no seed allocation.
 test_cancel_refuses_foreign_allocation : Script ()
 test_cancel_refuses_foreign_allocation = script do
   (f, mallory) <- traderFixture (setupWithReserves 100.0 300.0) "Mallory"
@@ -81,7 +150,8 @@ test_cancel_refuses_foreign_allocation = script do
     submitFailsWith eAllocationAdminNotSignatory (settlementOptions f disclosures) $
       cancelCmd f settlementId [cid] Screening
 
-  -- Through a rejection: a proposal whose seed is two foreign allocations is refused the same way.
+  -- Through a rejection: a proposal whose seed is two foreign allocations is discarded without
+  -- exercising either of them.
   settings <- settingsFor parties
   terms <- seedTerms 100.0 200.0
   let seedInfo = seedSettlement f.venue.factoryCid settings terms
@@ -90,8 +160,7 @@ test_cancel_refuses_foreign_allocation = script do
   let seed = PoolSeed with provider = mallory; terms; baseAllocation; quoteAllocation
   proposal <- submit parties.venueOperator $ createCmd PoolProposal with
     factoryCid = f.venue.factoryCid; venueOperator = parties.venueOperator; settings; seed
-  submitFailsWith eAllocationAdminNotSignatory (actAs parties.dvv) $
-    exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
+  submit parties.dvv $ exerciseCmd proposal PoolProposal_Reject
 
   -- Nothing ran with dvv's authority: no delegation names the attacker.
   delegations <- query @VenueDelegation parties.dvv

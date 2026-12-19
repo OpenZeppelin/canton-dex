@@ -1,7 +1,7 @@
 import { Button } from '@openzeppelin/ui-components';
 import { formatTolerance, TOLERANCE_PRESETS_BPS } from './helpers';
 
-/** The tolerance presets a trader picks from, with the chosen one pressed. */
+/** The tolerance presets a trader picks from, with the chosen one pressed. Picking the chosen one again changes nothing. */
 export function TolerancePicker({
   toleranceBps,
   disabled,
@@ -24,7 +24,7 @@ export function TolerancePicker({
             aria-pressed={preset === toleranceBps}
             disabled={disabled}
             onClick={() => {
-              onChange(preset);
+              if (preset !== toleranceBps) onChange(preset);
             }}
           >
             {formatTolerance(preset)}
