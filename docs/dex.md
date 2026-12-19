@@ -539,57 +539,52 @@ into the reserves: such a choice would itself be a donation path.
 
 ### Privacy and Visibility Model
 
-Canton guarantees reads only to a contract's signatories and observers; other
-parties see a contract only transiently, when a transaction they witness
-divulges it. Target visibility per template:
+Who sees a contract follows from its signatories and observers. The table
+lists the venue's contracts and the registry contracts a request touches,
+the latter as the OpenZeppelin registry defines them:
 
 | Contract | Signatories | Observers |
 |---|---|---|
-| `Pool` | `dvv` party | `vo` party |
-| `PoolState` | `dvv` party | `vo` party (the current operator; replaced at handover) |
-| `Allocation` | instrument registry admin, the leg's authorizer | settlement executors |
-| `EventLog` events | instrument registry admin | the leg's authorizer, settlement executors |
-| LP-token holding | `dvv` party (LP-token registry admin), owner | none |
+| `PoolFactory`, `VenueDelegation`, `PoolConfig`, `PoolState` | `dvv` | the current operator |
+| `Pool` | `dvv` | the operator that proposed it |
+| `PoolProposal` | the operator | `dvv` |
+| `PoolAccess` | `dvv` | the trader |
+| `SwapReceipt`, `LiquidityReceipt` | `dvv` | the trader, the operator that settled the request |
+| Allocation | the instrument's admin, the party that locked it | `dvv`, as executor |
+| Holding | the instrument's admin, the owner | none |
 
 Consequences:
 
-- **Traders hold no observer status on the pool's state.** Observer
-  status would broadcast every reserve update (the venue's full
-  flow, reconstructable by anyone) and multiply the swap's write cost per
+- **Traders do not observe the pool's state.** Observer status would
+  broadcast every reserve update and multiply a batch's write cost per
   recipient ([section 6.1](#61-traffic-costs)). Reserves are not secret,
-  though: the operator's API serves them with every quote, to any trader
-  with access to the pool, together with the current `PoolState` as a
-  disclosed contract, against which the served figures can be checked; the
-  receipt of a settled request names
-  the state the batch started from. Only the first request of a batch is
-  priced on exactly that state; later ones are priced on the reserves earlier
-  requests left, which no receipt reveals, so that no trader learns another's
-  fill.
-  Configuration parameters - the instrument pair, `feeBps` - and each pool's
-  pause status are published through the operator's API. Whether an
-  instrument's own registry reveals reserves, pending orders or
-  counterparties to parties outside the venue is a property of that
-  registry, recorded per instrument by the listing policy. The venue
-  operator observes the configuration and the state, so the backend quotes
-  from its own projection. Its pre-flight and settlement also need contracts
-  only `dvv` sees, the traders' grants and, after a handover, the `Pool`: the
-  operator is hosted on one of `dvv`'s participants and reads as `dvv`, or a
-  separate service reads as `dvv` and passes those contracts to the operator
-  as explicit disclosures. The handover choice does not change who hosts
-  `dvv`: giving the new operator this view, and taking it from the former one,
-  is a separate topology step.
+  though: the operator's API serves each pool's instruments, reserves and
+  pause status to every signed-in account, and a quote adds the fee and the
+  current `PoolState` as a disclosed contract, against which the served
+  figures can be checked. A receipt names the state its batch started from;
+  only the first request of a batch is priced on exactly that state, so no
+  receipt reveals another trader's fill.
 - **The venue adds no cross-trader visibility.** No venue contract or choice
-  shows one trader another trader's requests, legs, receipts or holdings:
-  receipts have a single trader observer, allocations are per trader, and
-  batch choices have no observers. What a registry reveals inside its own
-  settlement is outside the venue's control.
-- **The venue operator sees everything.**
+  shows one trader another trader's requests, legs, receipts or holdings: a
+  grant and a receipt have a single trader observer, allocations are per
+  trader, and batch choices have no observers.
+- **The operator sees the whole venue.** It observes the configuration and
+  the state, and quotes from them. Settlement also needs contracts only
+  `dvv` sees - the traders' grants and allocations and, after a handover,
+  the `Pool` - so the operator is hosted on one of `dvv`'s participants and
+  reads as `dvv`, or a separate service reads as `dvv` and passes those
+  contracts on as explicit disclosures. A handover does not change who hosts
+  `dvv`: giving the new operator this view, and taking it from the former
+  one, is a separate topology step.
+- **Each registry sees its own instrument.** An instrument's admin signs
+  every holding and allocation of that instrument, so it sees the pool's
+  reserve of it, every request that touches it, with the request's full
+  terms, which the settlement id encodes, and the reason code of a returned
+  request. What a registry shows other parties inside its own settlement, or
+  publishes, is that registry's property, recorded per instrument by the
+  listing policy.
 - **No identity contract on ledger**
   ([know-your-customer](#d3-know-your-customer)).
-- **The optional auditor sees what the `dvv` sees.** Observation-mode hosting of
-  `dvv` is a deliberate disclosure that turns the venue's private
-  view into an accountable one
-  ([trust topology](#decentralization-and-trust-topology)).
 
 ### D1: Compliance through Pool Access
 
