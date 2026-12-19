@@ -2,6 +2,7 @@ import {
   calculateSwapOutput,
   decimalToUnits,
   EMPTY_EXTRA_ARGS,
+  isAtLeastMinimum,
   isPositiveDecimal,
   SwapTerms,
   toSwapSettlementId,
@@ -13,6 +14,7 @@ import { parseDecimal, requireList, requireObject, requireText, toDisclosedContr
 import { scanHistory } from '../canton/history.js';
 import { createExerciseCommand, getChoiceExercises, type Transaction } from '../canton/ledger.js';
 import type { SwapSettlementResult } from '../platform/database.js';
+import { createSettlementDryRun } from '../settlements/dry-run.js';
 import {
   createRejectionLookupError,
   type SettlementAttempt,
@@ -50,12 +52,7 @@ export async function loadSwapSettlementState(poolId: string, operator: string) 
   return { stateCid: poolState.contractId, configCid: configuration.contractId };
 }
 
-function createSwapSettlementArgument(
-  operator: string,
-  request: SwapSettlementRequest,
-  { poolContract, configuration, poolState }: SettlementPool,
-) {
-  const { terms, partyId, grantCid, inputAllocation, outputAllocation } = request;
+function getSwapAmountOut(terms: SwapTerms, { poolContract, poolState, configuration }: SettlementPool) {
   const price = calculateSwapOutput(
     { direction: terms.direction, amountIn: terms.amountIn },
     {
@@ -67,17 +64,36 @@ function createSwapSettlementArgument(
     },
   );
   if (price.outcome === 'invalid-pool') throw new Error('Cannot price the current pool state');
+  // The pool skips a zero output before it prices the swap, where a reserve above the largest Decimal aborts.
+  return price.outcome === 'priced' ? price.amountOut : '0';
+}
+
+async function loadSettlementDryRun(attempt: Attempt) {
+  if (requireSettlementSwap(attempt).cancelReason) return () => [];
+  return createSettlementDryRun<SettlementPool, SwapSettlementRequest>(
+    await loadSettlementPool(attempt.operator, attempt.poolId),
+    ({ terms }) => terms.settlementDeadline,
+    (state, { terms, cancelReason }) => {
+      if (cancelReason) return { outcome: 'settled', state };
+      const amountOut = getSwapAmountOut(terms, state);
+      if (isAtLeastMinimum(amountOut, terms.minOut)) return { outcome: 'settled', state };
+      return { outcome: 'skipped', reason: isPositiveDecimal(amountOut) ? 'BelowMinOut' : 'OutputNotPositive' };
+    },
+  );
+}
+
+function createSwapSettlementArgument(operator: string, request: SwapSettlementRequest, pool: SettlementPool) {
+  const { terms, partyId, grantCid, inputAllocation, outputAllocation } = request;
   const assetArgs = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };
   return {
     venueOperator: operator,
-    configCid: configuration.contractId,
-    stateCid: poolState.contractId,
+    configCid: pool.configuration.contractId,
+    stateCid: pool.poolState.contractId,
     requests: [
       {
         accessCid: grantCid,
         request: { trader: partyId, terms, inputAllocation, outputAllocation },
-        // The pool skips a zero output before it prices the swap, where a reserve above the largest Decimal aborts.
-        amountOut: price.outcome === 'priced' ? price.amountOut : '0',
+        amountOut: getSwapAmountOut(terms, pool),
         tokenArgs: { input: assetArgs, output: assetArgs },
       },
     ],
@@ -203,9 +219,10 @@ function parseSettlement(tx: Transaction, templateId: string, attempt: Attempt):
   return { outcome: 'settled', updateId, stateCid, receiptCid: requireText(outcome.receiptCid), amountOut };
 }
 
-export const swapSettlementLedger: SettlementLedger<SwapSettlementRequest, SwapSettlementResult> = {
+export const swapSettlementLedger: Required<SettlementLedger<SwapSettlementRequest, SwapSettlementResult>> = {
   loadOperator: () => operatorLedger.loadPrimaryParty(),
   loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
+  loadSettlementDryRun,
   async findSettlement(attempt) {
     const { delegation } = await loadPackages();
     return scanHistory(

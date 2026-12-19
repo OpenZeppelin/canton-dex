@@ -204,7 +204,7 @@ export interface WithdrawalRequestsTable extends DeferralColumns {
   created_at: Generated<string>;
 }
 
-export interface SwapRequestsTable {
+export interface SwapRequestsTable extends DeferralColumns {
   input_allocation: string;
   output_allocation: string;
   trader_party: string;

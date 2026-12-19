@@ -3,7 +3,9 @@ import { sql, type InferResult } from 'kysely';
 import type { Db, SwapSettlementResult } from '../platform/database.js';
 import { toPendingSettlement, type SettlementAttempt, type SettlementStore } from '../settlements/settlement-engine.js';
 import {
+  deferSkippedRequests,
   insertSettlementRow,
+  isRetryDue,
   saveSettlementOffset,
   saveSettlementRowResult,
   SKIP_CANCEL_REASONS,
@@ -64,7 +66,7 @@ function selectSettlementQueue(db: Db) {
           eb('r.output_withdrawal_update_id', 'is', null),
           eb('r.cancel_reason', 'is', null),
           eb.or([
-            eb('r.settlement_id', 'is', null),
+            eb.and([eb('r.settlement_id', 'is', null), isRetryDue('r')]),
             eb(sql<string>`attempt.result->>'outcome'`, 'in', ['skipped', 'grant-archived', 'grant-inactive']),
           ]),
         ]),
@@ -193,6 +195,14 @@ async function insertSwapSettlement(db: Db, attempt: SettlementAttempt<SwapSettl
 export const swapSettlementStore: SettlementStore<SwapSettlementRequest, SwapSettlementResult> = {
   listUnsettledPools: (db) => selectSettlementQueue(db).select('r.pool_id as poolId').distinct().execute(),
   findNextSettlement,
+  deferRequests: (db, skipped) =>
+    deferSkippedRequests(
+      db,
+      'swap_requests',
+      skipped,
+      ({ inputAllocation, terms }) => ({ requestId: inputAllocation, deadline: terms.settlementDeadline }),
+      'input_allocation',
+    ),
   insertSettlement: insertSwapSettlement,
   saveSettlementOffset,
   saveSettlementResult: (db, { commandId }, result) => saveSettlementRowResult(db, commandId, result),
