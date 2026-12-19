@@ -70,7 +70,7 @@ concerns.
 | Feature Category | In-Scope Architectural Components |
 |---|---|
 | Market Structure | A **spot** exchange whose enabling primitive is the **atomic DvP swap**. The venue built out in full is a constant-product AMM with a single liquidity pool per instrument pair (`x · y = k`). |
-| Core Flows | Four flows (parties defined in [party topology](#party-and-role-model-topology)) modeled over one settlement boundary: **pool creation** (the `dvv` party instantiates a `Pool`), **liquidity provision / removal** (depositing both instruments mints LP tokens; burning LP tokens returns proportional reserves), **swap execution** (two-leg atomic settlement), and **fee collection** (a percentage (`feeBps`) of each swap accrues into reserves, raising LP-token redemption value). |
+| Core Flows | Four flows (parties defined in [party topology](#party-and-role-model-topology)) modeled over one settlement boundary: **pool creation** (the operator proposes a pool with its seed and `dvv` accepts it), **liquidity provision / removal** (depositing both instruments mints LP tokens; burning LP tokens returns proportional reserves), **swap execution** (two-leg atomic settlement), and **fee collection** (a percentage (`feeBps`) of each swap accrues into reserves, raising LP-token redemption value). |
 | Asset Representation | Fungible digital assets compliant with the CIP-0112 Token Standard V2 holding interfaces. LP tokens represent pool-share ownership and are minted/burned via CIP-0112. |
 | Compliance & Control | D1: the venue backend runs custom operator-defined checks on every settlement before submission - enforced off-ledger. D2: lock-and-sweep seizure is registry-level and optional - each traded instrument's registry, and the LP-token registry for pool shares, may implement it ([seizure](#d2-seizure)). D3: identity established at off-ledger onboarding. D4: every privileged action traces to a named party; the operator's authority is a delegation that `dvv` grants, transfers and revokes ([authority transfer](#d4-authority-and-privilege-transfer)). |
 | Trust Topology | Validation-anchored venue: the `Pool` is signed by the `dvv` party, which also holds the pool's reserves and issues the LP token, and swap correctness is enforced on-ledger by the swap choice rather than by operator discretion. The full party topology and submission model is documented in [party topology](#party-and-role-model-topology). |
@@ -412,8 +412,10 @@ it early with a reason code, or after `settlementDeadline` the trader
 withdraws the allocations at the registries without any venue contract
 ([failure modes](#54-failure-modes-and-recovery)).
 
-Traded registries must implement iterated allocations and support allocating
-and settling in one transaction, part of the instrument listing policy
+Traded registries must implement iterated allocations, support allocating
+and settling in one transaction, refund an allocation's unused funding when
+it settles, and return the pool's re-allocated reserve as one holding. These
+requirements are part of the instrument listing policy
 ([section 5.3](#53-threat-model)). The [contract flows](contracts/flows/)
 walk through each flow choice by choice, with a diagram.
 
@@ -489,99 +491,54 @@ venue's quote sets it ten minutes ahead, and the trader signs it. Ledger time
 is accurate only to `ledgerTimeRecordTimeTolerance` (60s default), so the
 bound is fuzzy by that much.
 
-### Pool Creation, Liquidity Provision and Removal, and Fee Accrual
+### Pool Creation, Liquidity and Configuration
 
-**Pool creation** precedes everything: `dvv`, the sole `Pool` signatory,
-authorizes the create as an externally signed, consortium-approved
-transaction; every later recreate inherits its authority from the
-`Pool`. The proposal carries the seed: a seed provider, which may be any
-party including the operator, locks both seed amounts in two
-allocations naming `dvv` as executor, at the price it chooses; the amounts
-must lock a positive LP supply. `dvv`'s acceptance settles the seed in the same
-transaction that creates the pool, so no empty pool ever exists and no
-configured initial ratio exists. The seed is a permanent contribution: its
-whole LP supply is locked, no LP token is minted for it, and the provider
-receives only a receipt recording the amounts. A rejected, withdrawn or
-lapsed proposal's seed returns after its deadline.
+**Pool creation.** The operator proposes a pool - its two instruments, the
+registries' factories and the fee - together with a **seed**: an amount of
+each asset, already locked in two allocations. `dvv`'s acceptance creates
+the pool and settles the seed in one transaction, so no pool is ever empty
+and the seed sets the first price. The seed's `sqrt(Δbase · Δquote)` shares
+count in the LP supply but are never minted: the seed is permanent, and its
+provider receives only a receipt. If the proposal is rejected, withdrawn or
+never accepted, the provider withdraws the seed at the registries after its
+deadline.
 
-Liquidity provision will reuse the swap's allocation lifecycle, with the
-LP-token mint riding the same settlement as a normal transfer leg:
+**Deposit.** A liquidity provider requests a deposit on its grant, as a
+trader requests a swap: it locks a budget of each asset (`Δbase`, `Δquote`)
+and signs a minimum number of LP tokens and a band for the pool's
+quote-per-base ratio at settlement. `Pool_SettleDeposits` mints the shares
+the budgets afford at the live reserves,
+`min(Δbase / baseReserve, Δquote / quoteReserve) · lpTokenSupply`, rounded
+down, and takes what they cost of each asset, rounded up; the registries
+return the rest. A deposit below its minimum or outside its band is skipped
+([execution model](#execution-model)).
 
-1. **Deposit Allocation.** The LP will allocate its two deposits (`Δbase`,
-   `Δquote`) into the pool's reserves (holdings owned by `dvv`), plus an unfunded receipt allocation at
-   the LP-token registry authorizing receipt of the minted shares.
-2. **Provision and Mint.** `vo` will exercise `Pool_SettleDeposits`
-   through its delegation. One transaction will settle both deposits and the
-   mint - a **transfer leg from the special `cip-112/mint` account** to the
-   LP, authorized by `dvv` as that registry's admin on the send
-   side and by the LP's receipt allocation on the receive side. The mint is a
-   normal settlement leg: it emits an event and ensures exact-cover. The choice will compute the shares from the deposit it settles
-   (`min(Δbase / baseReserve, Δquote / quoteReserve) · lpTokenSupply`)
-   and replace the `PoolState` with the increased reserves and
-   supply. The seed never enters a batch: it settles inside the pool's
-   acceptance, is the only provision that takes its amounts in full, and
-   mints nothing: its `sqrt(Δbase · Δquote)` shares become the pool's locked
-   initial supply.
+**Withdrawal.** The provider locks LP tokens and signs a minimum payout of
+each asset. `Pool_SettleWithdrawals` burns the tokens and pays
+`shares / lpTokenSupply` of each reserve, rounded down; a payout below a
+signed minimum skips the request.
 
-The provider signs bounds of its own, the counterpart of the trader's
-`minOut`: the maximum of each asset it is willing to deposit, a minimum
-number of shares, and a band for the pool's quote-per-base ratio at
-settlement. `Pool_SettleDeposits` takes only the ratio-matching amounts
-(rounded up, so the provider absorbs every rounding remainder) and the
-registry returns the rest in the same transaction; a provision whose ratio
-at settlement is outside the band or whose shares fall below the minimum is
-skipped and re-queued like a swap below `minOut`. The ratio band is what
-protects a provider from being scheduled after a swap that moved the price,
-whether the move was honest drift or the operator's own trade.
-
-Removal will be the inverse. The LP will allocate its LP-token
-holding, and `vo` will exercise, through its delegation, `Pool_SettleWithdrawals`: in one transaction it
-will settle the LP tokens as a burn leg **to the special `cip-112/burn` account**
-and the withdrawal
-of the proportional `(shares / lpTokenSupply)` of each reserve from the
-`dvv`-owned holdings back to the LP as transfer legs, replacing the `PoolState` with reduced reserves and
-supply. The provider signs minimum payouts per instrument, enforced the same
-way; payouts round down, so the pool keeps the remainder, and the seed's
-locked supply is never redeemable. Like every settling `Pool` choice, removal will be driven only by
-`vo`, with the LP co-signing. Because provisions and
-removals consume the same `Pool` and reserve holdings as swaps, the backend can
-schedule them through the same batch pipeline
-([section 5.5](#55-throughput-and-contention)).
-
-**Fee accrual.** `feeBps` will be retained in the pool on each
-swap, so reserves will grow relative to LP-token supply - fees will accrue
-to LPs implicitly via redemption value rather than a separate claim.
+**Configuration.** `dvv` changes a pool's fee or its registries' factories
+with `PoolConfig_Update`. The new configuration applies from the next batch,
+to pending requests too, which stay protected by the bounds their traders
+signed. The [contracts README](../app/contracts/README.md#limits) lists the
+limits the package enforces on fees, token precision, seed size and batch
+size.
 
 Every flow, swaps included, will pass the same off-ledger compliance checks
 before the operator submits it.
 
-**Reserves vs. actual holdings - where the pool's value physically lives.** The
-`PoolState`'s `baseReserve` / `quoteReserve` are `Decimal` *accounting* figures;
-they are **not** the assets themselves. The real value will live in TSv2
-holdings **owned by the `dvv` party** (per asset) and every flow
-above will move holdings into or out of `dvv`'s ownership, in the same
-transaction that updates the reserve numbers:
-
-- **On provision**, the LP's two committed `Allocation`s will settle into the `dvv`'s holdings, and both `reserves`
-  figures will be incremented to match.
-- **On removal**, the withdrawal legs will be funded *from* `dvv`'s holdings
-  (`dvv` is the sender of each asset), and reserves
-  will be decremented to match.
-- **The invariant** that must hold is **`reserves == the amount of the one
-  recorded reserve holding` per instrument**, checked on-ledger at the start
-  and at the end of every batch. "Pool holdings" means exactly the two
-  holdings the `PoolState` references, and nothing else: reserves change only
-  through settled pool legs, each settlement re-allocates exactly the
-  recorded holding and records its successor, and a stray holding owned by
-  `dvv` in the pool account - however it got there - is neither merged into
-  the reserve nor counted, so it can never move the share price. Because
-  reserve updates and holding movements commit atomically, the two cannot
-  drift within a transaction; incoming legs are consolidated into the one
-  recorded holding by re-allocating it in every batch, so no separate
-  consolidation step is needed. This requires the registry to return the
-  unused part of a re-allocation as one holding. No governed choice
-  reconciles a stray holding into the reserves; such a choice would itself
-  be a donation path and is not part of the design.
+**Reserves and holdings.** `baseReserve` and `quoteReserve` in the
+`PoolState` are accounting figures. The assets are two holdings `dvv` owns
+in the pool's account, one per instrument, which the `PoolState` records by
+contract id. Every settled request moves assets into or out of those
+holdings in the transaction that updates the figures, and the pool checks at
+the start and at the end of every batch that each figure equals the amount
+of its recorded holding. To keep a reserve in one holding, the pool
+re-allocates the whole recorded holding for every request and records the
+single holding it gets back. A stray holding in the pool's account, however
+it got there, is neither merged nor counted, and no choice reconciles one
+into the reserves: such a choice would itself be a donation path.
 
 ### Privacy and Visibility Model
 
@@ -814,9 +771,9 @@ option to be decided at implementation time:
   the price of maintaining the fork and stepping outside the audited
   artifact with any local change.
 
-Either way, behavior that varies per venue - `feeBps` and the protocol-fee
-switch - is expressed as fields and `Optional` configuration on the `Pool`,
-changed through governed choices rather than code changes.
+Either way, what varies per pool - the fee and the registries' factories -
+is configuration `dvv` changes with a choice, not code
+([configuration](#pool-creation-liquidity-and-configuration)).
 
 ---
 
@@ -860,7 +817,7 @@ states the design-level properties it enforces.
   - Every settlement and every early cancel is submitted by the operator alone and carries `dvv`'s authority through the delegation contract `dvv` signed; `dvv` never signs a batch. The operator alone cannot move reserves, mint or burn LP tokens, or replace the pool state: it has no authority without an active delegation. That no participant can submit as `dvv` for venue flows is a hosting requirement, which the ledger cannot check.
   - The current operator is named by the delegation `dvv` signs, changed only by a consuming `dvv` choice; that a single delegation is active is kept by `dvv`'s tooling, not by the ledger. The operator cannot transfer or extend its own role. At the moment of a change the previous operator loses every venue power and the new one gains them, without recreating the `Pool`, so pending allocations stay valid and are kept: the new operator settles the queues in their original order. The pool factory and each pool's configuration and state, which name the operator, are replaced with identical successors in the handover transaction.
   - `dvv`'s registry powers - the pool account, LP minting and burning - are exercised only inside pool choices. Whoever holds `dvv`'s external signing keys is not bound by those choices; the guarantee rests on the confirmation threshold across the consortium's nodes and on the consortium's commitment not to use the keys outside the venue.
-  - A trader's funds move only through allocations the trader signed, in full: the trader is the sole party able to lock their holding, the pool never archives or allocates a trader holding, every trader allocation settles with no next-iteration funding, and unused budget returns in the same transaction. The settlement deadline blocks the trader from withdrawing before `settlementDeadline` ([time model](#time-model)); only the venue's cancel ends a lock early.
+  - A trader's funds move only through allocations the trader signed, in full: the trader is the sole party able to lock their holding, the pool never archives or allocates a trader holding, and every trader allocation settles with no next-iteration funding, so nothing of it stays locked afterwards. The settlement deadline blocks the trader from withdrawing before `settlementDeadline` ([time model](#time-model)); only the venue's cancel ends a lock early.
   - Within one registry, the venue operator can only drive a settlement over the exact committed allocations: the pool derives the liquidity legs from the trader's signed terms and the live reserves, reads a swap's input from the allocation, and checks the swap output the operator attaches against the trader's signed `minOut` and the curve; any altered term, substituted trader or reused allocation skips the request. The output leg is drawn only from the trader's receipt approval and never below their signed `minOut`.
   - Across registries, partial settlement is prevented by the pool choices settling both registries in one Daml transaction ([trust topology](#decentralization-and-trust-topology)), under the key-holder assumption above; the settlement factories a batch can reach are fixed in the pool's configuration by `dvv` and never supplied by the operator.
   - Every request and every settlement is bound to an active pool-access grant for the request's trader; archiving a grant blocks new requests and pending settlements alike.
@@ -869,13 +826,10 @@ states the design-level properties it enforces.
   - `minOut` is the trader's own bound; a swap below it is skipped, never settled, and the venue applies no slippage threshold of its own.
   - The settlement of the swap legs and the update of the pool reserves must happen atomically. 
 - **Reserve integrity and share issuance (INV-21, INV-33 to INV-39)**:
-  - Reserves change only through settled pool legs. Each reserve is backed by exactly one recorded holding, checked on-ledger at the start and end of every batch; a stray holding owned by `dvv` in the pool account is neither merged nor counted, so a donation cannot move the share price and the classic [first-depositor / share-inflation attack](https://www.openzeppelin.com/news/a-novel-defense-against-erc4626-inflation-attacks) of vault designs does not apply.
-  - The seed provision sets the first price from its own amounts and counts its whole `sqrt(Δbase · Δquote)` supply in `lpTokenSupply` without minting a holding for it, so the seed is never redeemable; it bounds the value of one share so that rounding in later mints stays negligible. The seed settles inside the pool's acceptance, so no empty pool ever exists; it takes its amounts in full and must lock a positive supply. No minimum seed is enforced on-ledger: keeping dust pools off the venue is part of `dvv`'s review before acceptance. No choice reconciles a stray holding into the reserves.
-  - LP-token supply equals the circulating LP holdings plus the seed's locked supply; proportional issuance never dilutes existing providers, and removal never pays more than pro rata nor empties a reserve.
-  - Providers sign bounds of their own - maximum deposits, a minimum share count, a ratio band, minimum payouts - enforced at settlement exactly like `minOut`; a provision outside its band is skipped and re-queued.
-- **Funding Conservation**:
-  - On every settle path the engine enforces that an authorizer's archived locked inputs cover its SenderSide obligations per instrument.
-  - Per instrument, the reserves accounted for in the pool state equal the one `dvv`-owned holding the state records for that asset.
+  - Reserves change only through settled pool legs, and each reserve equals the one holding the pool state records for it ([reserves and holdings](#pool-creation-liquidity-and-configuration)). A donation to the pool's account therefore cannot move the share price, and the classic [first-depositor / share-inflation attack](https://www.openzeppelin.com/news/a-novel-defense-against-erc4626-inflation-attacks) of vault designs does not apply.
+  - The seed's locked supply bounds the value of one share, so rounding in later mints stays negligible. The seed must lock a positive supply, but no minimum seed is enforced on-ledger: keeping dust pools off the venue is part of `dvv`'s review before acceptance.
+  - LP-token supply equals the circulating LP holdings plus the seed's locked supply; proportional issuance never dilutes existing providers, and a withdrawal never pays more than pro rata nor empties a reserve.
+  - A provider's signed bounds - maximum deposits, a minimum share count, a ratio band, minimum payouts - are enforced at settlement exactly like `minOut`. The band protects a provider from being settled after a swap that moved the price, whether the move was honest drift or the operator's own trade.
 - **Privacy (INV-7, INV-8, INV-61)**:
   - Traders hold no observer status on the pool's state; what the venue guarantees is that no venue contract or choice exposes reserves, or another trader's requests, legs, receipts or holdings, to a trader. The served reserves are verifiable: every quote comes with the current `PoolState` as a disclosed contract, and receipts name the state a request was priced on. What an instrument's registry reveals inside its own settlement, or publishes, is that registry's property, recorded per instrument by the listing policy.
 - **Auditability (INV-60)**:
@@ -976,7 +930,7 @@ for its users.
 
 ### 5.5 Throughput and Contention
 
-Every settlement batch archives and recreates the pool's single `PoolState` contract and its consolidated reserve `Holding`s ([reserves vs. actual holdings](#pool-creation-liquidity-provision-and-removal-and-fee-accrual)),
+Every settlement batch archives and recreates the pool's single `PoolState` contract and its consolidated reserve `Holding`s ([reserves and holdings](#pool-creation-liquidity-and-configuration)),
 so batches against the *same* pool serialize: two concurrent batches consume the same
 `PoolState`, and the synchronizer commits one and forces the other to retry against the
 new state. Contention is therefore per-pool, a consequence of the consuming reserve
