@@ -84,8 +84,9 @@ Update the pair when the registry replaces the factory.
   `OutputNotPositive`.
 - Simulate the batch first. An archived grant, allocation or holding aborts the whole batch at
   fetch; a pool-level check (backing, configuration and state match, batch shape) fails it too,
-  and so does an amount that leaves the `Decimal` range. Any other check on one request skips
-  that request only.
+  and so does an amount that leaves the `Decimal` range: leave such a request out; the backend
+  returns a swap whose input would take its reserve out of range as `limit`. Any other check on
+  one request skips that request only.
 - The result is a `BatchResult`: the successor `stateCid` (the cited cid when every request was
   skipped) and one `RequestOutcome` per request, in the input order: `Settled` with the receipt
   cid and the outcome, or `Skipped` with the reason.

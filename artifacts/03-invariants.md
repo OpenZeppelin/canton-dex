@@ -484,7 +484,7 @@ Design sources (no `stage: design` artifact exists): `docs/dex.md`, `docs/user-s
 | Code | Cause | Decided by | Trigger |
 |---|---|---|---|
 | `screening` | the compliance gate rejected the party or the request | backend (OFF-14) | before any batch includes it |
-| `limit` | a signed limit was missed and the request is not retried further | backend (OFF-35) | a `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputNotPositive` or `ExceedsSupply` skip |
+| `limit` | a signed limit was missed and the request is not retried further, or a swap's input would take its reserve out of the `Decimal` range | backend (OFF-35) | a `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputNotPositive` or `ExceedsSupply` skip, or such a swap once it can no longer be held back |
 | `access` | the grant is archived or mismatched | backend (OFF-2, OFF-17) | skip `AccessMismatch` or a revocation |
 | `terms` | the batch item or an allocation is inconsistent with the signed terms, or the terms are malformed | backend (OFF-17) | skip `TermsInvalid`, `AllocationMismatch` or `TraderNotDistinct` |
 | `deadline` | the request reached its deadline | backend (OFF-8, OFF-34) | skip `Expired`, or the deadline reached before submission |
