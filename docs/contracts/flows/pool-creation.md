@@ -53,7 +53,7 @@ Each settle choice takes `venueOperator`, `configCid`, `stateCid`, the queue's `
 
 ### `template PoolConfig`
 
-Stores the swap fee and the three registries' current factories. It repeats `dvv` and `venueOperator` from `Pool` because signatories and observers must come from a contract's own fields.
+Stores the swap fee and the three registries' current factories. It carries its own `dvv` and `venueOperator` because signatories and observers must come from a contract's own fields.
 
 - **Signatory:** `dvv`.
 - **Observer:** `venueOperator`, the current operator; replaced at a handover.

@@ -48,7 +48,7 @@ else (no: settle)
     (left in place if every request was skipped); <<#palegreen>>
   }
   |DEX backend\nApp · off-ledger|
-  :Requeue transient skips, cancel the rest
+  :Retry a skipped request or return its LP
   through **VenueDelegation_CancelRequest**;
   stop
 endif

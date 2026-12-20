@@ -43,6 +43,7 @@ if (Operator change?) then (replace)
   in their original order;
   stop
 else (revoke)
+  |dvv\nParty|
   :Exercise **VenueDelegation_Revoke**;
   |DEX\nContracts · on-ledger|
   :Archive the delegation

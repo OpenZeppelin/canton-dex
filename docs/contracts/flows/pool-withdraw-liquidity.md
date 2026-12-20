@@ -21,7 +21,7 @@
 *Notes*:
 
 - Payouts are proportional to the LP redeemed. The seed's locked supply is never redeemable: a withdrawal may burn at most the circulating supply above it, and one above that is skipped (`ExceedsSupply`).
-- Each queued request names the trader's `PoolAccess`; a grant that does not match skips the request and an archived grant fails the batch. A withdrawal whose payout is zero or below a signed minimum is skipped (`BelowMinPayout`) and requeued by the backend; altered terms, an expired deadline or a mismatched allocation skip it for good and the backend returns its LP through `VenueDelegation_CancelRequest`.
+- Each queued request names the trader's `PoolAccess`; a grant that does not match skips the request and an archived grant fails the batch. A withdrawal whose payout is zero or below a signed minimum is skipped (`BelowMinPayout`), as is one with altered terms, an expired deadline or a mismatched allocation. The backend retries a skipped withdrawal or returns its LP through `VenueDelegation_CancelRequest`.
 - Expired allocations are recovered directly through CIP-0112 `Allocation_Withdraw`, without a grant.
 
 Tests: `test_liquidity_lifecycle_mints_refunds_burns`, `test_withdrawal_batch_skips_below_min_payout`, `test_withdrawal_limits_supply_and_dust`, `test_withdrawal_terms_rejected_at_request`, `test_expired_requests_skip_and_recover`.
