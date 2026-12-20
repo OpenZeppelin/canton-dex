@@ -314,7 +314,7 @@ test_replays_and_copies_cannot_duplicate_value = script do
   submitNotFound (settlementOptions f disclosures) $ settleDepositCmd f (poolDepositArgs f nextState [viaOriginal])
 
 -- | A wallet may add its own notes to an allocation but cannot change the minimum the trader signed.
--- Verifies INV-22, INV-62. settlement reads only the metadata keys it requires: a receipt allocation
+-- Verifies INV-22. Settlement reads only the metadata keys it requires: a receipt allocation
 -- carrying a wallet's extra key settles, one whose displayed minimum differs from the signed
 -- term is skipped.
 test_settlement_reads_metadata_by_key : Script ()
@@ -338,7 +338,7 @@ test_settlement_reads_metadata_by_key = script do
         let AI.AllocationInstructionResult_Completed cid = result.output
         pure cid
   request <- requestSwapWith f alice accessCid terms
-  annotated <- receiptWith (Metadata with values = TextMap.fromList [(minOutKey, "27"), ("wallet.example.com/quote", "signed")])
+  annotated <- receiptWith (Metadata with values = TextMap.fromList [(minOutKey, "27"), ("wallet.example.com/note", "reviewed")])
   misdisplayed <- receiptWith (Metadata with values = TextMap.fromList [(minOutKey, "26")])
   let ref = calculateSwapOutput 6 6 30.0 100.0 300.0 10.0
   d <- settlementDisclosures f f.pool.stateCid
