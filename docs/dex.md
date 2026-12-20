@@ -17,7 +17,7 @@ and integrates with OpenZeppelin's implementation of that standard in
 
 ## 1. Product Definition
 
-This report specifies a privacy-preserving DEX for the Canton Network. The design uses a **constant-product automated market maker (AMM)**: a pool holds reserves of two assets, `x` and `y`, and prices every trade from the invariant `x · y = k`. A trader deposits some amount `Δx` of one asset and withdraws whatever `Δy` keeps the product unchanged, i.e.
+The venue is a privacy-preserving DEX for the Canton Network, built as a **constant-product automated market maker (AMM)**: a pool holds reserves of two assets, `x` and `y`, and prices every trade from the invariant `x · y = k`. A trader deposits some amount `Δx` of one asset and withdraws whatever `Δy` keeps the product unchanged, i.e.
 `(x + Δx) · (y − Δy) = k`. The price is thus implied by the ratio of the
 reserves rather than quoted by an order book: the pool can always fill a trade, at a price that moves further along the curve the larger the trade is. The reserves themselves come from **liquidity providers**: they deposit both assets in proportion to the current reserves and receive LP tokens - proportional, redeemable claims on the reserves - whose redemption value grows as swap fees accrue into the pool.
 
@@ -57,19 +57,18 @@ implementation.
 
 ### Operational Scope and Boundaries
 
-The target architecture keeps the core **deliberately small** - one pool
-template, one settlement boundary, one swap entry point - so authorization flow and
-transaction shapes stay easy to audit. We also propose several future extensions, such as
-alternative curves over the same settlement mechanism
-([extension points](#extension-points)), and per-venue behavior changes through
-configuration ([consumption and customization](#consumption-and-customization)).
-The tables below distinguish its core design from adjacent architectural
-concerns.
+The architecture keeps the core **deliberately small** - one kind of pool,
+one settlement boundary, one request choice per flow - so authorization flow
+and transaction shapes stay easy to audit. Other curves can reuse the same
+settlement mechanism ([extension points](#extension-points)), and what
+varies per pool is configuration
+([consumption and customization](#consumption-and-customization)). The
+tables below distinguish the core design from adjacent concerns.
 
 | Feature Category | In-Scope Architectural Components |
 |---|---|
 | Market Structure | A **spot** exchange whose enabling primitive is the **atomic DvP swap**. The venue built out in full is a constant-product AMM with a single liquidity pool per instrument pair (`x · y = k`). |
-| Core Flows | Four flows (parties defined in [party topology](#party-and-role-model-topology)) modeled over one settlement boundary: **pool creation** (the operator proposes a pool with its seed and `dvv` accepts it), **liquidity provision / removal** (depositing both instruments mints LP tokens; burning LP tokens returns proportional reserves), **swap execution** (two-leg atomic settlement), and **fee collection** (a percentage (`feeBps`) of each swap accrues into reserves, raising LP-token redemption value). |
+| Core Flows | Four flows (parties defined in [party topology](#party-and-role-model-topology)) modeled over one settlement boundary: **pool creation** (the operator proposes a pool with its seed and `dvv` accepts it), **liquidity deposit / withdrawal** (depositing both instruments mints LP tokens; burning LP tokens returns proportional reserves), **swap execution** (two-leg atomic settlement), and **fee collection** (a percentage (`feeBps`) of each swap accrues into reserves, raising LP-token redemption value). |
 | Asset Representation | Fungible digital assets compliant with the CIP-0112 Token Standard V2 holding interfaces. LP tokens represent pool-share ownership and are minted/burned via CIP-0112. |
 | Compliance & Control | D1: a trader requests and settles only under an access grant the venue issues per trader and pool; the decision behind a grant is taken off-ledger ([compliance](#d1-compliance-through-pool-access)). D2: lock-and-sweep seizure is registry-level and optional - each traded instrument's registry, and the LP-token registry for pool shares, may implement it ([seizure](#d2-seizure)). D3: identity is established at off-ledger onboarding ([know-your-customer](#d3-know-your-customer)). D4: every privileged action traces to a named party; the operator's authority is a delegation that `dvv` grants, transfers and revokes ([authority transfer](#d4-authority-and-privilege-transfer)). |
 | Trust Topology | Validation-anchored venue: the `Pool` is signed by the `dvv` party, which also holds the pool's reserves and issues the LP token, and swap correctness is enforced on-ledger by the swap choice rather than by operator discretion. The full party topology and submission model is documented in [party topology](#party-and-role-model-topology). |
@@ -125,7 +124,7 @@ of the venue's backend and `dvv` tooling, not of the ledger.
 Second, the design's central bottleneck and main driver: **contention - every state change
 consumes the pool's `PoolState`, so concurrent writers race** - of two transactions
 consuming the same contract, one commits and one is rejected. If any trader or LP could write on the pool directly, any transactions would be likely to fail, hurting user experience and throughput. Because of this, the design makes the venue a **single writer**: every
-settling `Pool` choice - swap, provision, removal - is driven by the venue
+settling `Pool` choice - swap, deposit, withdrawal - is driven by the venue
 operator alone, executing a **batch of pending actions** per `PoolState`
 update. Contention becomes a scheduling decision of the backend instead of a
 race between traders.
@@ -185,10 +184,10 @@ The architecture uses the CIP-0112 DvP as the engine for all asset movement, wit
 
 | Component Suite | Applied Templates and Libraries | Architectural Function |
 |---|---|---|
-| Settlement Model | [CIP-0112 / Splice Token Standard V2](https://github.com/canton-foundation/cips/blob/6f37c896a5a76ec3bc1aa67bc045623ae5df41e5/cip-0112/cip-0112.md) interfaces, consumed as pinned dependencies: `Holding`, `Account`, `InstrumentId` (`Splice.Api.Token.HoldingV2`); `Allocation`, `SettlementFactory` (`Splice.Api.Token.AllocationV2`); `AllocationFactory` (`Splice.Api.Token.AllocationInstructionV2`); `Metadata`, `ExtraArgs` (`Splice.Api.Token.MetadataV1`); the account and leg helpers of `Splice.TokenStandard.Utils` | The interoperability boundary: the DEX will settle against any registry implementing these interfaces. |
+| Settlement Model | [CIP-0112 / Splice Token Standard V2](https://github.com/canton-foundation/cips/blob/6f37c896a5a76ec3bc1aa67bc045623ae5df41e5/cip-0112/cip-0112.md) interfaces, consumed as pinned dependencies: `Holding`, `Account`, `InstrumentId` (`Splice.Api.Token.HoldingV2`); `Allocation`, `SettlementFactory` (`Splice.Api.Token.AllocationV2`); `AllocationFactory` (`Splice.Api.Token.AllocationInstructionV2`); `Metadata`, `ExtraArgs` (`Splice.Api.Token.MetadataV1`); the account and leg helpers of `Splice.TokenStandard.Utils` | The interoperability boundary: the DEX settles against any registry implementing these interfaces. |
 | Token Registry | [`openzeppelin-token-cip112-v1`](https://github.com/OpenZeppelin/canton-contracts/tree/main/packages/token/token-cip112-v1), OpenZeppelin's implementation of those interfaces in [`OpenZeppelin/canton-contracts`](https://github.com/OpenZeppelin/canton-contracts) | The registry the venue is built and tested against. `dvv` administers an instance of it to issue each pool's LP token, and the demo's traded instruments use it too. |
 
-## 3. Target Design
+## 3. Design
 
 ### Party and Role Model Topology
 
@@ -204,7 +203,7 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
   pool-share receipt. It holds the pool's reserves, but never
   custody of, nor any unilateral transfer right over, trader funds. To
   intermediate swaps or liquidity operations, or to move reserves or LP-token
-  supply, the `dvv` authority will be reachable only through choices on contracts
+  supply, the `dvv` authority is reachable only through choices on contracts
   it signs ([trust topology](#decentralization-and-trust-topology)).
 - **Venue Operator (`venueOperator`, `vo` for short)** - the party that represents the off-ledger
   backend: serves the `Pool` reserves for client-side quoting, onboards
@@ -220,9 +219,9 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
 - **Trader** - an end-user requesting swaps from their wallet:
   only they can lock their input, and it stays in their own account until
   settlement.
-- **Liquidity Provider (LP)** - an end-user funding the pool: at provision
-  their deposits leave their account for the pool's reserves - holdings
-  owned by `dvv` - against LP tokens redeemable on removal.
+- **Liquidity Provider (LP)** - an end-user funding the pool: a deposit
+  moves their assets into the pool's reserves - holdings owned by `dvv` -
+  against LP tokens they redeem with a withdrawal.
 
 No auditor is implemented. An adopter that wants one hosts `dvv` on an
 independent participant node with observation permission: that node receives
@@ -238,7 +237,7 @@ validated**, and **who submits transactions in its name**. The following table a
 | Party | Hosting and validation | Who submits in its name |
 |---|---|---|
 | `dvv` | multi-hosted on several participant nodes, confirmation threshold above 1 | submits the venue's governance actions as externally signed, consortium-approved transactions: accepting or rejecting a pool proposal, changing a pool's fee or registry factories, and creating, handing over or revoking the operator's delegation; for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4](#4-contracts)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
-| `vo` | single-organization backend on its own participant, threshold 1 | submits its own commands: pool proposals, and the delegation exercises for pool access, swaps, provision, removal and early cancel |
+| `vo` | single-organization backend on its own participant, threshold 1 | submits its own commands: pool proposals, and the delegation exercises for pool access, swaps, deposits, withdrawals and early cancel |
 | Instrument registrars | external organizations, vetted by the listing policy | submit their own registry operations, never venue flows |
 | Trader / LP | their own participant node, or the venue's participant with the signing key in the trader's wallet | sign every request with their own key ([wallet integration](#wallet-integration)) |
 
@@ -354,7 +353,7 @@ bound, so any larger output fails, which is what keeps the fee with the
 providers. The pool accepts a smaller output down to the trader's `minOut`;
 the backend attaches the curve's output. The LP-token supply is
 unchanged by swaps, so reserves per LP share never decrease across any
-sequence of swaps, provisions and removals.
+sequence of swaps, deposits and withdrawals.
 
 ![One swap on the constant-product curve: the tangent at the pre-swap reserves is the spot price, the chord to the post-swap reserves is the effective price, and the retained fee leaves the post-swap point above the curve](images/dex-constant-product-curve.svg)
 
@@ -454,10 +453,9 @@ confirm in time, that trader's allocations cannot be cancelled without the
 same node and stay live until the trader withdraws them after
 `settlementDeadline`.
 
-**Retry or return.** A request held back or skipped for a cause that can
-change - a price or a ratio outside its signed bounds - is retried up to
-three times. After that, or at once for a cause that cannot change, `vo`
-returns it early: `VenueDelegation_CancelRequest` cancels its allocations as
+**Retry or return.** A request that cannot settle for a cause that can
+change - a price or a ratio outside its signed bounds - may be retried, up
+to three times. Otherwise `vo` returns it early: `VenueDelegation_CancelRequest` cancels its allocations as
 executor and records a reason code in the cancel's metadata
 (`extraArgs.meta`, key `dex.reference.openzeppelin.com/cancel-reason`). The
 [integration guide](../app/contracts/integration-guide.md#settling-a-batch)
@@ -465,7 +463,7 @@ maps each skip reason to its code.
 
 | Reason code | The request is returned because |
 |---|---|
-| `limit` | a signed bound or the curve bound was still missed after the retries |
+| `limit` | a signed bound or the curve bound was missed |
 | `deadline` | its settlement deadline was reached |
 | `access` | the trader's grant has ended |
 | `terms` | its terms or its allocations no longer match |
@@ -620,9 +618,9 @@ itself grants no party a seizure power, consistent with the venue never
 holding unilateral power over user funds.
 
 Adopters should therefore vet each token before listing it: whether its
-registry meets the design's requirements (iterated allocations,
-allocate-and-settle in one transaction) and what freeze or seizure powers it
-ships, since it might break pool invariants.
+registry meets the pool's requirements
+([settlement flow](#the-settlement-flow-step-by-step)) and what freeze or
+seizure powers it ships, since those can break pool invariants.
 
 LP tokens are ordinary registry holdings and the pool's contracts do not
 restrict their transfer. An adopter running permissioned pools decides, and
@@ -890,14 +888,12 @@ for its users.
 
 ### 5.5 Throughput and Contention
 
-Every settlement batch archives and recreates the pool's single `PoolState` contract and its consolidated reserve `Holding`s ([reserves and holdings](#pool-creation-liquidity-and-configuration)),
-so batches against the *same* pool serialize: two concurrent batches consume the same
-`PoolState`, and the synchronizer commits one and forces the other to retry against the
-new state. Contention is therefore per-pool, a consequence of the consuming reserve
-update. Because every consuming `Pool` choice -
-swap, provision, removal - is driven by the venue operator alone, the backend
-can sequence them: contention on a pool is a scheduling concern for one
-submitter, never a race between parties.
+Every settlement batch replaces the pool's single `PoolState` and its
+reserve holdings ([reserves and holdings](#pool-creation-liquidity-and-configuration)),
+so batches against the *same* pool serialize. With the operator as the only
+writer ([background](#background-how-to-think-about-building-a-dex-on-canton)),
+that is a scheduling concern for its backend, and contention stays per
+pool.
 
 Against an EVM AMM the design also has structural throughput advantages: with no
 public mempool and no global state tree, (a) independent pools settle in parallel,
