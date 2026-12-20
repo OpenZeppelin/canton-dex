@@ -96,6 +96,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
     endpoint.port === configured.port;
   const lifetime = new AbortController();
   const notifications = new WalletNotifications(dispose);
+  const rejectionListeners = new Set<(commandId: string) => void>();
   let popup: Window | null = pickerWindow ?? null;
   let login: URL | undefined;
   let stream: EventSource | undefined;
@@ -138,12 +139,18 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
       return;
     }
     const { commandId, status } = transaction;
-    if (
-      (status === 'executed' || status === 'failed') &&
-      (approval?.commandId === commandId || loadWalletSession(formatApprovalKey(commandId)) === 'pending')
-    ) {
-      recordOutcome(commandId, status);
+    if (status !== 'executed' && status !== 'failed') return;
+    if (approval?.commandId !== commandId) {
+      const key = formatApprovalKey(commandId);
+      if (loadWalletSession(key) !== 'pending') return;
+      // After reconnecting there is no original approval callback. Keep the refusal for the restored ticket.
+      if (status === 'failed' && isUserRejection(transaction.error)) {
+        saveWalletSession(key, 'rejected');
+        for (const listener of rejectionListeners) listener(commandId);
+        return;
+      }
     }
+    recordOutcome(commandId, status);
     approval?.receive(transaction);
   }
 
@@ -191,6 +198,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
     lifetime.abort(new Error(reason));
     active?.abort(lifetime.signal.reason);
     stream?.close();
+    rejectionListeners.clear();
     closePopup();
     notifications.status = undefined;
     sessionToken = undefined;
@@ -417,10 +425,11 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
             ...listener,
             missedEvents: stream?.readyState !== EventSource.OPEN,
           };
-          if (!loadWalletSession(key)) {
+          const marker = loadWalletSession(key);
+          if (!marker || marker === 'rejected') {
             // Only the command marker survives reload; the approval URL and credentials stay in this session.
             const saved = saveWalletSession(key, 'pending');
-            if (saved || !resuming || priorOutcome === 'failed') {
+            if (saved || (!marker && (!resuming || priorOutcome === 'failed'))) {
               lastOutcome = undefined;
               approval.url = createRpc()
                 .request({ method: 'prepareExecute', params: transaction })
@@ -457,6 +466,14 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
         signal.throwIfAborted();
         if (approval === pending) navigate(win, target);
       });
+    },
+    watchRejection(commandId, onRejected) {
+      const listener = (id: string) => {
+        if (id === commandId) onRejected();
+      };
+      rejectionListeners.add(listener);
+      if (loadWalletSession(formatApprovalKey(commandId)) === 'rejected') onRejected();
+      return () => rejectionListeners.delete(listener);
     },
     subscribe: notifications.subscribe,
     dispose,

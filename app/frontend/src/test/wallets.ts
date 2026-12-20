@@ -43,6 +43,7 @@ export function createCip103WalletForTest<T extends Partial<Cip103Wallet> = obje
     listHoldings: vi.fn<Cip103Wallet['listHoldings']>().mockResolvedValue([]),
     approvePing: vi.fn<Cip103Wallet['approvePing']>().mockResolvedValue(undefined),
     approveTransaction: vi.fn<Cip103Wallet['approveTransaction']>().mockResolvedValue(undefined),
+    watchRejection: vi.fn<NonNullable<Cip103Wallet['watchRejection']>>().mockReturnValue(vi.fn()),
     subscribe: vi.fn<Cip103Wallet['subscribe']>(() => () => {}),
     dispose: vi.fn<Cip103Wallet['dispose']>(),
   };

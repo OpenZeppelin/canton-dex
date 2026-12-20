@@ -27,6 +27,8 @@ export interface PoolSummary {
   name: string;
   baseSymbol: string;
   quoteSymbol: string;
+  baseAdmin: string;
+  quoteAdmin: string;
   /** The fractional digits an amount of each token may carry. */
   baseDecimals: number;
   quoteDecimals: number;

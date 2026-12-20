@@ -26,6 +26,8 @@ export function createReviewablePool(poolId: string): PoolSummary {
     name: 'BASE/QUOTE',
     baseSymbol: 'BASE',
     quoteSymbol: 'QUOTE',
+    baseAdmin: 'dvv',
+    quoteAdmin: 'dvv',
     baseDecimals: 10,
     quoteDecimals: 10,
     hasPoolAccess: true,

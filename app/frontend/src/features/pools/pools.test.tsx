@@ -1,5 +1,6 @@
 import {
   DexClientError,
+  type Balance,
   type PoolProposalOptions,
   type PoolProposalTerms,
   type Position,
@@ -12,7 +13,7 @@ import { createWalletConnection, WalletError, type approveCip103Swap } from '@ca
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
-import { createClientForTest, createPoolForTest } from '../../test/client';
+import { createBalanceForTest, createClientForTest, createPoolForTest, mockPoolBalances } from '../../test/client';
 import { clickButton, createOnboardingIn, selectTab, signer } from '../../test/onboarding';
 import {
   createSnapSwapPreparationForTest,
@@ -68,11 +69,11 @@ function createSwapSnapshot(poolId: string, changes: Partial<SwapSnapshot> = {})
 }
 
 /** To override the default position or swap snapshot, set the mock after rendering and before opening the pool. */
-function renderPools(client: ReturnType<typeof createClientForTest>) {
+function renderPools(client: ReturnType<typeof createClientForTest>, identity = 'trader') {
   client.positions.listPositions.mockResolvedValue([]);
   client.swaps.loadSwapSnapshot.mockImplementation((poolId) => Promise.resolve(createSwapSnapshot(poolId)));
-  render(
-    <WalletConnectionProvider identity="trader">
+  return render(
+    <WalletConnectionProvider identity={identity}>
       <TraderPools client={client} />
     </WalletConnectionProvider>,
   );
@@ -117,6 +118,25 @@ it('shows the swap, deposit and withdrawal tickets as tabs of one card that open
   expect(depositTab.getAttribute('aria-controls')).toBe(depositPanel.id);
   expect(within(depositPanel).getByRole('form', { name: 'Deposit' })).toBeDefined();
   expect(screen.queryByRole('form', { name: 'Swap' })).toBeNull();
+});
+
+it('restores the pool and operation on reload for the same trader only, then forgets the selection', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  const first = renderPools(client);
+  await clickButton('View pool dCBTC/cUSDC');
+  await selectTab('Withdraw');
+  fireEvent(window, new Event('pagehide'));
+  first.unmount();
+  const other = renderPools(client, 'another-trader');
+  expect(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' })).toBeDefined();
+  other.unmount();
+  const restored = renderPools(client);
+  expect(await screen.findByRole('tabpanel', { name: 'Withdraw' })).toBeDefined();
+  expect(screen.getByRole('heading', { level: 1, description: 'dCBTC/cUSDC' })).toBeDefined();
+  restored.unmount();
+  renderPools(client);
+  expect(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' })).toBeDefined();
 });
 
 it.each([
@@ -1135,10 +1155,12 @@ async function openAuthorizableSwap({
   wallet,
   registered = 'cip103',
   clockSkewMs = 0,
+  balances = [createBalanceForTest('dCBTC', '10')],
 }: {
   wallet?: Parameters<ReturnType<typeof createWalletConnectionForTest>['setSnapshot']>[0] | undefined;
   registered?: SwapAuthorization['wallet'];
   clockSkewMs?: number;
+  balances?: Balance[];
 } = {}) {
   vi.useFakeTimers({ toFake: ['Date'], now: reviewTime + clockSkewMs });
   const client = createClientForTest();
@@ -1152,6 +1174,7 @@ async function openAuthorizableSwap({
     Promise.resolve(createSwapSnapshot(poolId, { reportedAtMs: Date.now() - clockSkewMs })),
   );
   client.onboarding.loadOwnOnboarding.mockResolvedValue(swapOnboarding);
+  mockPoolBalances(client, balances);
   client.swaps.loadSwapAuthorization.mockImplementation((poolId) =>
     Promise.resolve(createSwapAuthorizationForTest(poolId, swapPartyId, registered)),
   );
@@ -1167,6 +1190,22 @@ async function openAuthorizableSwap({
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
   return { client, approve, cip103Wallet, connection, swap };
 }
+
+it.each([
+  ['insufficient', '9', '9', 'Insufficient dCBTC balance. Available: 9.'],
+  ['split across holdings', '12', '6', 'Use at most 6 dCBTC from one unlocked holding.'],
+])('blocks swap review when the wallet balance is %s', async (_case, available, largest, message) => {
+  const { client, swap } = await openAuthorizableSwap({
+    balances: [
+      { ...createBalanceForTest('dCBTC', '50'), admin: 'other' },
+      createBalanceForTest('dCBTC', available, largest),
+    ],
+  });
+  await swap.findByText(message);
+  expect(swap.getByRole<HTMLButtonElement>('button', { name: 'Review swap' }).disabled).toBe(true);
+  expect(client.faucet.listBalances).not.toHaveBeenCalled();
+  expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
+});
 
 async function reviewAuthorizableSwap(options?: Parameters<typeof openAuthorizableSwap>[0]) {
   const opened = await openAuthorizableSwap(options);
@@ -1831,6 +1870,28 @@ it('pauses the checks of a pending swap while the tab is hidden and checks at on
   hidden.mockRestore();
 });
 
+it('releases a restored swap when the reconnected Gateway reports its rejection', async () => {
+  const key = pendingSwapKey('btc-pool');
+  sessionStorage.setItem(key, JSON.stringify(pendingSwapIntent));
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('pending'));
+  const connection = createWalletConnectionForTest('trader');
+  vi.mocked(createWalletConnection).mockReturnValue(connection);
+  renderPools(client);
+  await clickButton('View pool dCBTC/cUSDC');
+  await screen.findByText('Waiting for Canton to record your swap.');
+  const cip103Wallet = createCip103WalletForTest();
+  act(() => {
+    connection.setSnapshot({ cip103Wallet });
+  });
+  expect(cip103Wallet.watchRejection).toHaveBeenCalledWith(pendingSwapIntent.requestId, expect.any(Function));
+  act(() => cip103Wallet.watchRejection.mock.lastCall?.[1]());
+  await screen.findByRole('form', { name: 'Swap' });
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
+});
+
 it('checks a restored swap at once and offers a new review once the venue reports it expired without a record', async () => {
   sessionStorage.setItem(pendingSwapKey('btc-pool'), JSON.stringify(pendingSwapIntent));
   const client = createClientForTest();
@@ -2064,6 +2125,7 @@ describe('pool proposals', () => {
     expect(screen.getByText(/locked permanently.*no LP tokens/)).toBeDefined();
     await clickButton('Cancel');
     expect(acceptPoolProposal).not.toHaveBeenCalled();
+    expect(client.governance.rejectPoolProposal).not.toHaveBeenCalled();
     await clickButton('Review proposal');
     const accept = screen.getByRole('button', { name: 'Accept and create pool' });
     fireEvent.click(accept);
@@ -2074,6 +2136,27 @@ describe('pool proposals', () => {
     catalogue.resolve([pool]);
     const link = await screen.findByRole('link', { name: 'View dCBTC/deXAU' });
     expect(link.getAttribute('href')).toBe('#' + screen.getByRole('heading', { name: pool.name }).id);
+  });
+
+  it('rejects the reviewed proposal once and prevents acceptance while the decision is pending', async () => {
+    const client = createClientForTest();
+    const { listPoolProposalReviews, rejectPoolProposal, acceptPoolProposal } = client.governance;
+    const reply = Promise.withResolvers<{ proposalCid: string }>();
+    client.pools.listPools.mockResolvedValue([]);
+    listPoolProposalReviews.mockResolvedValueOnce([proposal]).mockResolvedValue([]);
+    rejectPoolProposal.mockReturnValue(reply.promise);
+    render(<VenuePools client={client} role="DVV" />);
+    await clickButton('Review proposal');
+    expect(screen.getByText(/recover both amounts after the deadline/)).toBeDefined();
+    const reject = screen.getByRole('button', { name: 'Reject proposal' });
+    fireEvent.click(reject);
+    fireEvent.click(reject);
+    fireEvent.click(screen.getByRole('button', { name: 'Accept and create pool' }));
+    expect(rejectPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
+    expect(acceptPoolProposal).not.toHaveBeenCalled();
+    reply.resolve({ proposalCid: proposal.proposalCid });
+    await screen.findByText('No pending proposals.');
+    expect(screen.queryByText(/Pool created/)).toBeNull();
   });
 
   it.each([
@@ -2093,12 +2176,14 @@ describe('pool proposals', () => {
     await screen.findByText(error.message);
     expect(screen.queryByText(/Pool created/)).toBeNull();
     await screen.findByText(/Read only/);
+    expect(screen.queryByRole('button', { name: 'Reject proposal' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Accept and create pool' })).toBeNull();
     fireEvent(document, new Event('visibilitychange'));
     await clickButton('Review proposal');
     vi.useFakeTimers({ toFake: ['Date'], now: options.reviewUntilMs });
     view.rerender(<VenuePools client={client} role="DVV" />);
     expect(screen.getAllByText(/review window has closed/)).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Reject proposal' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Accept and create pool' })).toBeNull();
     expect(client.governance.acceptPoolProposal).toHaveBeenCalledExactlyOnceWith(decision);
   });

@@ -71,7 +71,8 @@ it.each([
   expect(findClaim).toHaveBeenCalledExactlyOnceWith('grant');
 });
 
-it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the approval returns', async (outcome) => {
+const claimOutcomes = ['recorded', 'rejected', 'rejected after reconnecting'] as const;
+it.each(claimOutcomes)('resolves a wallet claim %s after the approval returns', async (outcome) => {
   const client = clientForTest();
   const partyId = 'trader::funded';
   const account = { ...createOnboardingIn('COMPLETED'), party: null, verifiedPartyId: partyId };
@@ -130,8 +131,16 @@ it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the
     expect.any(Function),
   );
   expect(listActivityIds('trader', 'claim')).toEqual(['id']);
-  if (outcome === 'rejected') {
-    act(() => approveTransaction.mock.calls[0]?.[1]?.(createUserRejection()));
+  if (outcome !== 'recorded') {
+    if (outcome === 'rejected') act(() => approveTransaction.mock.calls[0]?.[1]?.(createUserRejection()));
+    else {
+      const reconnected = createCip103WalletForTest();
+      act(() => {
+        connection.setSnapshot({ cip103Wallet: reconnected });
+      });
+      expect(reconnected.watchRejection).toHaveBeenCalledWith(grant.grantId, expect.any(Function));
+      act(() => reconnected.watchRejection.mock.lastCall?.[1]());
+    }
     expect(listActivityIds('trader', 'claim')).toEqual([]);
     expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Approve in wallet' })).disabled).toBe(false);
     return;

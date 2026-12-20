@@ -1,7 +1,7 @@
 import { TokenStandardService } from '@canton-network/core-token-standard-service';
 import { EventFilterBySetup } from '@canton-network/core-ledger-client-types';
 import { HOLDING_INTERFACE_ID_V2, HoldingV2 } from '@canton-network/core-token-standard-v2';
-import { decimalToUnits, unitsToDecimal, type Balance } from '@canton-dex/shared';
+import { sumHoldings as sumCandidates, type Balance } from '@canton-dex/shared';
 import { listActiveEvents, type LedgerApi, type CallerSdk } from './ledger.js';
 
 type SdkHolding = Awaited<ReturnType<CallerSdk['token']['v2']['utxos']['list']>>[number];
@@ -29,30 +29,20 @@ export async function listHoldingContracts(api: LedgerApi, reader: string) {
 }
 
 /**
- * Totals the owner's holdings among these, per instrument. A holding whose lock has expired counts as
- * available. A registry admin signs every holding it issues, so a holding whose view names an admin who
- * did not sign it was created by someone else and is left out.
+ * A registry admin signs every holding it issues, so a holding whose view names an admin who did not sign it was
+ * created by someone else.
+ */
+export const isSignedByAdmin = ({ view, signatories }: HoldingRecord) => signatories.includes(view.instrumentId.admin);
+
+/**
+ * Totals the owner's holdings among these, per instrument, leaving out any not signed by its admin. A holding whose
+ * lock has expired counts as available.
  */
 export function sumHoldings(holdings: readonly HoldingRecord[], owner: string): Balance[] {
-  const totals = new Map<string, { admin: string; instrumentId: string; available: bigint; locked: bigint }>();
-  for (const { view, createdAt, signatories } of holdings) {
-    const { account, instrumentId, amount, lock } = view;
-    if (account.owner !== owner || !signatories.includes(instrumentId.admin)) continue;
-    const key = JSON.stringify([instrumentId.admin, instrumentId.id]);
-    const total = totals.get(key) ?? {
-      admin: instrumentId.admin,
-      instrumentId: instrumentId.id,
-      available: 0n,
-      locked: 0n,
-    };
-    total[TokenStandardService.checkLock(lock, createdAt) ? 'locked' : 'available'] += decimalToUnits(amount);
-    totals.set(key, total);
-  }
-  return [...totals.values()].map((total) => ({
-    ...total,
-    available: unitsToDecimal(total.available),
-    locked: unitsToDecimal(total.locked),
-  }));
+  const candidates = holdings
+    .filter((holding) => holding.view.account.owner === owner && isSignedByAdmin(holding))
+    .map(({ view, createdAt }) => ({ ...view, locked: TokenStandardService.checkLock(view.lock, createdAt) }));
+  return sumCandidates(candidates, owner);
 }
 
 /**

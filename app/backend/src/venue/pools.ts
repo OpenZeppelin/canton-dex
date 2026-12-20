@@ -21,6 +21,7 @@ import {
   type Template,
 } from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
+import { parsePoolInstrument } from './helpers.js';
 import { loadPausedPoolIds } from './store.js';
 import { createCachedLoader, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
 
@@ -127,22 +128,23 @@ function toPoolSummary(
   states: readonly Contract[] | undefined,
   pausedPoolIds: ReadonlySet<string>,
 ): PoolSummary {
-  const parseInstrument = (token: unknown) => requireObject(requireObject(token).instrument);
-  const baseSymbol = requireText(parseInstrument(pool.baseToken).id);
-  const quoteSymbol = requireText(parseInstrument(pool.quoteToken).id);
-  const lpInstrument = parseInstrument(pool.lpToken);
+  const { id: baseSymbol, admin: baseAdmin } = parsePoolInstrument(pool.baseToken);
+  const { id: quoteSymbol, admin: quoteAdmin } = parsePoolInstrument(pool.quoteToken);
+  const { id: lpSymbol, admin: lpAdmin } = parsePoolInstrument(pool.lpToken);
   const state = findPoolState(states);
   return {
     poolId,
     name: `${baseSymbol}/${quoteSymbol}`,
     baseSymbol,
     quoteSymbol,
+    baseAdmin,
+    quoteAdmin,
     baseDecimals: parseTokenDecimals(pool.baseToken),
     quoteDecimals: parseTokenDecimals(pool.quoteToken),
     hasPoolAccess,
     spotPrice: calculateSpotPrice(state),
-    lpSymbol: requireText(lpInstrument.id),
-    lpAdmin: requireText(lpInstrument.admin),
+    lpSymbol,
+    lpAdmin,
     reserves: state ? parsePoolReserves(pool, state) : null,
     paused: pausedPoolIds.has(poolId),
   };
