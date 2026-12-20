@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SwapSettlementResult } from '../../../src/platform/database.js';
+import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/store.js';
+import type { ClosedSwapAttempt, SwapSettlementResult } from '../../../src/platform/database.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { findGrantRejection } from '../../../src/settlements/settlement-ledger.js';
 import { loadSwapSettlementState, swapSettlementLedger } from '../../../src/swaps/settlement-ledger.js';
@@ -8,6 +9,7 @@ import { swapSettlementStore } from '../../../src/swaps/settlement-store.js';
 import * as pools from '../../../src/venue/pools.js';
 import { savePoolPause } from '../../../src/venue/store.js';
 import { depositPoolId } from '../../deposit-fixture.js';
+import { createPastDeadline } from '../../settlement-fixture.js';
 import { createSwapRequestRow, createSwapTerms, pauseSwapPool } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
@@ -24,7 +26,7 @@ const settled = {
   amountOut: '3',
 } as const;
 const returned = { outcome: 'returned', updateId: 'cancel' } as const;
-const deferred = (stateCid: string, configCid = 'config'): SwapSettlementResult => ({
+const deferred = (stateCid: string, configCid = 'config'): Extract<SwapSettlementResult, { outcome: 'skipped' }> => ({
   outcome: 'skipped',
   reason: 'BelowMinOut',
   stateCid,
@@ -42,6 +44,7 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     vi.mocked(findGrantRejection).mockResolvedValue(undefined);
     ledger.loadOperator.mockResolvedValue('operator');
     ledger.loadLedgerEnd.mockResolvedValue(100);
+    ledger.loadSettlementDryRun.mockResolvedValue(() => []);
     await app.db.deleteFrom('swap_requests').execute();
     await app.db.deleteFrom('settlements').execute();
     await app.db.deleteFrom('swap_history_cursors').execute();
@@ -68,18 +71,28 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
       .execute();
   }
 
-  async function poll(result?: SwapSettlementResult) {
+  async function poll(result?: SwapSettlementResult | ClosedSwapAttempt) {
     ledger.submitSettlement.mockClear();
     ledger.findSettlement.mockImplementation(({ beginOffset }) =>
       Promise.resolve({ outcome: 'absent', end: beginOffset }),
     );
-    ledger.submitSettlement.mockImplementation(({ beginOffset }) => {
-      if (result)
+    ledger.submitSettlement.mockImplementation(({ beginOffset, requests }) => {
+      const end = beginOffset + 1;
+      if (result?.outcome === 'rejected') {
+        ledger.findSettlement.mockResolvedValueOnce({ outcome: 'absent', end });
+        return Promise.resolve({ outcome: 'rejected', ledgerOffset: end, result });
+      }
+      if (result) {
+        const requestResults =
+          'requestResults' in result
+            ? result.requestResults
+            : Object.fromEntries(requests.map(({ inputAllocation }) => [inputAllocation, result]));
         ledger.findSettlement.mockResolvedValueOnce({
           outcome: 'found',
-          end: beginOffset + 1,
-          result,
+          end,
+          result: { outcome: 'committed', requestResults },
         });
+      }
       return Promise.resolve({ outcome: 'submitted' });
     });
     const engine = createSettlementEngine(app.db, swapSettlementStore, ledger, onError);
@@ -112,7 +125,7 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     },
   );
 
-  it('takes the FIFO head once the cursor covers it', async () => {
+  it('takes swaps in Canton order up to the discovery cursor', async () => {
     const third = await recordSwap(3);
     const second = await recordSwap(2, 1);
     const first = await recordSwap(2);
@@ -120,13 +133,35 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect(await poll(settled)).toBeUndefined();
 
     await checkpoint(2);
-    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(first);
-    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(second);
+    expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([first, second]);
     expect(await poll(settled)).toBeUndefined();
 
     await checkpoint(3);
     expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(third);
     expect(await poll(settled)).toBeUndefined();
+  });
+
+  it('fills the place of a deferred swap in a full attempt and retries it when due', async () => {
+    const first = await recordSwap(1);
+    const next = [];
+    for (let offset = 2; offset <= MAX_SETTLEMENT_ATTEMPT_SIZE + 1; offset++) next.push(await recordSwap(offset));
+    await checkpoint(MAX_SETTLEMENT_ATTEMPT_SIZE + 1);
+    ledger.loadSettlementDryRun.mockResolvedValueOnce((requests) =>
+      requests.filter((r) => r.inputAllocation === first).map((request) => ({ request, reason: 'BelowMinOut' })),
+    );
+
+    expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual(next);
+    expect(ledger.loadSettlementDryRun).toHaveBeenCalledOnce();
+    expect(ledger.loadSettlementDryRun.mock.lastCall?.[0].requests).toHaveLength(MAX_SETTLEMENT_ATTEMPT_SIZE);
+    expect(await poll()).toBeUndefined();
+    const waiting = await app.db
+      .updateTable('swap_requests')
+      .set({ deferred_until: createPastDeadline() })
+      .where('input_allocation', '=', first)
+      .returning(['settlement_id', 'deferral_reason', 'settlement_deferrals'])
+      .executeTakeFirstOrThrow();
+    expect(waiting).toEqual({ settlement_id: null, deferral_reason: 'BelowMinOut', settlement_deferrals: 1 });
+    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(first);
   });
 
   it('retries only when state or configuration changes and returns both allocations after three deferrals', async () => {
@@ -137,6 +172,9 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     loadState.mockResolvedValue({ stateCid: 'state-1', configCid: 'config' });
     expect(await poll()).toBeUndefined();
     loadState.mockResolvedValue({ stateCid: 'state-1', configCid: 'new-config' });
+    ledger.loadSettlementDryRun.mockResolvedValueOnce((requests) =>
+      requests.map((request) => ({ request, reason: 'BelowMinOut' })),
+    );
     expect((await poll(deferred('state-1', 'new-config')))?.requests[0]?.cancelReason).toBeNull();
     loadState.mockResolvedValue({ stateCid: 'state-2', configCid: 'new-config' });
     expect((await poll(deferred('state-2', 'new-config')))?.requests[0]?.cancelReason).toBeNull();
@@ -146,33 +184,30 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect(await poll(returned)).toEqual(cancel);
     expect(await poll()).toBeUndefined();
 
-    const attempts = await app.db
-      .selectFrom('settlements')
-      .select(['result', 'swap_input_allocation'])
-      .orderBy('created_at')
-      .execute();
+    const attempts = await app.db.selectFrom('settlements').select('result').orderBy('created_at').execute();
     expect(attempts).toEqual(
       [deferred('state-1'), deferred('state-1', 'new-config'), deferred('state-2', 'new-config'), returned].map(
         (result) => ({
-          result,
-          swap_input_allocation: inputAllocation,
+          result: { outcome: 'committed', requestResults: { [inputAllocation]: result } },
         }),
       ),
     );
   });
 
-  it('settles the next eligible swap and retries the deferred head first when the pool changes', async () => {
+  it('retries only the skipped swap of a committed attempt when the pool changes', async () => {
     const head = await recordSwap(1);
     const next = await recordSwap(1, 1);
-    await recordSwap(2);
-    await checkpoint(2);
+    await checkpoint(1);
 
-    expect((await poll(deferred('state')))?.requests[0]?.inputAllocation).toBe(head);
+    await poll({
+      outcome: 'committed',
+      requestResults: { [head]: { ...deferred('state'), updateId: settled.updateId }, [next]: settled },
+    });
     loadState.mockResolvedValue({ stateCid: 'state', configCid: 'config' });
-    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(next);
+    expect(await poll()).toBeUndefined();
 
     loadState.mockResolvedValue({ stateCid: settled.stateCid, configCid: 'config' });
-    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(head);
+    expect((await poll(settled))?.requests).toMatchObject([{ inputAllocation: head }]);
   });
 
   it('cancels a later expired swap while the queue head stays deferred', async () => {
@@ -182,9 +217,10 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     loadState.mockResolvedValue({ stateCid: 'state', configCid: 'config' });
 
     const expired = await recordSwap(2, 0, '2020-01-01T00:00:00Z');
-    await checkpoint(2);
-    expect((await poll(returned))?.requests[0]).toMatchObject({ inputAllocation: expired, cancelReason: 'Deadline' });
-    expect(await poll()).toBeUndefined();
+    const next = await recordSwap(3);
+    await checkpoint(3);
+    expect((await poll(returned))?.requests).toMatchObject([{ inputAllocation: expired, cancelReason: 'Deadline' }]);
+    expect((await poll(settled))?.requests).toMatchObject([{ inputAllocation: next, cancelReason: null }]);
 
     loadState.mockResolvedValue({ stateCid: 'successor', configCid: 'config' });
     expect((await poll(settled))?.requests[0]).toMatchObject({ inputAllocation: head, cancelReason: null });
@@ -210,8 +246,7 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     for (let offset = 1; offset <= count; offset++) waiting.push(await recordSwap(offset));
     await checkpoint(count);
     loadState.mockResolvedValue({ stateCid: 'state', configCid: 'config' });
-    for (const inputAllocation of waiting)
-      expect((await poll(deferred('state')))?.requests[0]?.inputAllocation).toBe(inputAllocation);
+    expect((await poll(deferred('state')))?.requests.map((r) => r.inputAllocation)).toEqual(waiting);
     return waiting;
   }
 
@@ -227,10 +262,41 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect(findGrantRejection).not.toHaveBeenCalled();
   });
 
-  it('settles a swap until its signed deadline instead of cancelling it within the ledger time tolerance', async () => {
-    const inputAllocation = await recordSwap(1, 0, new Date(Date.now() + 30_000).toISOString());
-    await checkpoint(1);
-    expect((await poll(settled))?.requests[0]).toMatchObject({ inputAllocation, cancelReason: null });
+  it('keeps a swap in the attempt until its signed deadline, with the swaps that outlive it', async () => {
+    const first = await recordSwap(1, 0, new Date(Date.now() + 30_000).toISOString());
+    const second = await recordSwap(2);
+    await checkpoint(2);
+    expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([first, second]);
+  });
+
+  it('defers an out-of-range swap as often as any other, then cancels it instead of sending it to the pool', async () => {
+    const inputAllocation = await recordSwap(1);
+    const next = await recordSwap(2);
+    await checkpoint(2);
+    // As the ledger adapter, the dry run checks no cancellation.
+    ledger.loadSettlementDryRun.mockResolvedValue((requests) =>
+      requests
+        .filter((r) => r.inputAllocation === inputAllocation && !r.cancelReason)
+        .map((request) => ({ request, reason: 'OutOfRange' })),
+    );
+    const endDeferral = () =>
+      app.db
+        .updateTable('swap_requests')
+        .set({ deferred_until: createPastDeadline() })
+        .where('input_allocation', '=', inputAllocation)
+        .returning(['settlement_deferrals', 'cancel_reason'])
+        .executeTakeFirstOrThrow();
+
+    expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([next]);
+    expect(await endDeferral()).toEqual({ settlement_deferrals: 1, cancel_reason: null });
+    expect(await poll()).toBeUndefined();
+    await endDeferral();
+    expect(await poll()).toBeUndefined();
+    expect(await endDeferral()).toEqual({ settlement_deferrals: 3, cancel_reason: null });
+
+    expect(await poll()).toBeUndefined();
+    expect((await poll(returned))?.requests).toMatchObject([{ inputAllocation, cancelReason: 'Limit' }]);
+    expect(await poll()).toBeUndefined();
   });
 
   it('checks one waiting grant per idle pass and returns the revoked one in turn', async () => {
@@ -246,24 +312,44 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect(findGrantRejection).toHaveBeenCalledTimes(2);
   });
 
-  it('resumes the original command after a restart and an observed withdrawal', async () => {
-    const inputAllocation = await recordSwap(1);
-    await checkpoint(1);
+  it('resumes the same command in order after expiry and withdrawal', async ({ onTestFinished }) => {
+    const deadline = new Date(Date.now() + 30_000);
+    const inputAllocation = await recordSwap(2, 0, deadline.toISOString());
+    const first = await recordSwap(1);
+    await checkpoint(2);
     const attempt = await poll();
-    expect(attempt?.requests[0]?.inputAllocation).toBe(inputAllocation);
+    expect(attempt?.requests.map((r) => r.inputAllocation)).toEqual([first, inputAllocation]);
 
+    vi.useFakeTimers({ toFake: ['Date'], now: deadline });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     await app.db
       .updateTable('swap_requests')
       .set({ input_withdrawal_update_id: 'withdrawal' })
       .where('input_allocation', '=', inputAllocation)
       .execute();
-    const inactive = {
-      outcome: 'allocation-inactive',
-      contractId: inputAllocation,
-      ledgerOffset: 101,
-    } as const;
-    expect(await poll(inactive)).toEqual(attempt);
+    const expired = { ...deferred(settled.stateCid), reason: 'Expired', updateId: settled.updateId } as const;
+    expect(
+      await poll({ outcome: 'committed', requestResults: { [first]: settled, [inputAllocation]: expired } }),
+    ).toEqual(attempt);
     expect(await poll()).toBeUndefined();
+  });
+
+  it('restores the prior skip of a swap when another allocation rejects the attempt', async () => {
+    const first = await recordSwap(1);
+    await checkpoint(1);
+    await poll(deferred('state'));
+    const other = await recordSwap(2);
+    await checkpoint(2);
+    loadState.mockResolvedValue({ stateCid: 'next', configCid: 'config' });
+    const inactive = { outcome: 'allocation-inactive', contractId: other, ledgerOffset: 101 } as const;
+    const attempt = await poll({ outcome: 'rejected', requestResults: { [other]: inactive } });
+    expect(attempt?.requests.map((r) => r.inputAllocation)).toEqual([first, other]);
+    ledger.loadSettlementDryRun.mockResolvedValueOnce((requests) =>
+      requests.map((request) => ({ request, reason: 'BelowMinOut' })),
+    );
+    expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([first]);
   });
 
   it('lets an open liquidity command finish before cancelling an expired swap', async () => {

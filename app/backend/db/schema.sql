@@ -71,7 +71,6 @@ CREATE TABLE IF NOT EXISTS settlements (
     operator_party TEXT NOT NULL,
     begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0),
     result JSONB,
-    swap_input_allocation TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
@@ -82,7 +81,7 @@ CREATE INDEX IF NOT EXISTS settlements_pool_latest
     ON settlements (pool_id, created_at DESC, command_id DESC);
 
 CREATE INDEX IF NOT EXISTS settlements_swap_input
-    ON settlements (swap_input_allocation) WHERE swap_input_allocation IS NOT NULL;
+    ON settlements USING gin ((result->'requestResults')) WHERE kind = 'swap';
 
 CREATE TABLE IF NOT EXISTS deposit_requests (
     id UUID PRIMARY KEY,
@@ -209,6 +208,9 @@ CREATE TABLE IF NOT EXISTS swap_requests (
     input_recovery_preparation JSONB,
     output_recovery_preparation JSONB,
     settlement_id UUID REFERENCES settlements(command_id),
+    deferred_until TIMESTAMPTZ,
+    deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
+    settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
     cancel_reason TEXT CHECK (cancel_reason IN ('Access', 'Terms', 'Deadline', 'Limit')),
     UNIQUE (update_id, node_id)
 );

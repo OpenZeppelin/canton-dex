@@ -319,9 +319,9 @@ prepareSwap f trader accessCid requestId direction amountIn minOut = do
   deadline <- soon
   requestSwapWith f trader accessCid (swapTerms requestId direction amountIn minOut deadline)
 
--- | A swap batch item with the output the operator attaches.
-swapItem : ContractId PoolAccess -> SwapRequest -> Decimal -> SwapBatchRequest
-swapItem accessCid request amountOut = SwapBatchRequest with accessCid; request; amountOut; tokenArgs = swapArgs
+-- | A swap batch item under the trader's grant.
+swapItem : ContractId PoolAccess -> SwapRequest -> SwapBatchRequest
+swapItem accessCid request = SwapBatchRequest with accessCid; request; tokenArgs = swapArgs
 
 settleDeposit : PoolFixture -> ContractId PoolState -> DepositBatchRequest -> Script (ContractId PoolState, DepositOutcome)
 settleDeposit f stateCid item = do
@@ -336,7 +336,8 @@ submitSkips reason options commands = do
   result.outcomes === [Skipped reason]
 
 -- The operator settles alone through the delegation, reading as the DVV for visibility of the
--- traders' allocations and the registries' locked holdings (OFF-24).
+-- traders' allocations (OFF-24). The registrars separately disclose the traders' locked
+-- base and quote holdings.
 
 settlementOptions : PoolFixture -> [Disclosure] -> SubmitOptions
 settlementOptions f disclosures = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
@@ -368,7 +369,8 @@ settleSwapCmd f batch = exerciseCmd f.venue.delegationCid VenueDelegation_Settle
 settleDepositBatch : PoolFixture -> ContractId PoolState -> [DepositBatchRequest] -> Script DepositBatchResult
 settleDepositBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
-  submit (settlementOptions f disclosures) $ settleDepositCmd f (poolDepositArgs f stateCid requests)
+  funding <- fundingDisclosures f (concatMap (requestAllocations . (.request)) requests)
+  submit (settlementOptions f (disclosures <> funding)) $ settleDepositCmd f (poolDepositArgs f stateCid requests)
 
 settleWithdrawalBatch : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest] -> Script WithdrawalBatchResult
 settleWithdrawalBatch f stateCid requests = do
@@ -378,7 +380,8 @@ settleWithdrawalBatch f stateCid requests = do
 settleSwapBatch : PoolFixture -> ContractId PoolState -> [SwapBatchRequest] -> Script SwapBatchResult
 settleSwapBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
-  submit (settlementOptions f disclosures) $ settleSwapCmd f (poolSwapArgs f stateCid requests)
+  funding <- fundingDisclosures f (map (.request.inputAllocation) requests)
+  submit (settlementOptions f (disclosures <> funding)) $ settleSwapCmd f (poolSwapArgs f stateCid requests)
 
 -- | The operator's early cancel of one request's allocations, through the delegation.
 cancelCmd : PoolFixture -> Text -> [ContractId A.Allocation] -> CancelReason -> Commands ()
@@ -391,7 +394,8 @@ cancelCmd f settlementId allocationCids reason =
 cancelRequest : PoolFixture -> Text -> [ContractId A.Allocation] -> CancelReason -> Script ()
 cancelRequest f settlementId allocationCids reason = do
   disclosures <- rulesDisclosures f
-  submit (settlementOptions f disclosures) $ cancelCmd f settlementId allocationCids reason
+  funding <- fundingDisclosures f allocationCids
+  submit (settlementOptions f (disclosures <> funding)) $ cancelCmd f settlementId allocationCids reason
 
 -- | Submit a withdrawal request for the trader's single LP holding.
 prepareRedemption : PoolFixture -> Party -> ContractId PoolAccess -> Text -> Decimal -> Script WithdrawalBatchRequest
@@ -433,7 +437,19 @@ rulesDisclosures f = do
   Some config <- queryDisclosure @PoolConfig f.parties.dvv f.pool.configCid
   pure (registries <> [pool, config])
 
--- | What a settlement needs on top: the state's two reserve holdings.
+-- | Ask each registry admin to disclose only the holdings locked for the given allocations.
+-- The DVV already sees locked LP holdings as the LP registry admin.
+fundingDisclosures : PoolFixture -> [ContractId A.Allocation] -> Script [Disclosure]
+fundingDisclosures f cids = fmap concat $ forA cids $ \cid -> do
+  Some allocation <- queryInterfaceContractId @A.Allocation f.parties.dvv cid
+  let admin = allocation.allocation.admin
+  if admin == f.parties.dvv then pure [] else
+    forA allocation.holdingCids $ \holdingCid -> do
+      Some disclosure <- queryDisclosure @TokenHolding admin (fromInterfaceContractId holdingCid)
+      pure disclosure
+
+-- | The three registries' rules, the pool, its configuration and the two reserve holdings
+-- referenced by the supplied pool state.
 settlementDisclosures : PoolFixture -> ContractId PoolState -> Script [Disclosure]
 settlementDisclosures f stateCid = do
   rules <- rulesDisclosures f

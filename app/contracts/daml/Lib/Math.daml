@@ -18,10 +18,10 @@ amountInWithFee : Int -> Decimal -> Decimal -> Decimal
 amountInWithFee inputDecimals feeBps amountIn =
   liquidityRatio inputDecimals RoundDown amountIn (10000.0 - feeBps) 10000.0
 
--- | The reference constant-product output, rounded down to the output precision: what the backend
--- attaches to a swap and the largest output the pool accepts. Every output at or below it satisfies
--- the fee-exclusive bound (reserveIn + net) * (reserveOut - out) >= reserveIn * reserveOut, and the
--- output one unit above it fails that bound (INV-53, INV-54).
+-- | The reference constant-product output, rounded down to the output precision: what the pool pays
+-- for a swap. It is the largest output that satisfies the fee-exclusive bound
+-- (reserveIn + net) * (reserveOut - out) >= reserveIn * reserveOut; the output one unit above it
+-- fails that bound (INV-53, INV-54).
 calculateSwapOutput : Int -> Int -> Decimal -> Decimal -> Decimal -> Decimal -> Decimal
 calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut amountIn
   | not (validFee feeBps) = error eInvalidFee

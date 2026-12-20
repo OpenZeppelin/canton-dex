@@ -10,7 +10,6 @@ export type PoolSkipReason = Extract<
   | 'BelowMinPayout'
   | 'ExceedsSupply'
   | 'BelowMinOut'
-  | 'OutputOffCurve'
   | 'OutputNotPositive'
 >;
 

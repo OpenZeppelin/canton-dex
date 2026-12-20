@@ -29,8 +29,11 @@ test_settle_requires_delegation = script do
   submitFailsAuthorization (actAs stranger <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
     settleDepositCmd f batch
   submitFailsAuthorization (settlementOptions f disclosures) $ exerciseCmd f.pool.poolCid batch
+  -- The DVV observes Alice's allocations as executor. The base and quote registrars
+  -- disclose her locked holdings.
+  funding <- fundingDisclosures f (requestAllocations item.request)
   -- The delegation supplies the operator: whatever the batch names is replaced.
-  result <- submit (settlementOptions f disclosures) $ settleDepositCmd f (batch with venueOperator = stranger)
+  result <- submit (settlementOptions f (disclosures <> funding)) $ settleDepositCmd f (batch with venueOperator = stranger)
   settledOutcomes result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0]
 
 -- | When the DVV revokes the operator's delegation, settlement stops until the DVV issues a new one.

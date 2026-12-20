@@ -8,6 +8,7 @@ import {
   FAUCET_CLAIM_CHOICE,
   findHolding,
   isSameAmount,
+  type SwapSnapPrepare,
   toSwapSettlementId,
   unitsToDecimal,
   VENUE_DELEGATION_TEMPLATE,
@@ -22,12 +23,15 @@ import {
   approveTrader,
   createWallet,
   expectProblem,
+  type FundedTrader,
   listActiveContracts,
   realm,
   registerParty,
+  registerSnapPoolTrader,
   requestLedger,
   type Session,
   signInAsOperatorService,
+  waitUntil,
 } from './stack.js';
 import { seedTestPool } from './venue.js';
 
@@ -99,6 +103,12 @@ const restored = (symbol: string, amount: string) => (balances: readonly Balance
     (row) => row.instrumentId === symbol && isSameAmount(row.available, amount) && isSameAmount(row.locked, '0'),
   );
 
+function getSwapPayout(terms: SwapTerms, snapshot: SwapSnapshot) {
+  const quoted = calculateSwapQuote({ ...terms, toleranceBps: 0 }, snapshot);
+  if (quoted.outcome !== 'quoted') throw new Error('Expected a priceable swap against seeded reserves');
+  return quoted.amounts.amountOut;
+}
+
 async function expectSettledSwap(
   trader: Session,
   operator: Session,
@@ -108,10 +118,8 @@ async function expectSettledSwap(
   terms: SwapTerms,
 ) {
   const { swaps } = trader.client;
-  const quoted = calculateSwapQuote({ ...terms, toleranceBps: 0 }, snapshot);
-  if (quoted.outcome !== 'quoted' || !pool.reserves)
-    throw new Error('Expected a priceable swap against seeded reserves');
-  const { amountOut } = quoted.amounts;
+  if (!pool.reserves) throw new Error('Expected a seeded pool');
+  const amountOut = getSwapPayout(terms, snapshot);
   const swapId = toSwapSettlementId(terms);
   const listOwnSwaps = async () => (await swaps.listOwnSwapRequests({ search: terms.requestId })).items;
   await expect
@@ -251,6 +259,15 @@ it(
   returnTestTimeoutMs,
 );
 
+async function signSwapSubmission({ client: { swaps }, wallet, partyId }: FundedTrader, reviewed: SwapSnapPrepare) {
+  const { requestId } = reviewed.terms;
+  const prepared = await swaps.prepareSnapSwap(requestId, reviewed);
+  if (prepared.outcome !== 'prepared') throw new Error('The venue returned no Snap preparation');
+  const { hash } = await verifyPreparedSwap(prepared, reviewed, partyId);
+  const signature = wallet.sign(bytesToBase64(hash));
+  return () => swaps.submitSnapSwap(requestId, reviewed.grantCid, { signature });
+}
+
 it('settles a signed Snap swap in the other direction once after a repeated submission', async (context) => {
   const { expect } = context;
   const { operator, pool } = await seedTestPool(context);
@@ -268,11 +285,7 @@ it('settles a signed Snap swap in the other direction once after a repeated subm
   const terms = quoteToBase(requestId, snapshot);
   const grantCid = authorization.command.grantContractId;
   const reviewed = { poolId: pool.poolId, grantCid, terms };
-  const prepared = await swaps.prepareSnapSwap(requestId, reviewed);
-  if (prepared.outcome !== 'prepared') throw new Error('The venue returned no Snap preparation');
-  const { hash } = await verifyPreparedSwap(prepared, reviewed, partyId);
-  const signature = wallet.sign(bytesToBase64(hash));
-  const submitSignedSwap = () => swaps.submitSnapSwap(requestId, grantCid, { signature });
+  const submitSignedSwap = await signSwapSubmission({ ...trader, wallet, partyId }, reviewed);
   await Promise.all([submitSignedSwap(), submitSignedSwap()]);
   await expect
     .poll(() => swaps.reconcileSwapRequest(requestId, { grantCid }), { timeout: discoveryTimeoutMs })
@@ -281,4 +294,58 @@ it('settles a signed Snap swap in the other direction once after a repeated subm
   const balances = await faucet.listBalances();
   expect(balances).toSatisfy(restored(pool.quoteSymbol, '90'));
   expect(balances).toSatisfy(restored(pool.baseSymbol, amountOut));
+});
+
+it('settles opposite swaps in one attempt, pricing the second against the reserves left by the first', async (context) => {
+  const { operator, pool } = await seedTestPool(context);
+  const { poolId } = pool;
+  const trader = await registerSnapPoolTrader(operator, pool);
+  const { swaps } = trader.client;
+  const grantCid = (await swaps.loadSwapAuthorization(poolId)).command.grantContractId;
+  const snapshot = await swaps.loadSwapSnapshot(poolId);
+  const second = quoteToBase(randomUUID(), snapshot);
+  const first: SwapTerms = {
+    requestId: randomUUID(),
+    direction: 'BaseToQuote',
+    amountIn: '0.1',
+    minOut: '1',
+    settlementDeadline: second.settlementDeadline,
+  };
+  const [submitFirst, submitSecond] = await Promise.all([
+    signSwapSubmission(trader, { poolId, grantCid, terms: first }),
+    signSwapSubmission(trader, { poolId, grantCid, terms: second }),
+  ]);
+  await operator.client.admin.pausePool(poolId);
+  await submitFirst();
+  await submitSecond();
+  const listSwaps = async () => (await swaps.listOwnSwapRequests()).items;
+  await expect.poll(listSwaps, { timeout: discoveryTimeoutMs }).toHaveLength(2);
+  await operator.client.admin.resumePool(poolId);
+
+  const [firstResult, secondResult] = await waitUntil(async () => {
+    const [later, earlier] = await listSwaps();
+    if (earlier?.settlement?.outcome !== 'settled' || later?.settlement?.outcome !== 'settled')
+      throw new Error('Expected both swaps to settle');
+    return [earlier.settlement, later.settlement] as const;
+  });
+  const firstOut = getSwapPayout(first, snapshot);
+  const secondOut = getSwapPayout(second, {
+    ...snapshot,
+    baseReserve: unitsToDecimal(decimalToUnits(snapshot.baseReserve) + decimalToUnits(first.amountIn)),
+    quoteReserve: unitsToDecimal(decimalToUnits(snapshot.quoteReserve) - decimalToUnits(firstOut)),
+  });
+  expect(isSameAmount(firstResult.amountOut, firstOut)).toBe(true);
+  expect(isSameAmount(secondResult.amountOut, secondOut)).toBe(true);
+  const current = await swaps.loadSwapSnapshot(poolId);
+  expect(current.stateCid).not.toBe(snapshot.stateCid);
+  expect(firstResult.updateId).toBeTruthy();
+  expect(secondResult.updateId).toBe(firstResult.updateId);
+  expect([firstResult.stateCid, secondResult.stateCid]).toEqual([current.stateCid, current.stateCid]);
+  const contracts = await listActiveContracts(trader, trader.partyId);
+  const receipts = [firstResult, secondResult].map(
+    ({ receiptCid }) => contracts.find(({ contractId }) => contractId === receiptCid)?.createArgument,
+  );
+  expect(receipts).toMatchObject(
+    [first, second].map(({ requestId }) => ({ terms: { requestId }, stateCid: snapshot.stateCid })),
+  );
 });

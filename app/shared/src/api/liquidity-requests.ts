@@ -89,7 +89,8 @@ export type CancelReason = Static<typeof CancelReason>;
 
 /**
  * How many times the settlement dry run defers one request that the pool would skip. After that the pool settles the
- * request or skips it, and the backend returns its funds. A deferral for `OutOfRange` does not count.
+ * request or skips it, and the backend returns its funds. A liquidity request's deferral for `OutOfRange` does not
+ * count. A swap's does, and after the last one the backend cancels the swap instead of sending it to the pool.
  */
 export const MAX_SETTLEMENT_DEFERRALS = 3;
 /** How long the settlement dry run defers a request before it dry-runs the request again. */

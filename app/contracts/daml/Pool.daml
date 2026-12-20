@@ -109,9 +109,10 @@ template Pool
     -- operator recorded in the template, and every check below uses the argument.
 
     nonconsuming choice Pool_SettleSwaps : SwapBatchResult
-      -- ^ Settles a batch of swaps in arrival order. The operator attaches each swap's output;
-      -- the pool checks it against the trader's minimum and the curve and books it. A request
-      -- that fails one of its own checks is skipped and listed in the result.
+      -- ^ Settles a batch of swaps in arrival order. The pool computes each swap's output from
+      -- the curve on the reserves the previous swap left, checks it against the trader's
+      -- minimum and books it. A request that fails one of its own checks is skipped and listed
+      -- in the result.
       -- `meta` carries batch annotations under documented keys (`excludedNoConfirmationKey`);
       -- the pool does not read it.
       with
@@ -529,12 +530,10 @@ data LiquidityBatchRequest terms = LiquidityBatchRequest with
 type DepositBatchRequest = LiquidityBatchRequest DepositTerms
 type WithdrawalBatchRequest = LiquidityBatchRequest WithdrawalTerms
 
--- | A queued swap with the access grant it was made under, the output the operator computed
--- off ledger and attaches, and the issuer arguments to settle it.
+-- | A queued swap with the access grant it was made under and the issuer arguments to settle it.
 data SwapBatchRequest = SwapBatchRequest with
     accessCid : ContractId PoolAccess
     request : SwapRequest
-    amountOut : Decimal
     tokenArgs : SwapTokenArgs
   deriving (Eq, Show)
 
@@ -775,8 +774,8 @@ settleWithdrawalRequest batch state item = do
             baseHoldingCid; quoteHoldingCid
       pure (Right (next, outcome))
 
--- | Settle one swap: check the operator's attached output against the trader's minimum and the
--- curve on the live reserves, take the full input and pay the output. Reserves change by exactly
+-- | Settle one swap: compute the output from the curve on the live reserves, check it against the
+-- trader's minimum, take the full input and pay the output. Reserves change by exactly
 -- (+amountIn, -amountOut) and the LP supply is untouched.
 settleSwapRequest : BatchContext -> PoolState -> SwapBatchRequest -> Update (Either SkipReason (PoolState, Decimal))
 settleSwapRequest batch state item = do
@@ -795,22 +794,23 @@ settleSwapRequest batch state item = do
     , expiredSkip terms.settlementDeadline
     , allocationSkip
         [ assetAllocationMismatch context inputToken "input" inputFlow request.inputAllocation
-        , assetAllocationMismatch context outputToken "output" outputFlow request.outputAllocation ] ]) $ \_ ->
-    unlessSkipped (pure (swapOutputSkip inputToken.decimals outputToken.decimals config.feeBps
-        reserveIn reserveOut terms item.amountOut)) $ \_ -> do
+        , assetAllocationMismatch context outputToken "output" outputFlow request.outputAllocation ] ]) $ \_ -> do
+    let amountOut = calculateSwapOutput inputToken.decimals outputToken.decimals config.feeBps
+          reserveIn reserveOut terms.amountIn
+    unlessSkipped (pure (swapOutputSkip terms amountOut)) $ \_ -> do
       nextInput <- settleAsset context AssetMove with
         token = inputToken; label = "input"; flow = inputFlow
         amount = terms.amountIn; reserve = reserveIn; holdingCid = Some inputHoldingCid
         allocationCid = request.inputAllocation; args = item.tokenArgs.input
       nextOutput <- settleAsset context AssetMove with
         token = outputToken; label = "output"; flow = outputFlow
-        amount = item.amountOut; reserve = reserveOut; holdingCid = Some outputHoldingCid
+        amount = amountOut; reserve = reserveOut; holdingCid = Some outputHoldingCid
         allocationCid = request.outputAllocation; args = item.tokenArgs.output
       let next = case terms.direction of
             BaseToQuote -> state with
-              baseReserve = reserveIn + terms.amountIn; quoteReserve = reserveOut - item.amountOut
+              baseReserve = reserveIn + terms.amountIn; quoteReserve = reserveOut - amountOut
               baseHoldingCid = nextInput; quoteHoldingCid = nextOutput
             QuoteToBase -> state with
-              quoteReserve = reserveIn + terms.amountIn; baseReserve = reserveOut - item.amountOut
+              quoteReserve = reserveIn + terms.amountIn; baseReserve = reserveOut - amountOut
               quoteHoldingCid = nextInput; baseHoldingCid = nextOutput
-      pure (Right (next, item.amountOut))
+      pure (Right (next, amountOut))

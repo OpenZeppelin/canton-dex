@@ -10,7 +10,7 @@ import type {
 } from '@canton-dex/shared';
 import { toSwapSettlementId } from '@canton-dex/shared';
 import { sql, type ExpressionBuilder, type InferResult } from 'kysely';
-import type { Database, Db, RecordedSkipReason, SkipReason, StoredSettlementResult } from '../platform/database.js';
+import type { Database, Db, RecordedSkipReason, SkipReason, SwapSettlementResult } from '../platform/database.js';
 import type { RequestPageResult } from '../liquidity-requests/store.js';
 import { toIsoInstant } from '../platform/helpers.js';
 
@@ -83,7 +83,7 @@ export function saveSwapHistoryPage(
 function selectSwapSettlementResult(eb: ExpressionBuilder<Database, 'swap_requests'>) {
   return eb
     .selectFrom('settlements')
-    .select('result')
+    .select(sql<SwapSettlementResult | null>`result->'requestResults'->swap_requests.input_allocation`.as('result'))
     .where('kind', '=', 'swap')
     .whereRef('command_id', '=', 'swap_requests.settlement_id')
     .as('settlementResult');
@@ -133,7 +133,6 @@ export function saveRecoveryPreparation(
 export const DEFERRED_SWAP_SKIPS: ReadonlySet<RecordedSkipReason> = new Set<SkipReason>([
   'BelowMinOut',
   'OutputNotPositive',
-  'OutputOffCurve',
 ]);
 
 export const isSwapSettlementDeferred = (reason: RecordedSkipReason) => DEFERRED_SWAP_SKIPS.has(reason);
@@ -141,9 +140,13 @@ export const isSwapSettlementDeferred = (reason: RecordedSkipReason) => DEFERRED
 function toSwapSettlement(
   commandId: string | null,
   cancelReason: string | null,
-  result: StoredSettlementResult | null,
+  result: SwapSettlementResult | null,
+  deferralReason: string | null,
 ): SwapSettlement | undefined {
-  if (!commandId) return undefined;
+  if (!commandId) {
+    if (cancelReason) return { outcome: 'returning' };
+    return deferralReason ? { outcome: 'deferred', reason: deferralReason } : undefined;
+  }
   if (!result) return { outcome: cancelReason ? 'returning' : 'settling' };
   if (result.outcome === 'settled') return result;
   if (result.outcome === 'returned') return { outcome: 'returned' };
@@ -199,6 +202,7 @@ export async function loadSwapRequestPage(
       'created_at as createdAt',
       'settlement_id as commandId',
       'cancel_reason as cancelReason',
+      sql<string | null>`case when deferred_until > now() then deferral_reason end`.as('reason'),
       sql<boolean>`input_withdrawal_update_id IS NOT NULL`.as('inputReturned'),
       sql<boolean>`output_withdrawal_update_id IS NOT NULL`.as('outputReleased'),
     ])
@@ -207,8 +211,8 @@ export async function loadSwapRequestPage(
     .orderBy('node_id', 'desc')
     .limit(PAGE_SIZE + 1)
     .execute();
-  const items = rows.slice(0, PAGE_SIZE).map(({ commandId, cancelReason, settlementResult, ...row }) => {
-    const settlement = toSwapSettlement(commandId, cancelReason, settlementResult);
+  const items = rows.slice(0, PAGE_SIZE).map(({ commandId, cancelReason, settlementResult, reason, ...row }) => {
+    const settlement = toSwapSettlement(commandId, cancelReason, settlementResult, reason);
     const returned = settlement?.outcome === 'returned';
     return {
       ...toDecodedSwap(row),

@@ -250,7 +250,6 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
         operator_party: 'operator',
         begin_offset: '100',
         result: JSON.stringify(committedAttempt),
-        swap_input_allocation: last === 'swap' ? 'swap-input' : null,
       })
       .execute();
     const ready = () => Promise.resolve(true);

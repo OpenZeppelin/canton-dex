@@ -21,7 +21,6 @@ export const SKIP_CANCEL_REASONS = {
   BelowMinLpOut: 'Limit',
   RatioOutOfBand: 'Limit',
   BelowMinPayout: 'Limit',
-  OutputOffCurve: 'Limit',
   OutputNotPositive: 'Limit',
   ExceedsSupply: 'Limit',
   Expired: 'Deadline',
@@ -32,9 +31,9 @@ export const SKIP_CANCEL_REASONS = {
   Unknown: 'Limit',
 } as const satisfies Record<RecordedSkipReason, CancelReason>;
 
-/** The request tables, keyed by `id` and linked to their attempt by `settlement_id`, with the deferral columns. */
+/** The request tables linked to their attempt by `settlement_id` with the deferral columns. */
 type DeferrableTable = {
-  [T in keyof Database]: Database[T] extends DeferralColumns & { id: string; settlement_id: unknown } ? T : never;
+  [T in keyof Database]: Database[T] extends DeferralColumns & { settlement_id: unknown } ? T : never;
 }[keyof Database];
 
 /** Whether the request row under the alias is due: the dry run never deferred it, or its retry time has come. */
@@ -47,20 +46,22 @@ export const isRetryDue = (alias: string) =>
  * than another deferral period before its deadline for the retried attempt to reach the pool: the pool then settles or
  * skips those. An `OutOfRange` request has neither limit and uses up none of its deferrals, because the pool would
  * abort the attempt on it: it stays deferred until the pool state lets its amounts fit or its deadline passes, when the
- * pool skips it as expired before any arithmetic.
+ * pool skips it as expired before any arithmetic. With `limitOutOfRange` it has both limits like any other skip, and
+ * the caller keeps the ones this function no longer defers away from the pool.
  */
 export async function deferSkippedRequests<Request>(
   db: Db,
   table: DeferrableTable,
   skipped: readonly DryRunSkip<Request>[],
   getDeferral: (request: Request) => { requestId: string; deadline: string },
+  { key = 'id', limitOutOfRange = false }: { key?: 'id' | 'input_allocation'; limitOutOfRange?: boolean } = {},
 ) {
   const retryAt = sql<string>`now() + make_interval(secs => ${DEFERRAL_SECONDS})`;
   const deferrable = skipped.filter(({ reason }) => reason !== 'Expired');
   const deferred = await Promise.all(
     deferrable.map(({ request, reason }) => {
       const { requestId, deadline } = getDeferral(request);
-      const limited = reason !== 'OutOfRange';
+      const limited = limitOutOfRange || reason !== 'OutOfRange';
       return db
         .updateTable(table)
         .set({
@@ -68,14 +69,14 @@ export async function deferSkippedRequests<Request>(
           deferral_reason: reason,
           ...(limited && { settlement_deferrals: sql`settlement_deferrals + 1` }),
         })
-        .where('id', '=', requestId)
+        .where(key, '=', requestId)
         .where('settlement_id', 'is', null)
         .$if(limited, (query) =>
           query
             .where('settlement_deferrals', '<', MAX_SETTLEMENT_DEFERRALS)
             .where(sql<boolean>`${retryAt} <= ${deadline}::timestamptz - make_interval(secs => ${DEFERRAL_SECONDS})`),
         )
-        .returning('id')
+        .returning(key)
         .executeTakeFirst();
     }),
   );
@@ -99,12 +100,7 @@ export async function hasSettlementTurn(
   return !row || (row.kind === 'swap') !== (kind === 'swap') || !(await hasOtherReady());
 }
 
-export async function insertSettlementRow(
-  db: Db,
-  kind: SettlementKind,
-  attempt: SettlementAttempt<unknown>,
-  swapInputAllocation?: string,
-) {
+export async function insertSettlementRow(db: Db, kind: SettlementKind, attempt: SettlementAttempt<unknown>) {
   await db
     .insertInto('settlements')
     .values({
@@ -113,7 +109,6 @@ export async function insertSettlementRow(
       command_id: attempt.commandId,
       operator_party: attempt.operator,
       begin_offset: String(attempt.beginOffset),
-      swap_input_allocation: swapInputAllocation,
     })
     .execute();
 }
