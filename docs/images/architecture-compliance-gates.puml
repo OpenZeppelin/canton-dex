@@ -1,0 +1,51 @@
+@startuml architecture-compliance-gates
+!include openzeppelin.iuml
+
+title Compliance: the checks a request passes and the record each leaves
+
+actor "Trader" as trader
+participant "Venue backend" as backend
+box "Adopter systems (examples)" $OZ_ORANGE_TINT
+  participant "KYC/KYB" as kyc
+  participant "Screening and\nrisk limits" as screening
+end box
+participant "DEX contracts\n(dvv signs)" as ledger
+database "Venue database" as db
+participant "Observer node\n(optional, hosts dvv)" as observer
+
+== Onboarding ==
+trader -> backend : application: legal name, country, documents
+backend -> db : record the application
+backend --> kyc : verify the applicant
+backend -> backend : operator approves the pools, or rejects
+backend -> ledger : VenueDelegation_GrantPoolAccess per approved pool
+ledger -> ledger : PoolAccess: dvv signs, trader observes,\nno identity data
+
+== Request ==
+trader -> ledger : PoolAccess_Request*: checks the grant and the terms, locks the funds
+backend -> db : record the request in its pool's queue
+
+== Before each settlement ==
+backend -> backend : dry run on the current pool state
+backend --> screening : screen the party and the request
+alt passes
+  backend -> ledger : VenueDelegation_Settle* (batch)
+  ledger -> ledger : re-check grant, terms, deadline,\nallocations and signed bounds
+  ledger --> backend : receipt per settled request,\nreason per skipped request
+  backend -> db : record the attempt and its results
+else fails
+  backend -> ledger : VenueDelegation_CancelRequest with a reason code
+  backend -> db : record the cause, which stays off ledger
+end
+
+== Any time ==
+backend -> ledger : VenueDelegation_RevokePoolAccess
+note right of ledger
+  A revoked grant blocks new requests;
+  pending ones are returned with
+  the reason access.
+end note
+
+== Record ==
+ledger -> observer : grants, batches, receipts and reason codes,\nas a dvv stakeholder
+@enduml
