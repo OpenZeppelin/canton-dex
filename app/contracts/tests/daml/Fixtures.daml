@@ -319,9 +319,9 @@ prepareSwap f trader accessCid requestId direction amountIn minOut = do
   deadline <- soon
   requestSwapWith f trader accessCid (swapTerms requestId direction amountIn minOut deadline)
 
--- | A swap batch item with the output the operator attaches.
-swapItem : ContractId PoolAccess -> SwapRequest -> Decimal -> SwapBatchRequest
-swapItem accessCid request amountOut = SwapBatchRequest with accessCid; request; amountOut; tokenArgs = swapArgs
+-- | A swap batch item under the trader's grant.
+swapItem : ContractId PoolAccess -> SwapRequest -> SwapBatchRequest
+swapItem accessCid request = SwapBatchRequest with accessCid; request; tokenArgs = swapArgs
 
 settleDeposit : PoolFixture -> ContractId PoolState -> DepositBatchRequest -> Script (ContractId PoolState, DepositOutcome)
 settleDeposit f stateCid item = do

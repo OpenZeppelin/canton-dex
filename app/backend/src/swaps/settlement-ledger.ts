@@ -4,6 +4,7 @@ import {
   EMPTY_EXTRA_ARGS,
   isAtLeastMinimum,
   SwapTerms,
+  toDamlDecimal,
   toSwapSettlementId,
   unitsToDecimal,
   type CancelReason,
@@ -71,19 +72,24 @@ function getSwapPricingPool({ poolContract, poolState, configuration }: Settleme
   };
 }
 
-function priceSwap(state: SwapPricingPool, terms: SwapTerms): DryRunOutcome<SwapPricingPool> & { amountOut: string } {
-  const price = calculateSwapOutput(terms, state);
-  if (price.outcome === 'invalid-pool') throw new Error('Cannot price the current pool state');
-  // The pool skips a zero output before it prices the swap, where a reserve above the largest Decimal aborts.
-  if (price.outcome !== 'priced') return { outcome: 'skipped', reason: 'OutputNotPositive', amountOut: '0' };
-  const { amountOut } = price;
-  if (!isAtLeastMinimum(amountOut, terms.minOut)) return { outcome: 'skipped', reason: 'BelowMinOut', amountOut };
+/**
+ * The checks of `settleSwapRequest` in `Pool.daml` that depend on the pool state: the output the pool computes from the
+ * curve is positive and reaches the signed minimum. Throws a `DecimalRangeError` where the pool's arithmetic aborts: the
+ * input takes its reserve above the largest `Decimal`.
+ */
+function dryRunSwap(pool: SwapPricingPool, terms: SwapTerms): DryRunOutcome<SwapPricingPool> {
   const baseIn = terms.direction === 'BaseToQuote';
-  const input = decimalToUnits(terms.amountIn);
-  const output = decimalToUnits(amountOut);
-  const baseReserve = unitsToDecimal(decimalToUnits(state.baseReserve) + (baseIn ? input : -output));
-  const quoteReserve = unitsToDecimal(decimalToUnits(state.quoteReserve) + (baseIn ? -output : input));
-  return { outcome: 'settled', amountOut, state: { ...state, baseReserve, quoteReserve } };
+  const [reserveIn, reserveOut] = baseIn
+    ? [pool.baseReserve, pool.quoteReserve]
+    : [pool.quoteReserve, pool.baseReserve];
+  const nextReserveIn = toDamlDecimal(decimalToUnits(reserveIn) + decimalToUnits(terms.amountIn));
+  const price = calculateSwapOutput(terms, pool);
+  if (price.outcome === 'invalid-pool') throw new Error('Cannot price the current pool state');
+  if (price.outcome !== 'priced') return { outcome: 'skipped', reason: 'OutputNotPositive' };
+  if (!isAtLeastMinimum(price.amountOut, terms.minOut)) return { outcome: 'skipped', reason: 'BelowMinOut' };
+  const nextReserveOut = unitsToDecimal(decimalToUnits(reserveOut) - decimalToUnits(price.amountOut));
+  const [baseReserve, quoteReserve] = baseIn ? [nextReserveIn, nextReserveOut] : [nextReserveOut, nextReserveIn];
+  return { outcome: 'settled', state: { ...pool, baseReserve, quoteReserve } };
 }
 
 async function loadSettlementDryRun(attempt: Attempt) {
@@ -91,27 +97,22 @@ async function loadSettlementDryRun(attempt: Attempt) {
   return createSettlementDryRun<SwapPricingPool, SwapSettlementRequest>(
     getSwapPricingPool(await loadSettlementPool(attempt.operator, attempt.poolId)),
     ({ terms }) => terms.settlementDeadline,
-    (state, { terms }) => priceSwap(state, terms),
+    (state, { terms }) => dryRunSwap(state, terms),
   );
 }
 
+/** The pool computes each swap's output from the reserves the swaps before it leave, so the choice argument carries none. */
 function createSwapSettlementArgument({ operator, requests }: Attempt, pool: SettlementPool) {
   const assetArgs = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };
-  let state = getSwapPricingPool(pool);
   return {
     venueOperator: operator,
     configCid: pool.configuration.contractId,
     stateCid: pool.poolState.contractId,
-    requests: requests.map(({ terms, partyId, grantCid, inputAllocation, outputAllocation }) => {
-      const price = priceSwap(state, terms);
-      if (price.outcome === 'settled' && Date.parse(terms.settlementDeadline) > Date.now()) state = price.state;
-      return {
-        accessCid: grantCid,
-        request: { trader: partyId, terms, inputAllocation, outputAllocation },
-        amountOut: price.amountOut,
-        tokenArgs: { input: assetArgs, output: assetArgs },
-      };
-    }),
+    requests: requests.map(({ terms, partyId, grantCid, inputAllocation, outputAllocation }) => ({
+      accessCid: grantCid,
+      request: { trader: partyId, terms, inputAllocation, outputAllocation },
+      tokenArgs: { input: assetArgs, output: assetArgs },
+    })),
     meta: { values: {} },
   };
 }

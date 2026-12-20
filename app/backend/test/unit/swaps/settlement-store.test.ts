@@ -262,25 +262,41 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     expect(findGrantRejection).not.toHaveBeenCalled();
   });
 
-  it('keeps swaps together until their signed deadline, even within the ledger time tolerance', async () => {
-    const deadline = new Date(Date.now() + 30_000).toISOString();
-    const first = await recordSwap(1, 0, deadline);
-    const second = await recordSwap(2, 0, deadline);
+  it('keeps a swap in the attempt until its signed deadline, with the swaps that outlive it', async () => {
+    const first = await recordSwap(1, 0, new Date(Date.now() + 30_000).toISOString());
+    const second = await recordSwap(2);
     await checkpoint(2);
     expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([first, second]);
   });
 
-  it('leaves a swap that outlives a near deadline for the next attempt even on refill', async () => {
-    const deferred = await recordSwap(1);
-    const expiring = await recordSwap(2, 0, new Date(Date.now() + 30_000).toISOString());
-    const next = await recordSwap(3);
-    await checkpoint(3);
-    ledger.loadSettlementDryRun.mockResolvedValueOnce((requests) =>
-      requests.filter((r) => r.inputAllocation === deferred).map((request) => ({ request, reason: 'BelowMinOut' })),
+  it('defers an out-of-range swap as often as any other, then cancels it instead of sending it to the pool', async () => {
+    const inputAllocation = await recordSwap(1);
+    const next = await recordSwap(2);
+    await checkpoint(2);
+    // As the ledger adapter, the dry run checks no cancellation.
+    ledger.loadSettlementDryRun.mockResolvedValue((requests) =>
+      requests
+        .filter((r) => r.inputAllocation === inputAllocation && !r.cancelReason)
+        .map((request) => ({ request, reason: 'OutOfRange' })),
     );
+    const endDeferral = () =>
+      app.db
+        .updateTable('swap_requests')
+        .set({ deferred_until: createPastDeadline() })
+        .where('input_allocation', '=', inputAllocation)
+        .returning(['settlement_deferrals', 'cancel_reason'])
+        .executeTakeFirstOrThrow();
 
-    expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([expiring]);
     expect((await poll(settled))?.requests.map((r) => r.inputAllocation)).toEqual([next]);
+    expect(await endDeferral()).toEqual({ settlement_deferrals: 1, cancel_reason: null });
+    expect(await poll()).toBeUndefined();
+    await endDeferral();
+    expect(await poll()).toBeUndefined();
+    expect(await endDeferral()).toEqual({ settlement_deferrals: 3, cancel_reason: null });
+
+    expect(await poll()).toBeUndefined();
+    expect((await poll(returned))?.requests).toMatchObject([{ inputAllocation, cancelReason: 'Limit' }]);
+    expect(await poll()).toBeUndefined();
   });
 
   it('checks one waiting grant per idle pass and returns the revoked one in turn', async () => {

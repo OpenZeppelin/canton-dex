@@ -44,12 +44,12 @@ Holds the three tokens (instrument and precision), the reserve account owned by 
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of swaps in arrival order, checking each attached output against `minOut` and the curve, and returns `SwapBatchResult`. |
+| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of swaps in arrival order, computing each output from the curve and checking it against `minOut`, and returns `SwapBatchResult`. |
 | **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of deposits in arrival order with LP minting and returns `DepositBatchResult`. |
 | **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of LP redemptions in arrival order with burning and returns `WithdrawalBatchResult`. |
 | **`Pool_CancelRequest`** (nonconsuming) | `dvv` and `venueOperator` | Cancels one request's remaining allocations as executor with a `CancelReason`; touches no state. |
 
-Each settle choice takes `venueOperator`, `configCid`, `stateCid`, the queue's `requests` in arrival order and `meta`. `venueOperator` is a choice argument that `VenueDelegation` fills from its own field, so the four choices are reachable only through the delegation, where `dvv`'s authority is present; the operator submits alone, reading as `dvv`, and `dvv` never signs a batch. Each batch settles atomically and replaces `PoolState` once. A request that fails one of its own checks (grant, terms, deadline, allocations, signed limits, the curve bound) is skipped with a `SkipReason` and reported in its position in the result while the rest settle; a batch in which every request is skipped leaves the state in place. Pool-level checks (reserve backing, configuration and state match, batch shape) and archived contracts fail the batch.
+Each settle choice takes `venueOperator`, `configCid`, `stateCid`, the queue's `requests` in arrival order and `meta`. `venueOperator` is a choice argument that `VenueDelegation` fills from its own field, so the four choices are reachable only through the delegation, where `dvv`'s authority is present; the operator submits alone, reading as `dvv`, and `dvv` never signs a batch. Each batch settles atomically and replaces `PoolState` once. A request that fails one of its own checks (grant, terms, deadline, allocations, signed limits, a swap output of zero) is skipped with a `SkipReason` and reported in its position in the result while the rest settle; a batch in which every request is skipped leaves the state in place. Pool-level checks (reserve backing, configuration and state match, batch shape) and archived contracts fail the batch.
 
 ### `template PoolConfig`
 

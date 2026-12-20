@@ -93,7 +93,6 @@ export const SKIP_REASONS = [
   'BelowMinLpOut',
   'RatioOutOfBand',
   'BelowMinPayout',
-  'OutputOffCurve',
   'OutputNotPositive',
   'ExceedsSupply',
   'Expired',

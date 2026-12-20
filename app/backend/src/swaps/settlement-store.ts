@@ -1,9 +1,8 @@
 import type { CancelReason } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
-import { ledgerTimeToleranceMs, parseEpochNanos } from '../canton/helpers.js';
-import { HTTP_DEADLINE_MS } from '../canton/ledger.js';
 import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../liquidity-requests/store.js';
 import type { ClosedSwapAttempt, Db, SwapSettlementResult } from '../platform/database.js';
+import type { DryRunSkip } from '../settlements/dry-run.js';
 import { toPendingSettlement, type SettlementAttempt, type SettlementStore } from '../settlements/settlement-engine.js';
 import {
   deferSkippedRequests,
@@ -66,7 +65,6 @@ function selectSettlementQueue(db: Db) {
           eb('running.command_id', 'is', null),
           eb('r.input_withdrawal_update_id', 'is', null),
           eb('r.output_withdrawal_update_id', 'is', null),
-          eb('r.cancel_reason', 'is', null),
           eb.or([
             eb.and([eb('r.settlement_id', 'is', null), isRetryDue('r')]),
             eb(sql<string>`${swapResult}->>'outcome'`, 'in', ['skipped', 'grant-archived', 'grant-inactive']),
@@ -112,9 +110,18 @@ type QueuedSwap = InferResult<ReturnType<typeof selectSwapSettlement>>[number];
 const isDeferredSkip = ({ result, deadlineReached }: QueuedSwap) =>
   !deadlineReached && result?.outcome === 'skipped' && isSwapSettlementDeferred(result.reason);
 
-/** What a queued swap gets next. A deferred swap reaches this only once the pool changed or it hit the price limit. */
-function chooseSwapSettlement({ deadlineReached, result, deferredPrices }: QueuedSwap): CancelReason | 'settle' {
+/**
+ * What a queued swap gets next. A deferred swap reaches this only once the pool changed or it hit the price limit. A
+ * swap outside an open attempt has a cancel reason only when the settlement dry run gave it up.
+ */
+function chooseSwapSettlement({
+  deadlineReached,
+  cancelReason,
+  result,
+  deferredPrices,
+}: QueuedSwap): CancelReason | 'settle' {
   if (deadlineReached) return 'Deadline';
+  if (cancelReason) return cancelReason;
   if (!result) return 'settle';
   if (result.outcome === 'grant-archived' || result.outcome === 'grant-inactive') return 'Access';
   if (result.outcome !== 'skipped') throw new Error('Invalid result in the swap settlement queue');
@@ -185,13 +192,6 @@ async function findNextSettlement(db: Db, poolId: string, selected?: readonly Sw
       if (!selected && !requests.length) return toPendingSettlement([toSwapSettlementRequest(row, decision)], row);
       break;
     }
-    const previousDeadline = (requests.at(-1) ?? selected?.at(-1))?.terms.settlementDeadline;
-    if (
-      previousDeadline &&
-      Date.parse(previousDeadline) <= Date.now() + HTTP_DEADLINE_MS + ledgerTimeToleranceMs &&
-      parseEpochNanos(row.terms.settlementDeadline) > parseEpochNanos(previousDeadline)
-    )
-      break;
     requests.push(toSwapSettlementRequest(row, null));
   }
   if (requests.length) return toPendingSettlement(requests, head);
@@ -240,17 +240,40 @@ async function saveSwapSettlementResult(
   });
 }
 
+/**
+ * Defers the skipped swaps, an `OutOfRange` one within the same limits as the others. The pool would abort the attempt
+ * on a swap whose input takes its reserve out of the Daml `Decimal` range, so once the venue can no longer defer the
+ * swap it keeps it out of the attempt for good: the next pass cancels it with `Limit`. A swap the pool already skipped
+ * keeps its attempt and cannot be deferred, so its first `OutOfRange` prediction cancels it.
+ */
+async function deferSwapRequests(db: Db, skipped: readonly DryRunSkip<SwapSettlementRequest>[]) {
+  const deferred = await deferSkippedRequests(
+    db,
+    'swap_requests',
+    skipped,
+    ({ inputAllocation, terms }) => ({ requestId: inputAllocation, deadline: terms.settlementDeadline }),
+    { key: 'input_allocation', limitOutOfRange: true },
+  );
+  const givenUp = skipped
+    .filter(({ request, reason }) => reason === 'OutOfRange' && !deferred.includes(request))
+    .map(({ request }) => request);
+  if (givenUp.length > 0)
+    await db
+      .updateTable('swap_requests')
+      .set({ cancel_reason: 'Limit' })
+      .where(
+        'input_allocation',
+        'in',
+        givenUp.map(({ inputAllocation }) => inputAllocation),
+      )
+      .execute();
+  return [...deferred, ...givenUp];
+}
+
 export const swapSettlementStore: SettlementStore<SwapSettlementRequest, ClosedSwapAttempt> = {
   listUnsettledPools: (db) => selectSettlementQueue(db).select('r.pool_id as poolId').distinct().execute(),
   findNextSettlement,
-  deferRequests: (db, skipped) =>
-    deferSkippedRequests(
-      db,
-      'swap_requests',
-      skipped,
-      ({ inputAllocation, terms }) => ({ requestId: inputAllocation, deadline: terms.settlementDeadline }),
-      'input_allocation',
-    ),
+  deferRequests: deferSwapRequests,
   insertSettlement: insertSwapSettlement,
   saveSettlementOffset,
   saveSettlementResult: saveSwapSettlementResult,

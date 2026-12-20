@@ -84,6 +84,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
     const returned = record('returned-swap');
     const deferred = record('deferred-swap');
     const waiting = record('waiting-swap');
+    const givenUp = record('given-up-swap');
     const fillId = randomUUID();
     const cancelId = randomUUID();
     const payout = { outcome: 'settled', amountOut: '4.37', receiptCid: 'receipt', stateCid: 'next', updateId: 'fill' };
@@ -113,6 +114,13 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
         { ...settled, ledger_offset: '3', settlement_id: fillId },
         { ...returned, ledger_offset: '2', settlement_id: cancelId, cancel_reason: 'Deadline' },
         { ...waiting, deferral_reason: 'BelowMinOut', deferred_until: createPastDeadline() },
+        {
+          ...givenUp,
+          ledger_offset: '5',
+          deferral_reason: 'OutOfRange',
+          deferred_until: createPastDeadline(),
+          cancel_reason: 'Limit',
+        },
       ])
       .execute();
 
@@ -126,6 +134,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
     const items = own.json<SwapRequestPage>().items;
     expect(operator.json<SwapRequestPage>().items).toEqual(items);
     expect(items).toMatchObject([
+      { inputAllocation: givenUp.input_allocation, settlement: { outcome: 'returning' } },
       {
         inputAllocation: deferred.input_allocation,
         settlement: { outcome: 'deferred', reason: 'BelowMinOut' },
@@ -141,7 +150,7 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
       },
       { inputAllocation: waiting.input_allocation, inputReturned: false, outputReleased: false },
     ]);
-    expect(items[3]).not.toHaveProperty('settlement');
+    expect(items[4]).not.toHaveProperty('settlement');
     app.loadOperatorPools.mockResolvedValueOnce(createDelegated([poolId]));
     const unknown = await app.request('operator', 'GET', path + '?cursor=unknown-input');
     expect(unknown.statusCode).toBe(400);

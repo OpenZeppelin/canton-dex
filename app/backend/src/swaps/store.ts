@@ -133,7 +133,6 @@ export function saveRecoveryPreparation(
 export const DEFERRED_SWAP_SKIPS: ReadonlySet<RecordedSkipReason> = new Set<SkipReason>([
   'BelowMinOut',
   'OutputNotPositive',
-  'OutputOffCurve',
 ]);
 
 export const isSwapSettlementDeferred = (reason: RecordedSkipReason) => DEFERRED_SWAP_SKIPS.has(reason);
@@ -144,7 +143,10 @@ function toSwapSettlement(
   result: SwapSettlementResult | null,
   deferralReason: string | null,
 ): SwapSettlement | undefined {
-  if (!commandId) return deferralReason ? { outcome: 'deferred', reason: deferralReason } : undefined;
+  if (!commandId) {
+    if (cancelReason) return { outcome: 'returning' };
+    return deferralReason ? { outcome: 'deferred', reason: deferralReason } : undefined;
+  }
   if (!result) return { outcome: cancelReason ? 'returning' : 'settling' };
   if (result.outcome === 'settled') return result;
   if (result.outcome === 'returned') return { outcome: 'returned' };

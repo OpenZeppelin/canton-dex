@@ -73,8 +73,8 @@ export interface SettlementStore<Request, Result> {
   saveSettlementOffset(db: Db, commandId: string, offset: number): Promise<void>;
   saveSettlementResult(db: Db, attempt: SettlementAttempt<Request>, result: Result): Promise<void>;
   /**
-   * Defers the skipped requests that may still settle later and returns those it deferred, as the objects it was given.
-   * The others go to the pool.
+   * Defers the skipped requests that may still settle later and returns those it keeps out of the attempt, as the
+   * objects it was given. The others go to the pool.
    */
   deferRequests?(db: Db, skipped: readonly DryRunSkip<Request>[]): Promise<Request[]>;
 }
@@ -94,7 +94,6 @@ export function createSettlementEngine<Request, Result>(
   onError: (error: unknown) => void,
 ) {
   async function selectRequests(connection: Db, attempt: SettlementAttempt<Request>) {
-    // Swaps defer on the ledger result and retry when the price changes.
     if (!ledger.loadSettlementDryRun && !store.deferRequests) return attempt.requests;
     if (!ledger.loadSettlementDryRun || !store.deferRequests)
       throw new Error(
@@ -107,10 +106,10 @@ export function createSettlementEngine<Request, Result>(
     const selected: Request[] = [];
     let next = attempt.requests;
     while (next.length > 0) {
-      const deferred = await store.deferRequests(connection, dryRun(next));
-      selected.push(...next.filter((request) => !deferred.includes(request)));
+      const leftOut = await store.deferRequests(connection, dryRun(next));
+      selected.push(...next.filter((request) => !leftOut.includes(request)));
       next =
-        deferred.length > 0
+        leftOut.length > 0
           ? ((await store.findNextSettlement(connection, attempt.poolId, selected))?.requests ?? [])
           : [];
     }

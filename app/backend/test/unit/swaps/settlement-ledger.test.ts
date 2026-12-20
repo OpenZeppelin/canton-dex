@@ -1,4 +1,10 @@
-import { EMPTY_EXTRA_ARGS, toSwapSettlementId, type SwapDirection } from '@canton-dex/shared';
+import {
+  decimalToUnits,
+  EMPTY_EXTRA_ARGS,
+  toSwapSettlementId,
+  unitsToDecimal,
+  type SwapDirection,
+} from '@canton-dex/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as canton from '../../../src/canton/ledger.js';
 import type { Transaction } from '../../../src/canton/ledger.js';
@@ -41,9 +47,10 @@ const assetArgs = { allocation: args, settlement: args };
 const item = {
   accessCid: request.grantCid,
   request: { trader: request.partyId, inputAllocation, outputAllocation, terms },
-  amountOut: '5.86505',
   tokenArgs: { input: assetArgs, output: assetArgs },
 };
+/** What the fixture pool pays for the fixture swap. */
+const payout = '5.86505';
 const secondItem = { ...item, request: { ...item.request, ...secondPair } };
 const batch = {
   venueOperator: attempt.operator,
@@ -83,29 +90,39 @@ it('checks each replacement against the same pool price until one meets its sign
   const listContracts = vi.spyOn(operatorLedger, 'listContracts');
   const settlementDeadline = createLaterDeadline();
   const below = { ...request, terms: createSwapTerms({ settlementDeadline, minOut: '6' }) };
+  // The pool would abort on the sum of the reserve and this input.
   const overflow = { ...request, terms: createSwapTerms({ settlementDeadline, amountIn: '9'.repeat(28) }) };
-  const exact = { ...request, terms: createSwapTerms({ settlementDeadline, minOut: item.amountOut }) };
+  const dust = { ...request, terms: createSwapTerms({ settlementDeadline, amountIn: '0.000001', minOut: '0' }) };
+  const exact = { ...request, terms: createSwapTerms({ settlementDeadline, minOut: payout }) };
   const dryRun = await swapSettlementLedger.loadSettlementDryRun({ ...attempt, requests: [below] });
 
   expect(dryRun([below])).toEqual([{ request: below, reason: 'BelowMinOut' }]);
-  expect(dryRun([overflow])).toEqual([{ request: overflow, reason: 'OutputNotPositive' }]);
+  expect(dryRun([overflow])).toEqual([{ request: overflow, reason: 'OutOfRange' }]);
+  expect(dryRun([dust])).toEqual([{ request: dust, reason: 'OutputNotPositive' }]);
   expect(dryRun([exact])).toEqual([]);
   expect(listContracts).toHaveBeenCalledOnce();
 });
 
 it.each([
-  ['BaseToQuote swap priced against current reserves', { direction: 'BaseToQuote' }, '5.86505'],
-  ['QuoteToBase swap priced against current reserves', { direction: 'QuoteToBase' }, '0.660278'],
-  // The pool skips a zero output before the sum of reserve and input, on which it would abort.
-  ['swap that takes a reserve above the largest Decimal with a zero output', { amountIn: '9'.repeat(28) }, '0'],
-] as const)('submits one %s', async (_label, changes, amountOut) => {
+  ['BaseToQuote', payout],
+  ['QuoteToBase', '0.660278'],
+] as const)('holds back a %s swap whose minimum is above the output the pool computes', async (direction, output) => {
+  mockDepositVenue();
+  const settlementDeadline = createLaterDeadline();
+  const swap = (minOut: string) => ({ ...request, terms: createSwapTerms({ settlementDeadline, direction, minOut }) });
+  const above = swap(unitsToDecimal(decimalToUnits(output) + 1n));
+  const dryRun = await swapSettlementLedger.loadSettlementDryRun({ ...attempt, requests: [above] });
+
+  expect(dryRun([above])).toEqual([{ request: above, reason: 'BelowMinOut' }]);
+  expect(dryRun([swap(output)])).toEqual([]);
+});
+
+it('submits the swaps of an attempt in order with their signed terms and no output', async () => {
   const submit = mockLedger();
-  const signed = { ...terms, ...changes };
-  const revised = { ...request, terms: signed, swapId: toSwapSettlementId(signed) };
-  await expect(swapSettlementLedger.submitSettlement({ ...attempt, requests: [revised] })).resolves.toEqual({
+  await expect(swapSettlementLedger.submitSettlement({ ...attempt, requests: [request, second] })).resolves.toEqual({
     outcome: 'submitted',
   });
-  const args = { ...batch, requests: [{ ...item, amountOut, request: { ...item.request, terms: signed } }] };
+  const args = { ...batch, requests: [item, secondItem] };
   expect(submit).toHaveBeenCalledExactlyOnceWith(
     ['operator'],
     ['dvv'],
@@ -128,7 +145,7 @@ it.each([
 });
 
 it('prices swaps in order across refills, moving reserves only for swaps that settle', async () => {
-  const submit = mockLedger();
+  mockDepositVenue();
   const settlementDeadline = createLaterDeadline();
   const swap = (minOut: string, direction: SwapDirection = 'BaseToQuote') => {
     const terms = createSwapTerms({ amountIn: '10', minOut, direction, settlementDeadline });
@@ -151,15 +168,8 @@ it('prices swaps in order across refills, moving reserves only for swaps that se
     { request: below, reason: 'BelowMinOut' },
     { request, reason: 'Expired' },
   ]);
+  // Only the reverse swap before it lifts the last one over its minimum.
   expect(dryRun([next, reverse, last])).toEqual([]);
-
-  await swapSettlementLedger.submitSettlement({ ...attempt, requests });
-  const expected = ['27.198326', '22.67094', '4.857104', '22.67094', '4.599756', '20.686754'].map((amountOut) => ({
-    amountOut,
-  }));
-  expect(submit.mock.lastCall?.[2]).toMatchObject([
-    { ExerciseCommand: { choice: SETTLE_SWAPS_CHOICE, choiceArgument: { batch: { requests: expected } } } },
-  ]);
 });
 
 it('keeps cancellation separate from settlement', async () => {
@@ -296,7 +306,7 @@ const paid = {
   outcome: 'settled',
   stateCid: 'successor',
   receiptCid: 'receipt',
-  amountOut: item.amountOut,
+  amountOut: payout,
   updateId: 'update',
 };
 const missed = { outcome: 'skipped', stateCid, configCid: 'config', reason: 'BelowMinOut', updateId: 'update' };
