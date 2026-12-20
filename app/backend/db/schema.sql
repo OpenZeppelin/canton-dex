@@ -71,7 +71,6 @@ CREATE TABLE IF NOT EXISTS settlements (
     operator_party TEXT NOT NULL,
     begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0),
     result JSONB,
-    swap_input_allocation TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
@@ -82,7 +81,7 @@ CREATE INDEX IF NOT EXISTS settlements_pool_latest
     ON settlements (pool_id, created_at DESC, command_id DESC);
 
 CREATE INDEX IF NOT EXISTS settlements_swap_input
-    ON settlements (swap_input_allocation) WHERE swap_input_allocation IS NOT NULL;
+    ON settlements USING gin ((result->'requestResults')) WHERE kind = 'swap';
 
 CREATE TABLE IF NOT EXISTS deposit_requests (
     id UUID PRIMARY KEY,

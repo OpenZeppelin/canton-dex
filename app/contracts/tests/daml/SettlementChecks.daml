@@ -343,7 +343,7 @@ test_settlement_reads_metadata_by_key = script do
   let ref = calculateSwapOutput 6 6 30.0 100.0 300.0 10.0
   d <- settlementDisclosures f f.pool.stateCid
   submitSkips AllocationMismatch (settlementOptions f d) $
-    settleSwapCmd f (poolSwapArgs f f.pool.stateCid [swapItem accessCid (request with outputAllocation = misdisplayed) ref])
-  result <- settleSwapBatch f f.pool.stateCid [swapItem accessCid (request with outputAllocation = annotated) ref]
+    settleSwapCmd f (poolSwapArgs f f.pool.stateCid [swapItem accessCid (request with outputAllocation = misdisplayed)])
+  result <- settleSwapBatch f f.pool.stateCid [swapItem accessCid (request with outputAllocation = annotated)]
   settledOutcomes result.outcomes === [ref]
   availableBalance alice f.poolValue.quoteToken.instrument >>= (=== ref)
