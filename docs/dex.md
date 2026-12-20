@@ -673,86 +673,67 @@ registries' rules as disclosed contracts, and a withdrawal after
 
 ### Deployment and Bootstrap
 
-Deployment order:
+1. **Parties.** `dvv` and `vo` are created and hosted as the
+   [trust topology](#decentralization-and-trust-topology) describes.
+2. **Packages.** Every participant that hosts a stakeholder vets the venue
+   package, the registries' packages and the CIP-0112 interfaces: `dvv`'s
+   hosts and the operator's node before the venue starts, a trader's node
+   before its first request.
+3. **Registries.** `dvv` sets up the registry that issues the LP tokens; the
+   traded instruments' registries already exist.
+4. **Venue contracts.** `dvv` creates the pool factory and the operator's
+   delegation. The operator then proposes each pool with its seed, and `dvv`
+   accepts it ([pool creation](#pool-creation-liquidity-and-configuration)).
+5. **Off-ledger systems.** The operator runs the backend and the venue UI,
+   which onboard traders, serve quotes and settle requests.
 
-1. Parties onboarded and hosted per [party topology](#party-and-role-model-topology).
-2. DARs distributed and **vetted**. A trader's participant node must vet the venue
-   packages before the trader can be a contract stakeholder, so vetting rollout
-   gates adoption.
-3. Off-ledger venue systems deployed: the operator backend (quoting, ACS
-   ingestion and triggers, batch scheduling), the venue UI, the compliance
-   integration (KYC/KYB connections, the check policy), and
-   optionally the auditor's checker replaying from its own node.
-4. The `dvv` party signs the operator's delegation contracts
-   ([section 4](#4-contracts)).
-5. Pool creation as a `dvv` consortium-approved transaction (the `dvv` party
-   is the sole `Pool` signatory), whose acceptance settles the seed in the same transaction
-   ([section 5.1](#51-security-invariants) reserve integrity).
-6. Pool discovery stays off-ledger: the operator's API publishes the live
-   pools and their configuration; a trader verifies any pool by requesting
-   explicit disclosure of the current `Pool`.
+The [contracts README](../app/contracts/README.md#adopt-it) gives the
+on-ledger steps as Daml Script, and the
+[integration guide](../app/contracts/integration-guide.md#topology) the
+hosting and vetting each party needs.
 
 ### Smart Contract Upgrade Process
 
-The venue will use Smart Contract Upgrade (SCU) for additive changes to
-DEX-owned packages. It will not upgrade a pinned Token Standard, settlement, or
-library DAR: the package owner of that dependency will govern its upgrade
-lineage, and the venue's listing policy will record the version it accepts.
+The venue package is at its first version; this is how a later one is
+released. Additive changes to the venue's own package use Smart Contract
+Upgrade (SCU). A pinned Token Standard or registry DAR is upgraded by its
+owner, and the listing policy records the version the venue accepts.
 
-Upgrades are themselves a `dvv`-authority concern: a new package version
-changes what the contracts carrying `dvv`'s authority - the
-`Pool` and the delegation contracts - can do. Protection sits at
-the **vetting layer**: each of the `dvv` party's hosting nodes decides
-which package versions it vets, and a transaction using an upgraded package
-confirms only once the confirmation threshold of those nodes accepts it.
-Deploying an upgrade is therefore an explicit act of the hosting consortium -
-effectively a multi-sig over code - and no single operator or node can deploy
-an upgrade that abuses the `dvv` authority.
+**Who can deploy an upgrade.** A new version changes what the contracts
+carrying `dvv`'s authority can do, so the protection sits at the **vetting
+layer**: each of `dvv`'s hosting nodes decides which package versions it
+vets, and a transaction using an upgraded package confirms only once the
+confirmation threshold of those nodes accepts it. Deploying an upgrade is an
+explicit act of the hosting consortium - effectively a multi-sig over code.
 
-An additive DEX release will keep its package name, increment its version, set
-`upgrades:` to the prior deployed DAR, and only append `Optional` fields to
-existing templates, records, and choice arguments; the
-[Canton SCU guide](https://docs.canton.network/appdev/deep-dives/smart-contract-upgrade)
-defines the remaining compatibility rules. These are compatibility rules, not
-a promise that a change preserves trading economics or security policy.
+**A compatible release** keeps the package name, increments the version,
+sets `upgrades:` to the deployed DAR and only appends `Optional` fields to
+existing templates, records and choice arguments
+([Canton SCU guide](https://docs.canton.network/appdev/deep-dives/smart-contract-upgrade)).
+These are compatibility rules, not a promise that a change preserves trading
+economics or security policy. Each release defines what `None` means for an
+existing pool and tests both directions: existing pools and pending
+allocations under the new code, and the old workflow facing populated new
+data.
 
-Every upgrade will first define what each new `Optional` field means for a v1
-pool: v1 pools read as `None` under v2 code, but a v2 pool carrying `Some` may
-not be usable by an old, exact-version workflow. The release will test both
-directions: v1 pools and pending allocations under the v2 implementation, and
-the expected rejection of a v1 workflow facing populated v2 data.
+**Making a new rule mandatory.** Adding a choice is not enough, because the
+old one stays callable, and SCU does not delete the old DAR: while it stays
+vetted, a caller can pin it. The release therefore changes the body of the
+existing choice and keeps what the rule needs in a new `Optional` field of
+`PoolConfig`, where `None` means "disabled until configured", never "skip
+the check". Once `dvv` updates a pool's configuration with the field set,
+that contract no longer downgrades to the old version, so the old choice
+body cannot run against it. The rollout: vet the new DAR on every affected
+participant, pause the pools, drain the pending requests, update each
+configuration, switch clients to the new package and resume.
 
-As a worked example, take a new rule requiring jurisdictional approval on
-every swap.
+**An incompatible change** - to the curve, the parties or the pool's
+accounting - ships as a separately named package with a consuming migration
+choice on the old templates, and pools migrate in a maintenance window.
 
-Adding a new `Pool_SettleSwapsWithJurisdiction` choice is not enough: the old
-`Pool_SettleSwaps` stays callable, so the control would be optional. The v2 release
-therefore changes the body of `Pool_SettleSwaps` itself to require a jurisdictional
-approval, stored as a new `Optional` configuration field on the `Pool`.
-Existing pools read as `None` under v2 code, so the release
-must define what `None` means: here, "swaps disabled until configured",
-never "skip the check".
-
-The same field is what retires the old code path. SCU does not delete the v1
-DAR: while it stays vetted, a caller can pin the old package id and run the
-old choice body, so a deprecation marker is not an access control. But once
-a pool is recreated with the field set (a consuming configuration choice,
-under the pool signatory's authority), its data no longer downgrades to a
-v1 view, so the old `Pool_SettleSwaps` cannot execute against it. The rollout is
-therefore: vet the v2 DAR on every affected participant, halt swap intake, drain
-pending allocations (settle the ready ones, cancel or deadline-lapse the
-rest), recreate each pool with the field set, switch wallets and services to
-by-package-name identifiers with the v2 package preference, and resume.
-
-This path covers compatible changes only. If the curve, parties, key, or
-pool accounting changes incompatibly, the venue instead deploys a separately
-named package and template, adds a consuming migration choice to the old
-template, and migrates pools in a maintenance window, one or more
-transactions per active pool.
-
-Before release, the venue will run `dpm build` with the `upgrades:` lineage and
-`dpm upgrade-check --both`, validate the DAR against the target participant, and
-exercise the workflow on LocalNet with the actual stakeholder vetting topology.
+Before a release the venue runs `dpm build` with the `upgrades:` lineage and
+`dpm upgrade-check --both`, validates the DAR against the target participant
+and exercises the workflow on LocalNet with the real vetting topology.
 
 ### Extension Points
 
@@ -763,18 +744,17 @@ template and an explicit migration:
 - **Alternative curves.** A stable-swap or concentrated-liquidity pool is a new
   template over the same allocation lifecycle and settlement spine; only the
   curve check in the swap choice changes.
-- **Protocol-fee switch.** An `Optional` operator share on the `Pool` routes a
-  fraction of `feeBps` to the `vo` instead of reserves, giving the
-  operator on-ledger revenue.
-- **TWAP price feed.** The `Pool` accumulates a time-weighted price and
-  publishes it as an oracle, hence becoming a price source.
+- **Protocol-fee switch.** An `Optional` operator share in the pool's
+  configuration routes a fraction of `feeBps` to `vo` instead of the
+  reserves, giving the operator on-ledger revenue.
+- **TWAP price feed.** The pool's state accumulates a time-weighted price
+  and publishes it as an oracle, making the pool a price source.
 
 ### Consumption and Customization
 
-Adopters consume the DEX packages in one of two ways, with the recommended
-option to be decided at implementation time:
+Adopters consume the venue package in one of two ways:
 
-- **Import the published DAR.** The packages keep the OpenZeppelin name and
+- **Import the published DAR.** The package keeps the OpenZeppelin name and
   upgrade lineage: integration and fixes are ordinary dependency upgrades,
   but a template patch can only arrive as an OpenZeppelin release (or a
   full migration).
@@ -825,21 +805,18 @@ in the [threat model](threat-model.md#security-invariants).
 
 ### 5.2 Validation strategy
 
-The executable compliance and interoperability
-experiments validate the shared mechanisms referenced by this report. A DEX
-implementation additionally needs unit and integration tests for curve math,
-slippage, share issuance, reserve accounting, ordering, contention, and every
-authority failure path.
-
-The implementation will use the OpenZeppelin Daml security tooling:
-[daml-lint](https://github.com/OpenZeppelin/daml-lint) for static analysis of
-the Daml sources. High-value invariants (conservation,
-division safety) from [section 5.1](#51-security-invariants) can
-additionally receive symbolic verification with
-[daml-verify](https://github.com/OpenZeppelin/daml-verify). The Daml Script
-suite will also include **negative tests** for every authority and validation
-failure path, in the style of the token standard's
-[negative allocation tests](https://github.com/canton-network/splice/blob/main/daml/splice-amulet-test/daml/Splice/Scripts/TokenStandard/TestAmuletAllocationNegative.daml).
+The contracts are tested with Daml Script
+([`app/contracts/tests`](../app/contracts/tests/daml/)): curve math and
+rounding, share issuance, reserve backing, the settlement checks, pool
+creation, the delegation's authority and allocations made outside the venue,
+negative tests included. CI builds the package, lints it with
+`dpm damlc lint` and runs that suite, and runs the unit tests of the
+backend, the client and the front end. End-to-end tests drive the whole
+stack on LocalNet and check, when a scenario ends, that its pool's reserves
+and LP supply match the holdings on the ledger. The invariants document
+(`artifacts/03-invariants.md`) names the test of each invariant and marks
+the ones - conservation, division safety - that are candidates for symbolic
+verification with [daml-verify](https://github.com/OpenZeppelin/daml-verify).
 
 ### 5.3 Threat Model
 
@@ -934,7 +911,8 @@ confirmation round-trip and one state replacement over many fills.
 ## 6. Network Economics: Traffic Costs and App Rewards
 
 Canton meters every ledger transaction as synchronizer traffic and pays apps
-back through Splice rewards.
+back through Splice rewards. Both are properties of the network and of how
+the venue's validator is operated, not of the venue's contracts.
 
 ### 6.1 Traffic costs
 
@@ -949,41 +927,32 @@ delegated by [CIP-0084](https://github.com/canton-foundation/cips/blob/6f37c896a
 
 Implications:
 
-- A swap costs more than a transfer. It is roughly two ledger transactions
-  (the trader's allocation transaction - both registries in one submission -
-  and the settle;
-  the settle batch and the pool's in-transaction allocations amortize across
-  many swaps) where a plain transfer is one, and the settle is the heaviest,
-  carrying more views and informees than a two-party transfer. The bill is
-  also split: the trader pays for their allocations, the venue for the
-  settle. The working estimate is a few USD
-  per swap; exact figures come from the M2 DevNet measurement of all four
-  flows.
-- Failed transactions burn traffic too, e.g. losing the contention race on a hot
-  `Pool`, and earn no rewards: CIP-0104 credits only successful confirmation
-  requests ([section 6.2](#62-app-rewards)). This strengthens the value of
-  batching ([section 5.5](#55-throughput-and-contention)) and opens a griefing angle:
-  an adversary can feed the operator quotes doomed to fail and let it pay for
-  the settles. This risk is limited, since the adversary burns traffic on their own trader allocation too.
-- Batching amortizes: several allocations riding one settle batch share one
-  confirmation round-trip and one set of views.
-- Operations: validator auto-top-up is off by default,
-  and the validator's reserved-traffic floor protects its own automation, not
-  this app. Running the venue requires configured top-up plus balance
-  monitoring, pausing intake when low.
+- **A swap costs more than a transfer.** It takes two transactions, the
+  trader's request and the settlement, and the settlement is the heavier: it
+  carries more views and informees than a two-party transfer.
+- **The submitter pays.** A request is paid by the trader's node, or by the
+  venue's for a trader it hosts ([wallet integration](#wallet-integration));
+  every settlement is paid by the venue.
+- **Batching amortizes the settlement** over the requests it settles
+  ([section 5.5](#55-throughput-and-contention)).
+- **A failed transaction burns traffic and earns nothing**: CIP-0104 credits
+  only successful confirmation requests ([section 6.2](#62-app-rewards)).
+- **Operations.** Validator auto-top-up is off by default, and the
+  validator's reserved-traffic floor protects its own automation, not this
+  app. Running the venue requires configured top-up and balance monitoring,
+  and pausing the pools when the balance runs low.
 
 ### 6.2 App rewards
 
-Since CIP-0078 only featured apps earn rewards. The venue holds a
-`FeaturedAppRight` (granted jointly by the super validators, on application
-to the Global Synchronizer Foundation), with the `dvv` party as provider.
+Since CIP-0078 only featured apps earn rewards: a venue applies to the
+Global Synchronizer Foundation for a `FeaturedAppRight`, granted jointly by
+the super validators, with `dvv` as provider.
 
 Rewards are traffic-based
 ([CIP-0104](https://github.com/canton-foundation/cips/blob/6f37c896a5a76ec3bc1aa67bc045623ae5df41e5/cip-0104/cip-0104.md), rolling out on MainNet in increments since April 2026).
-Super-validator automation
-measures activity directly from sequencer and mediator data, and the app
-creates nothing on-ledger to earn. The pipeline runs entirely off the swap
-path, in three steps:
+Super-validator automation measures activity directly from sequencer and
+mediator data, and the app creates nothing on-ledger to earn. The pipeline
+runs entirely off the swap path, in three steps:
 
 1. **Earn** (per transaction, automatic). The traffic cost of every successful
    confirmation request is credited to its **app confirmers**: parties holding
@@ -1001,28 +970,24 @@ path, in three steps:
 3. **Collect** (within 24h, by the provider's wallet). The provider mints CC
    against the coupon within `appRewardCouponLifetime` (`AmuletConfig`,
    default 24h from creation); coupons from several rounds can batch into one
-   mint. Collection is validator wallet automation. Reward
-   sharing with instrument registrars happens here:
-   the venue accounts for the split itself off Scan's activity records, then
-   names beneficiaries and CC amounts out of its allowance (CIP-0073 minting
-   delegations). Per-transaction beneficiary attribution is not supported.
+   mint. Collection is validator wallet automation. A venue that shares
+   rewards with instrument registrars does it here: it accounts for the
+   split off Scan's activity records, then names beneficiaries and CC
+   amounts out of its allowance (CIP-0073 minting delegations).
+   Per-transaction beneficiary attribution is not supported.
 
-Applying the earn rule to the swap's transactions
-([the settlement flow](#the-settlement-flow-step-by-step)):
+Applying the earn rule to a swap's two transactions:
 
 | Transaction | Who pays traffic | Confirms, so earns (if featured) |
 | --- | --- | --- |
-| Trader allocation | trader | instrument registry admin (signs the holding and allocation); the venue only observes and earns nothing |
-| Settle | venue | `dvv` party (signs the `Pool`, confirms `Pool_SettleSwaps`); a featured registry splits the envelopes it also confirms |
+| Trader's request | the trader's node, or the venue's for a trader it hosts | `dvv` (signs the grant the request is a choice on) and each instrument's registry admin (signs the holdings and allocations) |
+| Settlement | the venue | `dvv` (signs the pool's contracts and the delegation); a featured registry shares the envelopes it also confirms |
 
-The settle, being the heaviest of them ([section 6.1](#61-traffic-costs)),
-debits the venue the most credit. Important to note, the venue's own traffic purchases also mint `ValidatorRewardCoupon`s to its validator operator, a further rebate on the traffic bill.
+The settlement, being the heavier, earns the venue the most credit. The
+venue's own traffic purchases also mint `ValidatorRewardCoupon`s to its
+validator operator, a further rebate on the traffic bill.
 
-Rewards partially offset the traffic bill: the credit is an issuance-scaled
-fraction of the settle transaction's own burn, so venue fees are also needed
-to carry the business model - e.g. the protocol-fee switch
-([extension points](#extension-points)); rewards are a rebate.
-
-A precise calculation of the application rewards and traffic cost, under
-CIP-0104 accounting, is deferred to M2, to be done once the implementation and
-testing/simulations against the DevNet are available.
+Rewards offset the traffic bill only in part: the credit is an
+issuance-scaled fraction of a transaction's own burn, so a venue's business
+model also needs fees of its own, such as the protocol-fee switch
+([extension points](#extension-points)).
