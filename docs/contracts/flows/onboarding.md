@@ -25,4 +25,6 @@ Archiving a `PoolAccess` through `VenueDelegation_RevokePoolAccess`, which the c
 
 Tests: `test_access_granted_by_operator_used_by_trader`, `test_access_revoked_blocks_pool_only`, `test_access_requires_matching_configuration`, `test_grant_must_match_request`, `test_revoked_grant_blocks_settlement`.
 
+Where an adopter's KYC/KYB and screening systems connect to this flow: [architecture, compliance](../../architecture.md#6-compliance).
+
 ![Onboarding flow](images/onboarding.png)

@@ -11,6 +11,7 @@ and integrates with OpenZeppelin's implementation of that standard in
 |---|---|
 | [Contracts README](../app/contracts/README.md) | What the Daml package provides, how to adopt it, and its security caveats |
 | [Integration guide](../app/contracts/integration-guide.md) | Disclosures per command, settling, cancelling, and replacing the operator |
+| [Architecture](architecture.md) | Components, actors and signing paths, and where custody, compliance and risk management systems connect |
 | [Contract flows](contracts/flows/) | One page per flow, with the choices involved and a diagram |
 | [Invariants](../artifacts/03-invariants.md) | The numbered on-ledger (`INV-n`) and off-ledger (`OFF-n`) properties |
 | [User stories](user-stories.md) | What each user of the venue can do |

@@ -3,7 +3,8 @@
 What a submitter needs beyond the [README](README.md): who submits what, what each command
 must disclose, how the operator prepares a batch and a cancel, and where the ledger stops and
 the backend starts. The backend's obligations are the `OFF-n` list in
-`artifacts/03-invariants.md`; the design rationale is in [`docs/dex.md`](../../docs/dex.md).
+`artifacts/03-invariants.md`; the design rationale is in [`docs/dex.md`](../../docs/dex.md), and
+the venue's components and signing paths are in [`docs/architecture.md`](../../docs/architecture.md).
 
 ## Topology
 

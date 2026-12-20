@@ -25,4 +25,6 @@ Carries `dvv`'s authority to the current venue operator. `dvv` creates one per v
 
 Tests: `test_settle_requires_delegation`, `test_revoke_stops_settlement_until_new_delegation`, `test_handover_moves_listed_pools_and_keeps_grants`, `test_adopt_recovers_pool_omitted_from_handover`, `test_pending_proposal_rejected_after_handover`.
 
+The venue's operating states and who moves between them: [architecture, risk management](../../architecture.md#7-risk-management).
+
 ![Venue delegation flow](images/venue-delegation.png)

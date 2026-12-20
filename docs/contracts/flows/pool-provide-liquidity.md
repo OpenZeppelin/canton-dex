@@ -26,4 +26,6 @@
 
 Tests: `test_liquidity_lifecycle_mints_refunds_burns`, `test_rounding_favours_pool`, `test_deposit_batch_skips_below_min_lp`, `test_ratio_bounds_enforced_at_settlement`, `test_deposit_terms_rejected_at_request`, `test_duplicate_pool_id_lets_shares_redeem_across_pools`.
 
+How a trader signs the request on each wallet path: [architecture, who signs what](../../architecture.md#3-who-signs-what).
+
 ![Provide liquidity flow](images/pool-provide-liquidity.png)

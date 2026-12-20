@@ -1,5 +1,8 @@
 # DEX user stories
 
+The [architecture](architecture.md) shows the parts of the venue these stories use and who signs
+each step.
+
 ## Roles and parties
 
 ### Backend Roles

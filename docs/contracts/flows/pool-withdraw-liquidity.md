@@ -26,4 +26,6 @@
 
 Tests: `test_liquidity_lifecycle_mints_refunds_burns`, `test_withdrawal_batch_skips_below_min_payout`, `test_withdrawal_limits_supply_and_dust`, `test_withdrawal_terms_rejected_at_request`, `test_expired_requests_skip_and_recover`.
 
+How a trader signs the request on each wallet path: [architecture, who signs what](../../architecture.md#3-who-signs-what).
+
 ![Pool withdrawal flow](images/pool-withdraw-liquidity.png)

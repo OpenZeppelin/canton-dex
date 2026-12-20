@@ -15,6 +15,7 @@ carries the DVV's authority. Every asset moves through CIP-0112 V2 allocations.
 | To find | Read |
 |---|---|
 | Why the venue is designed this way | [`docs/dex.md`](../../docs/dex.md) |
+| How the venue's components, actors and signing paths fit together | [`docs/architecture.md`](../../docs/architecture.md) |
 | Each flow, choice by choice | [`docs/contracts/flows/`](../../docs/contracts/flows/) |
 | What a submitter must disclose and prepare | [`integration-guide.md`](integration-guide.md) |
 | What the backend owes the contracts | the `OFF-n` list of [`artifacts/03-invariants.md`](../../artifacts/03-invariants.md) |
