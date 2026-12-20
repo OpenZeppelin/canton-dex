@@ -46,8 +46,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
           pool_id: poolId,
           lp_amount: withdrawal.lpAmount,
           tolerance_bps: withdrawal.toleranceBps,
-          // The operator's list reads no field of the preparation.
-          preparation: '{}',
+          preparation: JSON.stringify({ preparation: { command: { partyId: `${trader}::venue` } } }),
           created_at: createdAt,
         })),
       )
@@ -72,6 +71,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
         {
           requestId: firstId,
           traderAccountId: accountId,
+          partyId: 'withdraw-alice::venue',
           poolId: first.poolId,
           ...withdrawal,
           createdAt: '2026-11-01T00:00:00.500Z',
@@ -205,8 +205,10 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
       expect(withdrawals.findWithdrawalAllocations.mock.lastCall?.[0]).toEqual(query);
       expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId, result: queued });
       loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [createReviewablePool(poolId)] });
-      expect((await list()).json<WithdrawalRequestPage>().items).toMatchObject([
-        { requestId, lpAmount: '15', toleranceBps: 50, status: 'confirmed', result: queued },
+      const { partyId } = saved.command;
+      const page = (await list('operator', { search: partyId })).json<WithdrawalRequestPage>();
+      expect(page.items).toMatchObject([
+        { requestId, partyId, lpAmount: '15', toleranceBps: 50, status: 'confirmed', result: queued },
       ]);
     });
 

@@ -2,13 +2,28 @@ import type { DexClient } from '@canton-dex/client';
 import { Button, Card } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAsync } from '../../app/async';
+import { useWalletConnection } from '../../app/walletConnection';
 import { getPoolStatusLabel, formatPoolSpotPrice, poolLoadErrorMessage, poolsLoadingMessage } from './helpers';
-import { TraderPoolPage } from './TraderPoolPage';
+import { operations, TraderPoolPage } from './TraderPoolPage';
 import './pools.css';
+
+function restorePool(key: string): { poolId: string; operation: string } | undefined {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+    if (Array.isArray(saved) && typeof saved[0] === 'string') {
+      return { poolId: saved[0], operation: operations.find((name) => name === saved[1]) ?? 'Swap' };
+    }
+  } catch {
+    // A missing or unreadable selection opens the catalogue.
+  }
+}
 
 export function TraderPools({ client }: { client: DexClient }) {
   const pools = useAsync((signal) => client.pools.listPools({ signal }), { pollWhile: () => true });
-  const [openPoolId, setOpenPoolId] = useState<string>();
+  const { identity } = useWalletConnection();
+  const selectionKey = JSON.stringify(['pool-selection', identity]);
+  const [selection, setSelection] = useState(() => restorePool(selectionKey));
+  const openPoolId = selection?.poolId;
   const catalogueHeading = useRef<HTMLHeadingElement>(null);
   const openPool = pools.data?.find(({ poolId }) => poolId === openPoolId);
 
@@ -16,8 +31,29 @@ export function TraderPools({ client }: { client: DexClient }) {
     if (!openPoolId) catalogueHeading.current?.focus();
   }, [openPoolId]);
 
+  // Save only when the document goes away. Navigating away inside the app leaves the catalogue as the default.
+  useEffect(() => {
+    function saveSelection() {
+      if (!selection) return;
+      try {
+        sessionStorage.setItem(selectionKey, JSON.stringify([selection.poolId, selection.operation]));
+      } catch {
+        // Selection persistence is optional.
+      }
+    }
+    try {
+      sessionStorage.removeItem(selectionKey);
+    } catch {
+      return;
+    }
+    window.addEventListener('pagehide', saveSelection);
+    return () => {
+      window.removeEventListener('pagehide', saveSelection);
+    };
+  }, [selectionKey, selection]);
+
   const loadErrorBanner = <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />;
-  if (openPool) {
+  if (openPool && selection) {
     return (
       <>
         {loadErrorBanner}
@@ -28,8 +64,12 @@ export function TraderPools({ client }: { client: DexClient }) {
           spotPrice={pools.error ? null : openPool.spotPrice}
           canRequest={openPool.hasPoolAccess && !openPool.paused && !pools.error}
           statusLabel={getPoolStatusLabel(openPool, pools.error)}
+          operation={selection.operation}
+          onOperationChange={(operation) => {
+            setSelection({ poolId: openPool.poolId, operation });
+          }}
           onBack={() => {
-            setOpenPoolId(undefined);
+            setSelection(undefined);
           }}
         />
       </>
@@ -57,7 +97,7 @@ export function TraderPools({ client }: { client: DexClient }) {
                   variant="ghost"
                   className="pool-open-button"
                   onClick={() => {
-                    setOpenPoolId(pool.poolId);
+                    setSelection({ poolId: pool.poolId, operation: 'Swap' });
                   }}
                   aria-label={`View pool ${pool.name}`}
                 >

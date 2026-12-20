@@ -1,5 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { decimalToUnits } from './amounts.js';
+import { decimalToUnits, unitsToDecimal } from './amounts.js';
+import type { Balance } from './faucet.js';
 import { toTimestampMicros, walletSignature, type DisclosedContract } from './helpers.js';
 import type { PoolSummary } from './liquidity.js';
 import { isPreparationExpired } from './party.js';
@@ -23,6 +24,7 @@ export type LiquidityRequestListQuery = Static<typeof LiquidityRequestListQuery>
 export interface LiquidityRequestSummary {
   requestId: string;
   traderAccountId: string;
+  partyId: string;
   poolId: string;
   createdAt: string;
 }
@@ -182,6 +184,37 @@ export interface HoldingCandidate {
   locked: boolean;
 }
 
+const isBasicAccount = (account: HoldingCandidate['account']) => account.provider === null && account.id === '';
+
+/** Totals include all the owner's accounts. A request can spend only one holding in the basic account. */
+export function sumHoldings(holdings: readonly Omit<HoldingCandidate, 'contractId'>[], owner: string): Balance[] {
+  const totals = new Map<
+    string,
+    { admin: string; instrumentId: string; available: bigint; locked: bigint; largestUnlocked: bigint }
+  >();
+  for (const { account, instrumentId, amount, locked } of holdings) {
+    if (account.owner !== owner) continue;
+    const key = JSON.stringify([instrumentId.admin, instrumentId.id]);
+    const total = totals.get(key) ?? {
+      admin: instrumentId.admin,
+      instrumentId: instrumentId.id,
+      available: 0n,
+      locked: 0n,
+      largestUnlocked: 0n,
+    };
+    const units = decimalToUnits(amount);
+    total[locked ? 'locked' : 'available'] += units;
+    if (!locked && isBasicAccount(account) && units > total.largestUnlocked) total.largestUnlocked = units;
+    totals.set(key, total);
+  }
+  return [...totals.values()].map((total) => ({
+    ...total,
+    available: unitsToDecimal(total.available),
+    locked: unitsToDecimal(total.locked),
+    largestUnlocked: unitsToDecimal(total.largestUnlocked),
+  }));
+}
+
 /** The first unlocked holding of the instrument in the trader's basic account that covers the amount alone. */
 export function findHolding(
   candidates: readonly HoldingCandidate[],
@@ -192,8 +225,7 @@ export function findHolding(
   return candidates.find(
     ({ account, instrumentId, locked, ...holding }) =>
       account.owner === partyId &&
-      account.provider === null &&
-      account.id === '' &&
+      isBasicAccount(account) &&
       instrumentId.admin === instrument.admin &&
       instrumentId.id === instrument.id &&
       !locked &&

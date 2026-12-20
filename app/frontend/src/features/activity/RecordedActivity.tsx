@@ -2,7 +2,12 @@ import type { DexClient, LiquidityRequestStatus } from '@canton-dex/client';
 import { formatAmounts } from '@canton-dex/shared';
 import { Button, Card } from '@openzeppelin/ui-components';
 import { useEffect, useState } from 'react';
-import { listActivityIds, subscribeToActivityIds, type ActivityReference } from '../../app/activityReferences';
+import {
+  clearActivityReference,
+  listActivityIds,
+  subscribeToActivityIds,
+  type ActivityReference,
+} from '../../app/activityReferences';
 import { ErrorBanner, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { DefinitionList } from '../pools/DefinitionList';
@@ -111,7 +116,7 @@ function ClaimActivityPage({ client, ids }: { client: DexClient; ids: readonly s
 }
 
 export function RecordedActivity({ client, kind }: { client: DexClient; kind: ActivityKind }) {
-  const { identity } = useWalletConnection();
+  const { identity, cip103Wallet } = useWalletConnection();
   const [ids, setIds] = useState(() => listActivityIds(identity, kind));
   useEffect(
     () =>
@@ -124,6 +129,20 @@ export function RecordedActivity({ client, kind }: { client: DexClient; kind: Ac
   const lastPage = Math.max(0, Math.ceil(ids.length / PAGE_SIZE) - 1);
   const page = Math.min(selectedPage, lastPage);
   const pageIds = ids.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  useEffect(() => {
+    if (!cip103Wallet?.watchRejection) return;
+    const stops: (() => void)[] = [];
+    for (const id of pageIds) {
+      stops.push(
+        cip103Wallet.watchRejection(id, () => {
+          clearActivityReference(identity, { kind, id });
+        }),
+      );
+    }
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [cip103Wallet, identity, kind, ids, page]);
   const { tab, plural } = activityTabs[kind];
   return (
     <div className="flex flex-col gap-6">

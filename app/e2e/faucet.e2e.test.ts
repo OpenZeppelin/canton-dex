@@ -69,6 +69,7 @@ describe.concurrent('the test-token faucet', () => {
         instrumentId: instrument.instrumentId,
         available: instrument.defaultAmount,
         locked: '0',
+        largestUnlocked: instrument.defaultAmount,
       },
     ]);
   });
@@ -103,7 +104,12 @@ describe.concurrent('the test-token faucet', () => {
     expect(grant.partyId).toBe(trader.partyId);
     expect(await trader.client.faucet.findClaim(grant.grantId)).toEqual({ grantId: grant.grantId, amounts });
     expect(await trader.client.faucet.listBalances()).toMatchObject([
-      { instrumentId: instrument.instrumentId, available: instrument.defaultAmount, locked: '0' },
+      {
+        instrumentId: instrument.instrumentId,
+        available: instrument.defaultAmount,
+        locked: '0',
+        largestUnlocked: instrument.defaultAmount,
+      },
     ]);
   });
 });

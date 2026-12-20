@@ -18,7 +18,7 @@ import { clearActivityReference, saveActivityReference } from '../../app/activit
 import { useAction } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { useWalletConnection } from '../../app/walletConnection';
-import { requireSnapParty, useWalletAttempt } from '../../app/walletAttempt';
+import { requireSnapParty, useWalletAttempt, useWalletRejection } from '../../app/walletAttempt';
 import { verifySnapFingerprint } from './helpers';
 
 type PreparedRequest = { outcome: 'prepared'; requestId: string; wallet: 'snap' | 'cip103' };
@@ -47,6 +47,8 @@ type RequestState = LiquidityRequestStatus | { outcome: 'requote' };
 
 /** How often a ticket checks a recorded request until its result is final. */
 export const RESULT_POLL_MS = 2_000;
+// An unconfirmed request needs a ledger history scan, so check it less often than a recorded result.
+const PENDING_POLL_MS = 30_000;
 
 /**
  * Whether the request can still change: not yet recorded, or recorded and queued, deferred or with its funds still
@@ -175,10 +177,26 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
     if (approved && isMounted()) await reconcileRequest(requestId);
   });
 
-  // A request restored from session storage is checked once on mount.
+  useWalletRejection(pendingId || undefined, (id) => {
+    if (!isPendingSaved(id)) return;
+    discardRequest(id);
+    action.clearError();
+  });
+
+  // A restored request is checked immediately, then periodically until recorded, rejected or expired.
   useEffect(() => {
-    if (pendingId) void action.perform();
+    if (pendingId && isPendingSaved(pendingId)) void action.perform();
   }, []);
+
+  useEffect(() => {
+    if (!pendingId || action.pending) return;
+    const timer = setInterval(() => {
+      if (!document.hidden && isPendingSaved(pendingId)) void action.perform();
+    }, PENDING_POLL_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [pendingId, action.pending]);
 
   // A recorded request is checked while the tab shows until its result is final. A failed check keeps the shown result.
   const [followError, setFollowError] = useState<Error>();

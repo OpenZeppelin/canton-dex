@@ -476,7 +476,9 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     const trader = 'wallet-balance-trader';
     const { partyId, confirm } = await challengeTrader(trader);
     await confirm();
-    const balances = [{ admin: 'dvv', instrumentId: 'BASE', available: '250.5', locked: '0' }];
+    const balances = [
+      { admin: 'dvv', instrumentId: 'BASE', available: '250.5', locked: '0', largestUnlocked: '250.5' },
+    ];
     faucet.listLinkedBalances.mockResolvedValue(balances);
     expect((await request(trader, 'GET', '/v1/balances')).json()).toEqual(balances);
     expect(faucet.listLinkedBalances).toHaveBeenCalledExactlyOnceWith(
@@ -493,7 +495,9 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
 
   it('reads the balances of the caller’s own party with the caller’s token', async () => {
     const signer = await registerSigner('faucet-holder');
-    const balances = [{ admin: 'dvv', instrumentId: 'BASE', available: '250.5', locked: '0' }];
+    const balances = [
+      { admin: 'dvv', instrumentId: 'BASE', available: '250.5', locked: '0', largestUnlocked: '250.5' },
+    ];
     faucet.listBalances.mockResolvedValue(balances);
     const response = await request('faucet-holder', 'GET', '/v1/balances');
     expect(response.json()).toEqual(balances);

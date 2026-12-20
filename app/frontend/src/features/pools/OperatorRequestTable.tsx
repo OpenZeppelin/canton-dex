@@ -90,8 +90,8 @@ export function OperatorRequestTable<T extends Pick<LiquidityRequestSummary, 'po
                 return (
                   <span className="flex flex-col font-mono text-xs">
                     <span title={reference}>{formatShortId(reference)}</span>
-                    <span className="text-muted-foreground" title={trader}>
-                      {truncateMiddle(trader, { headLength: 18, tailLength: 8 })}
+                    <span className="text-muted-foreground">
+                      Trader <span title={trader}>{truncateMiddle(trader, { headLength: 18, tailLength: 8 })}</span>
                     </span>
                   </span>
                 );
