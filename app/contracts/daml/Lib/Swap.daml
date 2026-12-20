@@ -1,7 +1,6 @@
--- | Signed swap terms, their allocation references and the check on the operator's attached output.
+-- | Signed swap terms, their allocation references and the check on the output the pool computes.
 module Lib.Swap where
 
-import Lib.Math
 import Lib.Tokens
 import Splice.Api.Token.AllocationV2 qualified as A
 
@@ -47,16 +46,10 @@ swapId : SwapTerms -> Text
 swapId t = "swap:" <> t.requestId <> ":" <> show t.direction <> ":" <> amountText t.amountIn
   <> ":" <> amountText t.minOut <> ":" <> deadlineText t.settlementDeadline
 
--- | Why the operator's attached output cannot settle: not positive, below the trader's signed
--- minimum, or off the curve (not on the output grid or above the reference output). Any output
--- at or below the reference satisfies the fee-exclusive constant-product bound and the output
--- one unit above it fails that bound, so the pool checks the attached amount without booking
--- anything it did not verify.
-swapOutputSkip : Int -> Int -> Decimal -> Decimal -> Decimal -> SwapTerms -> Decimal -> Optional SkipReason
-swapOutputSkip inputDecimals outputDecimals feeBps reserveIn reserveOut terms amountOut
+-- | Why the output the pool computed on the live reserves cannot settle: not positive, or below
+-- the trader's signed minimum.
+swapOutputSkip : SwapTerms -> Decimal -> Optional SkipReason
+swapOutputSkip terms amountOut
   | amountOut <= 0.0 = Some OutputNotPositive
   | amountOut < terms.minOut = Some BelowMinOut
-  | not (quantizedAt outputDecimals amountOut)
-      || amountOut > calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut terms.amountIn
-      = Some OutputOffCurve
   | otherwise = None

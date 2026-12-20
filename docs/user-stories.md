@@ -179,17 +179,16 @@ Example:
   - **Frontend:** Each queue's Requests panel offers manual batch execution and its own automatic mode and batch size. Shows settlement previews and results.
   - **Client:** Sends settlement requests to the backend and fetches results.
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
-    computes each swap's output and attaches it to the batch, and submits one settlement per
-    pool at a time. A blocked family does not
+    and submits one settlement per pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
   - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`.
     Each request names the trader's pool access grant, which settlement
-    re-checks on ledger. Each batch contains only swaps, deposits or withdrawals. The operator
-    supplies each swap's output and the pool verifies it against the trader's minimum and the
-    price curve.
+    re-checks on ledger. Each batch contains only swaps, deposits or withdrawals. The pool
+    computes each swap's output from the price curve and checks it against the trader's
+    minimum.
     The pool atomically updates reserves and LP supply while enforcing signed limits and
-    deadlines; a request that fails any of its own checks (signed limits, the curve bound on
-    an attached swap output, deadline, grant, terms) is skipped, reported in the result and
+    deadlines; a request that fails any of its own checks (signed limits, deadline, grant,
+    terms) is skipped, reported in the result and
     requeued or cancelled by the backend, and the others settle; only pool-level checks or
     unexpected errors fail a batch. Settlement is submitted by the operator alone and carries
     `dvv`'s authority through the delegation.
@@ -220,7 +219,7 @@ Example:
     and receipt are always cancelled together, and only allocations that the pool's own token
     registries issued for the request can be cancelled this way.
 
-  A single skip for a transient cause (a signed limit, the curve bound), for swaps and
+  A single skip for a transient cause (a signed limit), for swaps and
   liquidity alike, does not trigger this early return: the contract skips the request and
   the backend requeues it. A skip for a non-transient cause (grant mismatch, altered terms,
   expiry) does. Previewing or deferring a request does not release funds.

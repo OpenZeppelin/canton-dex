@@ -25,9 +25,7 @@ if (now >= deadline?) then (yes: recovery)
   stop
 else (no: settle)
   |venueOperator\nParty|
-  :Select a batch in arrival order
-  Fold the curve: attach amountOut = calculateSwapOutput
-  on the reserves each earlier swap leaves;
+  :Select a batch in arrival order;
   :Exercise **VenueDelegation_SettleSwaps**
   on **VenueDelegation**
   as venueOperator, reading as dvv;
@@ -37,7 +35,7 @@ else (no: settle)
     with the delegation's operator;
     :Validate configuration, state and reserve backing;
     while (next swap in arrival order?) is (yes)
-      if (grant, terms, deadline, allocations pass\nand minOut <= amountOut <= reference?) then (yes)
+      if (grant, terms, deadline, allocations pass\nand amountOut = calculateSwapOutput\non the reserves each earlier swap left\nis positive and >= minOut?) then (yes)
         :Take the full input into the pool account
         Pay amountOut from the reserve holding
         Book (+amountIn, −amountOut); LP supply untouched;
