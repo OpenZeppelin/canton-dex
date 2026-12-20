@@ -44,7 +44,7 @@ Holds the three tokens (instrument and precision), the reserve account owned by 
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of swaps in arrival order, checking each attached output against `minOut` and the curve, and returns `SwapBatchResult`. |
+| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of swaps in arrival order, computing each output from the curve and checking it against `minOut`, and returns `SwapBatchResult`. |
 | **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of deposits in arrival order with LP minting and returns `DepositBatchResult`. |
 | **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of LP redemptions in arrival order with burning and returns `WithdrawalBatchResult`. |
 | **`Pool_CancelRequest`** (nonconsuming) | `dvv` and `venueOperator` | Cancels one request's remaining allocations as executor with a `CancelReason`; touches no state. |

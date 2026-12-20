@@ -177,13 +177,13 @@ batch takes its pool's swap, deposit or withdrawal queue in arrival order; nobod
 skips or reorders requests.
 
 - **Backend:** Settles continuously: takes each pool's queues in arrival order, checks a batch
-  against the current pool state before submitting it, computes each swap's output and
-  attaches it to the batch, and keeps one settlement per pool in flight.
+  against the current pool state before submitting it, and keeps one settlement per pool in
+  flight.
 - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`.
   Each request names the trader's pool access grant, which settlement
-  re-checks on ledger. Each batch contains only swaps, deposits or withdrawals. The operator
-  supplies each swap's output and the pool verifies it against the trader's minimum and the
-  price curve.
+  re-checks on ledger. Each batch contains only swaps, deposits or withdrawals. The pool
+  computes each swap's output from the price curve and checks it against the trader's
+  minimum.
   The pool atomically updates reserves and LP supply while enforcing signed limits and
   deadlines; a request that fails any of its own checks is skipped and reported in the
   result, and the others settle; only pool-level checks or unexpected errors fail a batch.

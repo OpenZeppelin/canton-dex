@@ -346,12 +346,10 @@ on the booked reserves is **non-decreasing**, with the fee as margin:
 ```
 
 The fee-exclusive form `(reserveIn + amountInWithFee) · (reserveOut − Δout) ≥ reserveIn · reserveOut`
-holds as well, exactly because `Δout` is floored, and it is the bound the
-pool enforces on the output the operator attaches: the pool compares that
-output with the curve's floored output, the largest value that satisfies the
-bound, so any larger output fails, which is what keeps the fee with the
-providers. The pool accepts a smaller output down to the trader's `minOut`;
-the backend attaches the curve's output. The LP-token supply is
+holds as well, exactly because `Δout` is floored: the floored output is the
+largest that satisfies it, which is what keeps the fee with the providers.
+The pool computes that output itself at settlement and pays exactly it; the
+operator supplies no output. The LP-token supply is
 unchanged by swaps, so reserves per LP share never decrease across any
 sequence of swaps, deposits and withdrawals.
 
@@ -384,12 +382,11 @@ request kind signs and locks.
    id encodes the signed terms, so no term can change afterwards.
 3. **Settlement, the operator's transaction.** `vo` exercises
    `Pool_SettleSwaps` through its delegation over a **batch of pending
-   swaps**, attaching to each the output it computed off-ledger from the
-   curve. The choice walks the batch in arrival order, each swap on the
+   swaps**. The choice walks the batch in arrival order, each swap on the
    reserves the previous one left. It checks the grant, the terms, the
-   deadline and the allocations, and it accepts the attached output only if
-   it is positive, at least `minOut` and at most the curve's output on the
-   live reserves ([the AMM math](#the-amm-math)). A swap that fails a check
+   deadline and the allocations, computes the swap's output from the curve
+   on the live reserves ([the AMM math](#the-amm-math)) and settles it only
+   if that output is positive and at least `minOut`. A swap that fails a check
    of its own is skipped and reported in the result, and the batch continues
    ([execution model](#execution-model)). For every other swap the pool
    allocates its own legs from the recorded reserve holdings and settles the
@@ -438,11 +435,11 @@ head of the pool's queue, in arrival order, and the pool settles the requests
 in that order, each on the state the previous one left.
 
 **Dry run.** Before submitting a batch, the backend runs the pool's checks
-off-ledger against the current state, computes the output it attaches to
-each swap, and holds back the requests the pool would skip.
+off-ledger against the current state and holds back the requests the pool
+would skip.
 
 **Skip or fail.** On-ledger, a check on a single request - its signed bound,
-the curve bound on its attached output, its deadline, its grant, its terms -
+its deadline, its grant, its terms -
 skips that request and the batch continues; the result lists every request
 as settled or skipped, with the reason. The batch fails as a whole only on a
 pool-level check (reserve backing, configuration and state match, batch
@@ -463,7 +460,7 @@ maps each skip reason to its code.
 
 | Reason code | The request is returned because |
 |---|---|
-| `limit` | a signed bound or the curve bound was missed |
+| `limit` | a signed bound was missed |
 | `deadline` | its settlement deadline was reached |
 | `access` | the trader's grant has ended |
 | `terms` | its terms or its allocations no longer match |
@@ -820,7 +817,7 @@ verification with [daml-verify](https://github.com/OpenZeppelin/daml-verify).
 
 | Vector | Attack | Mitigation |
 |---|---|---|
-| Malicious venue operator state manipulation | Venue operator submits a settlement batch favoring their own holdings, bypassing the price curve or extracting excessive slippage. | `Pool_SettleSwaps` checks every attached output on live reserves against the fee-exclusive constant-product bound ([section 5.1](#51-security-invariants)) and binds every fill to the trader's signed input and `minOut`; an off-curve or below-minimum fill is skipped on-ledger and never settles. |
+| Malicious venue operator state manipulation | Venue operator submits a settlement batch favoring their own holdings, bypassing the price curve or extracting excessive slippage. | `Pool_SettleSwaps` computes every output itself from the curve on live reserves ([section 5.1](#51-security-invariants)) and binds every fill to the trader's signed input and `minOut`; a fill below the minimum is skipped on-ledger and never settles. |
 | Executor partial settlement / `Pool_SettleSwaps` bypass | With allocations committed at two registries, a settlement-executor key settles the trader's input batch without the pool's output batch (taking the input), or exercises a settlement factory directly, skipping the curve and reserve update. | The executor authority is reachable only through `dvv`-signed delegation choices calling `Pool_SettleSwaps`, which settles both registries in one transaction ([trust topology](#decentralization-and-trust-topology)). A compromised backend can delay or reorder, never partially settle. |
 | Compliance evasion | A non-compliant or unverified party attempts to trade, or a settlement is submitted that was never checked. | The backend screens every party and settlement before submission and logs each decision ([D1](#d1-compliance-through-pool-access)). Residual: enforcement is operational, not ledger-enforced; mitigated by the on-ledger cancel reason codes and the auditor. |
 | Failed SCU rollout | A poorly executed upgrade makes a live `Pool` or pending allocation unusable, or a client selects an unintended package version. | Releases preserve the SCU-compatible surface, define `None` semantics, and test v1 state under the v2 workflow; breaking changes use an explicit migration ([SCU process](#smart-contract-upgrade-process)). |
@@ -867,7 +864,7 @@ and is an accepted risk of the operator-serialized design.
 | Quote RPC times out | nothing on-ledger; the quote is the only synchronous off-ledger call in the flow | trader retries the quote | nothing locked |
 | Trader never allocates | nothing on-ledger; the quote simply lapses | trader re-quotes when ready | nothing locked |
 | Trader wants out before the deadline | funds locked until `settlementDeadline` |  deadline lapse + withdraw | `settlementDeadline` |
-| Swap or provision failing one of its own checks at settlement (signed bound, curve bound on the attached output, deadline, grant, terms) | skipped by the choice, the rest of the batch settles, funds untouched | the backend re-queues a transient cause and cancels a non-transient one with a reason code; after the configured retries a transient cause is cancelled too and the trader re-quotes | `settlementDeadline` |
+| Swap or provision failing one of its own checks at settlement (signed bound, deadline, grant, terms) | skipped by the choice, the rest of the batch settles, funds untouched | the backend re-queues a transient cause and cancels a non-transient one with a reason code; after the configured retries a transient cause is cancelled too and the trader re-quotes | `settlementDeadline` |
 | Operator crashes or griefs (never settles) | both legs locked | committed allocations become withdrawable after the deadline (the griefing cap in the [time model](#time-model)) | `settlementDeadline` |
 | Trader's node fails to confirm the batch | the whole batch's settle rejected | backend resubmits without that trader's swaps and reports the exclusion in the resubmitted batch ([execution model](#execution-model)); the allocation cannot be cancelled without that node, so the trader withdraws at the deadline, or re-quotes with other funds | `settlementDeadline` |
 | Venue validator out of traffic | venue submissions rejected at the sequencer | traffic top-up and monitoring ([section 6](#6-network-economics-traffic-costs-and-app-rewards)); trader exit unaffected (own validator) | `settlementDeadline` |

@@ -50,8 +50,8 @@ The library modules carry the rest:
 - `Lib.Tokens`: `SkipReason`, `CancelReason` and the cancel-reason metadata key; with
   `BatchResult` in `Pool`, what the operator reads back from a batch and writes on a cancel. The
   keys that carry a request's minimums are in `Lib.Swap` and `Lib.Liquidity`.
-- `Lib.Math`: `calculateSwapOutput`, `liquidityRatio` and `initialLpSupply`, the swap reference
-  the operator attaches and the exact, directed rounding every amount uses.
+- `Lib.Math`: `calculateSwapOutput`, `liquidityRatio` and `initialLpSupply`, the swap output the
+  pool computes and pays, and the exact, directed rounding every amount uses.
 - `Errors`: the message constant of every `assertMsg`, for matching failures by text.
 
 ## Requests
@@ -66,7 +66,7 @@ encodes those terms and binds the allocations to the pool, with the DVV as their
 | Choice on `PoolAccess` | `PoolAccess_RequestSwap` | `PoolAccess_RequestLiquidityDeposit` | `PoolAccess_RequestLiquidityWithdrawal` |
 | Signed terms | direction, `amountIn`, `minOut` | `maxBaseAmount`, `maxQuoteAmount`, `minLpOut`, `minRatio`, `maxRatio` | `lpAmount`, `minBaseOut`, `minQuoteOut` |
 | Allocations locked | input: a fixed leg of `amountIn` to the pool account; output: a receipt carrying `minOut` | base and quote: budgets up to the maximums; LP: a receipt carrying `minLpOut` | LP: a fixed leg of `lpAmount` to the burn account; base and quote: receipts carrying the minimums |
-| At settlement | the operator attaches `amountOut`; the pool accepts it from `minOut` up to `calculateSwapOutput` | the pool computes the shares, rounded down, and their cost, rounded up; it checks `minLpOut` and the ratio band | the pool computes the pro-rata payouts, rounded down; it checks the minimums and the circulating supply |
+| At settlement | the pool computes `amountOut` with `calculateSwapOutput` on the live reserves and checks it against `minOut` | the pool computes the shares, rounded down, and their cost, rounded up; it checks `minLpOut` and the ratio band | the pool computes the pro-rata payouts, rounded down; it checks the minimums and the circulating supply |
 | Settlement id | `swapId` | `depositId` | `withdrawalId` |
 
 Each request's terms also carry a `requestId` and the `settlementDeadline`. A request that fails
@@ -142,17 +142,16 @@ The sequence is the lifecycle the test suite runs; every block mirrors
 
 6. The operator settles a batch through the delegation, alone, reading as the DVV, with the
    registries, the pool, the configuration and the two holdings of the cited state disclosed.
-   For a swap it attaches the reference output. The result carries the successor state and one
-   outcome per request, in order.
+   The pool computes each swap's output on the reserves the swaps before it left, so the batch
+   carries none. The result carries the successor state and one outcome per request, in order.
 
    ```daml
-   let amountOut = calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut terms.amountIn
    result <- submit (actAs venueOperator <> readAs dvv <> discloseMany disclosures) $
      exerciseCmd delegationCid VenueDelegation_SettleSwaps with
        poolCid = pool.poolCid
        batch = Pool_SettleSwaps with
          venueOperator; configCid = pool.configCid; stateCid = pool.stateCid
-         requests = [SwapBatchRequest with accessCid; request; amountOut; tokenArgs = swapArgs]
+         requests = [SwapBatchRequest with accessCid; request; tokenArgs = swapArgs]
          meta = emptyMetadata
    ```
 
@@ -283,9 +282,6 @@ Authority:
 
 Settlement and cancel:
 
-- The pool accepts any swap output from `minOut` up to the reference. An operator that attaches
-  less than the reference leaves the difference in the reserves, with the liquidity providers
-  (`test_swap_output_bounded`).
 - A settle command names the `PoolState` it settles against and discloses that state's two
   reserve holdings. Every batch that settles a request replaces all three, so a command built
   from an older state is rejected: the contracts it names are already archived. Build each batch
