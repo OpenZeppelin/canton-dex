@@ -330,6 +330,31 @@ it('asks the operator to confirm a pause and lets them resume directly', async (
   expect(client.admin.resumePool).toHaveBeenCalledExactlyOnceWith(poolId);
 });
 
+it('drops a pending pause confirmation once the pool is paused elsewhere, so a resume does not reopen it', async () => {
+  const { client, show } = operatorSetup();
+  const { name } = bitcoinPool;
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  client.admin.resumePool.mockImplementation(() => {
+    client.pools.listPools.mockResolvedValue([bitcoinPool]);
+    return Promise.resolve({ poolId: bitcoinPool.poolId, paused: false });
+  });
+  show();
+  await clickButton('Pools');
+  const card = within(await screen.findByRole('group', { name }));
+
+  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  expect(screen.getByRole('dialog', { name: `Pause ${name}?` })).toBeDefined();
+  client.pools.listPools.mockResolvedValue([{ ...bitcoinPool, paused: true }]);
+  fireEvent(document, new Event('visibilitychange'));
+  await card.findByText(operatorPoolPausedLabel);
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  fireEvent.click(card.getByRole('button', { name: `Resume pool ${name}` }));
+  await card.findByText(poolRunningLabel);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(client.admin.pausePool).not.toHaveBeenCalled();
+});
+
 it('shows no pause and offers no action while the operator’s pool list fails to reload', async () => {
   const { client, show } = operatorSetup();
   const { name } = bitcoinPool;

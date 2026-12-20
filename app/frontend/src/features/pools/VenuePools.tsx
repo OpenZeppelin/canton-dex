@@ -32,6 +32,8 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
   const operator = role === 'OPERATOR';
   const [pauseId, setPauseId] = useState<string>();
   const poolToPause = pools.data?.find((pool) => pool.poolId === pauseId && !pool.paused);
+  // A pool paused elsewhere ends the selection, so a later resume does not reopen the confirmation.
+  if (pauseId && !pools.error && pools.data && !poolToPause) setPauseId(undefined);
   function cancelPause() {
     setPauseId(undefined);
   }
