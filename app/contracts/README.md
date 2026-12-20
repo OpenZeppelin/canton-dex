@@ -47,8 +47,9 @@ The library modules carry the rest:
 - `Lib.Swap`, `Lib.Liquidity`: the terms a trader signs (`SwapTerms`, `DepositTerms`,
   `WithdrawalTerms`, `SeedTerms`) and the settlement ids that bind the allocations to them
   (`swapId`, `depositId`, `withdrawalId`, `seedId`).
-- `Lib.Tokens`: `SkipReason`, `CancelReason` and the metadata keys; with `BatchResult` in `Pool`,
-  what the operator reads back from a batch and writes on a cancel.
+- `Lib.Tokens`: `SkipReason`, `CancelReason` and the cancel-reason metadata key; with
+  `BatchResult` in `Pool`, what the operator reads back from a batch and writes on a cancel. The
+  keys that carry a request's minimums are in `Lib.Swap` and `Lib.Liquidity`.
 - `Lib.Math`: `calculateSwapOutput`, `liquidityRatio` and `initialLpSupply`, the swap reference
   the operator attaches and the exact, directed rounding every amount uses.
 - `Errors`: the message constant of every `assertMsg`, for matching failures by text.
@@ -68,7 +69,7 @@ encodes those terms and binds the allocations to the pool, with the DVV as their
 | At settlement | the operator attaches `amountOut`; the pool accepts it from `minOut` up to `calculateSwapOutput` | the pool computes the shares, rounded down, and their cost, rounded up; it checks `minLpOut` and the ratio band | the pool computes the pro-rata payouts, rounded down; it checks the minimums and the circulating supply |
 | Settlement id | `swapId` | `depositId` | `withdrawalId` |
 
-Every terms record also carries a `requestId` and the `settlementDeadline`. A request that fails
+Each request's terms also carry a `requestId` and the `settlementDeadline`. A request that fails
 one of its own checks is skipped and keeps its allocations; the `SkipReason` table is in the
 [integration guide](integration-guide.md#settling-a-batch).
 
@@ -128,8 +129,9 @@ The sequence is the lifecycle the test suite runs; every block mirrors
        configCid = pool.configCid; trader
    ```
 
-5. The trader requests, with the three registries' rules, the `Pool` and its `PoolConfig`
-   disclosed. The deposit and withdrawal choices take the same shape with their own terms.
+5. The trader requests, with the rules of the registries the request touches, the `Pool` and its
+   `PoolConfig` disclosed. The deposit and withdrawal choices take the same shape with their own
+   terms.
 
    ```daml
    request <- submit (actAs trader <> discloseMany disclosures) $
@@ -233,12 +235,13 @@ run yet. Until then template fields change freely.
 
 ```sh
 make -C app build-contracts   # dpm build in a scratch copy; the DAR lands in app/build/dars/
-make -C app test-contracts    # dpm test of app/contracts/tests and of the faucet against that DAR
+make -C app test-contracts    # dpm test of app/contracts/tests against that DAR, and of the faucet
 ```
 
 `multi-package.yaml` lists four packages: this one, its tests, the demo faucet and the faucet's
-tests, so `dpm build` inside `app/contracts` builds them in place. Render the reference from the
-doc comments after an in-place build, which creates the package database the generator reads:
+tests, so `dpm build --all` inside `app/contracts` builds them in place. Render the reference
+from the doc comments after an in-place build, which creates the package database the generator
+reads:
 
 ```sh
 cd app/contracts
