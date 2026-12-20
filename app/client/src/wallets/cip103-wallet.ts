@@ -133,7 +133,10 @@ export function createLedgerReader(
   };
 }
 
-/** Reads a holding from an active contract entry. A lock counts even after its expiry, until the registry releases it. */
+/**
+ * Reads a holding from an active contract entry. A lock counts even after its expiry, until the registry releases it.
+ * A registry admin signs every holding it issues, so one whose view names an admin who did not sign it is left out.
+ */
 function toHoldingCandidate(entry: unknown): HoldingCandidate[] {
   const event = isRecord(entry) && isRecord(entry.contractEntry) && entry.contractEntry.JsActiveContract;
   const created = isRecord(event) && event.createdEvent;
@@ -148,7 +151,9 @@ function toHoldingCandidate(entry: unknown): HoldingCandidate[] {
     !isRecord(instrumentId) ||
     typeof instrumentId.admin !== 'string' ||
     typeof instrumentId.id !== 'string' ||
-    typeof amount !== 'string'
+    typeof amount !== 'string' ||
+    !Array.isArray(created.signatories) ||
+    !created.signatories.includes(instrumentId.admin)
   )
     return [];
   const provider = typeof account.provider === 'string' ? account.provider : null;

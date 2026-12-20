@@ -29,13 +29,18 @@ export async function listHoldingContracts(api: LedgerApi, reader: string) {
 }
 
 /**
- * Totals the owner's holdings among these, per instrument. A holding whose lock has expired counts as
- * available. A registry admin signs every holding it issues, so a holding whose view names an admin who
- * did not sign it was created by someone else and is left out.
+ * A registry admin signs every holding it issues, so a holding whose view names an admin who did not sign it was
+ * created by someone else.
+ */
+export const isSignedByAdmin = ({ view, signatories }: HoldingRecord) => signatories.includes(view.instrumentId.admin);
+
+/**
+ * Totals the owner's holdings among these, per instrument, leaving out any not signed by its admin. A holding whose
+ * lock has expired counts as available.
  */
 export function sumHoldings(holdings: readonly HoldingRecord[], owner: string): Balance[] {
   const candidates = holdings
-    .filter(({ view, signatories }) => view.account.owner === owner && signatories.includes(view.instrumentId.admin))
+    .filter((holding) => holding.view.account.owner === owner && isSignedByAdmin(holding))
     .map(({ view, createdAt }) => ({ ...view, locked: TokenStandardService.checkLock(view.lock, createdAt) }));
   return sumCandidates(candidates, owner);
 }
