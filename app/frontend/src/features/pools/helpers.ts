@@ -4,13 +4,21 @@ import {
   type CancelReason,
   type LiquidityRequestState,
   type LiquidityRequestSummary,
+  type PoolReserves,
   type PoolSummary,
   type Position,
   type SwapRecovery,
   type SwapRequest,
   type SwapSettlement,
 } from '@canton-dex/client';
-import { DAML_DECIMAL_PLACES, decimalToUnits, MAX_SETTLEMENT_DEFERRALS, unitsToDecimal } from '@canton-dex/shared';
+import {
+  DAML_DECIMAL_PLACES,
+  decimalToUnits,
+  isPositiveDecimal,
+  isQuantized,
+  MAX_SETTLEMENT_DEFERRALS,
+  unitsToDecimal,
+} from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
 export const poolsLoadingMessage = 'Loading pools…';
@@ -21,6 +29,8 @@ export const swapReservesConflictMessage =
 export const poolPausedLabel = 'Paused by the operator: new requests open once it resumes';
 export const operatorPoolPausedLabel = 'Paused: requests queue, nothing settles';
 export const poolRunningLabel = 'Running';
+export const poolPausedBadgeLabel = 'Paused';
+export const poolStatusUnavailableLabel = 'Status unavailable';
 export const deadlineRangeUnavailableMessage = 'The deadline range appears once you can swap in this pool.';
 export const poolPausedMessage = 'The operator paused this pool, so it settles nothing until the pool resumes.';
 /** The tolerances a trader picks from, in basis points. */
@@ -47,12 +57,34 @@ export function getBalanceError(balance: ReturnType<typeof getBalance>, amount: 
     return `Use at most ${balance.largestUnlocked} ${symbol} from one unlocked holding.`;
 }
 
-/** The trader's status line for the pool: their access, then the operator's pause. */
-export function getPoolStatusLabel({ hasPoolAccess, paused }: PoolSummary, catalogueError?: Error) {
-  if (catalogueError) return 'Access unavailable';
-  if (!hasPoolAccess) return 'Access required';
-  return paused ? poolPausedLabel : 'Access approved';
+/**
+ * The most LP that Max offers for one withdrawal: the available LP, or less when no single unlocked LP holding covers
+ * it. Without a known LP balance it is the available LP.
+ */
+export function getWithdrawalMaximum(balance: ReturnType<typeof getBalance>, lpAvailable: string | undefined) {
+  if (typeof balance === 'string' || !lpAvailable) return lpAvailable;
+  return decimalToUnits(balance.largestUnlocked) < decimalToUnits(lpAvailable) ? balance.largestUnlocked : lpAvailable;
 }
+
+/** The trader's status for a pool: their access, then the operator's pause, both unknown after a failed read. */
+export type PoolAccessStatus = 'unavailable' | 'required' | 'paused' | 'approved';
+
+export function getPoolAccessStatus({ hasPoolAccess, paused }: PoolSummary, unavailable: boolean): PoolAccessStatus {
+  if (unavailable) return 'unavailable';
+  if (!hasPoolAccess) return 'required';
+  return paused ? 'paused' : 'approved';
+}
+
+/** The trader's status line for each status of a pool. */
+export const poolAccessLabels: Record<PoolAccessStatus, string> = {
+  unavailable: 'Access unavailable',
+  required: 'Access required',
+  paused: poolPausedLabel,
+  approved: 'Access approved',
+};
+
+/** What a summary shows for a figure that the venue did not report or that a failed read made stale. */
+export const unavailableLabel = 'Unavailable';
 
 export function formatPoolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: PoolSummary, catalogueError?: Error) {
   return spotPrice === null || catalogueError
@@ -63,41 +95,58 @@ export function formatPoolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: Pool
 /**
  * The trader's position in one pool as the last read of the positions shows it. Only a read that succeeded last is
  * current; after a failed read the position is unknown. A current `position` is undefined when the trader holds no LP.
+ * The position is `unavailable` when the venue cannot report it and no failure occurred: the pool state is unknown, or
+ * the trader has no access yet and no verified, approved party.
  */
 export type PositionRead =
   | { outcome: 'loading' }
   | { outcome: 'failed'; error: Error }
+  | { outcome: 'unavailable' }
   | { outcome: 'current'; position: Position | undefined };
 
 /** What the positions read says about this pool. Data that a later failed read made stale is dropped. */
 export function getPositionRead(
   { data, error }: { data: Position[] | undefined; error: Error | undefined },
-  poolId: string,
+  { poolId, hasPoolAccess, reserves }: PoolSummary,
+  poolsUnavailable: boolean,
 ): PositionRead {
+  if (error && !hasPoolAccess && isOnboardingPending(error)) return { outcome: 'unavailable' };
   if (error) return { outcome: 'failed', error };
   if (!data) return { outcome: 'loading' };
-  return { outcome: 'current', position: data.find((candidate) => candidate.poolId === poolId) };
+  const position = data.find((candidate) => candidate.poolId === poolId);
+  // The venue omits a pool whose reserves it cannot read, so a missing position there is unknown, not empty.
+  if (!position && (poolsUnavailable || reserves === null)) return { outcome: 'unavailable' };
+  return { outcome: 'current', position };
 }
 
 const SHARE_PERCENT_DECIMALS = 4;
 
 /**
- * A holder's share of the pool as a percentage with up to four decimal places, such as `4.1533%`. A holder's share
- * is never shown as zero: below the shown precision, including a share the backend rounded down to `0`, it reads
- * `<0.0001%`.
+ * A holder's share of the pool as a percentage with up to four decimal places, such as `25%`. A share with more
+ * decimal places is rounded down and marked as approximate, such as `≈ 4.1533%`. A holder's share is never shown as
+ * zero: below the shown precision, including a share the backend rounded down to `0`, it reads `<0.0001%`.
  */
 export function formatPoolShare(share: string) {
-  const percentUnits = (decimalToUnits(share) * 100n) / 10n ** BigInt(DAML_DECIMAL_PLACES - SHARE_PERCENT_DECIMALS);
+  const step = 10n ** BigInt(DAML_DECIMAL_PLACES - SHARE_PERCENT_DECIMALS);
+  const exactUnits = decimalToUnits(share) * 100n;
+  const percentUnits = exactUnits / step;
   if (percentUnits === 0n) return `<${unitsToDecimal(1n, SHARE_PERCENT_DECIMALS)}%`;
-  return `${unitsToDecimal(percentUnits, SHARE_PERCENT_DECIMALS)}%`;
+  const percent = `${unitsToDecimal(percentUnits, SHARE_PERCENT_DECIMALS)}%`;
+  return exactUnits % step === 0n ? percent : `≈ ${percent}`;
 }
 
 /** A basis point is a hundredth of a percent. */
 const PERCENT_DECIMALS_IN_BASIS_POINTS = 2;
 
-/** Basis points as a percentage, such as `0.5%` for a tolerance or `0.3%` for a swap fee. */
-export function formatBasisPoints(bps: number) {
-  return `${unitsToDecimal(BigInt(bps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
+/**
+ * Basis points as a percentage, such as `0.5%` for a tolerance or `0.3%` for a swap fee. With `padFraction`, the
+ * percentage always has two decimal places, such as `0.30%`.
+ */
+export function formatBasisPoints(bps: number, { padFraction = false }: { padFraction?: boolean } = {}) {
+  const percent = unitsToDecimal(BigInt(bps), PERCENT_DECIMALS_IN_BASIS_POINTS);
+  if (!padFraction) return `${percent}%`;
+  const [whole = '0', fraction = ''] = percent.split('.');
+  return `${whole}.${fraction.padEnd(PERCENT_DECIMALS_IN_BASIS_POINTS, '0')}%`;
 }
 
 /** A swap fee as its amount and its rate, such as `0.03 dCBTC (30 bps)`. */
@@ -129,6 +178,25 @@ export function truncateMiddle(value: string, { headLength, tailLength }: { head
 /** A request or pool ID shortened for a table cell. */
 export const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });
 
+/** The request tables show this many characters at each end of a shortened ID. */
+const COMPACT_ID_END_LENGTH = 4;
+
+/** A request reference shortened to its first and last four characters, as the request tables show it. */
+export const formatRequestReference = (reference: string) =>
+  truncateMiddle(reference, { headLength: COMPACT_ID_END_LENGTH, tailLength: COMPACT_ID_END_LENGTH });
+
+/** A pool's token pair, base first, such as `dCBTC/cUSDC`. */
+/** The symbols that name a pool's tokens. */
+export type PoolSymbols = Pick<PoolSummary, 'baseSymbol' | 'quoteSymbol'>;
+
+export const formatPoolPair = ({ baseSymbol, quoteSymbol }: PoolSymbols) => `${baseSymbol}/${quoteSymbol}`;
+
+/** The pool's base and quote symbols, or `base` and `quote` while the pool is unknown. */
+export const getPoolSymbols = (pool: PoolSymbols | undefined) => ({
+  base: pool?.baseSymbol ?? 'base',
+  quote: pool?.quoteSymbol ?? 'quote',
+});
+
 export type SwapLeg = SwapRecovery['leg'];
 
 /**
@@ -141,14 +209,15 @@ export function getSwapLegs(
   { terms, inputAllocation, outputAllocation, inputReturned, outputReleased, settlement }: SwapRequest,
   pool: PoolSummary | undefined,
 ) {
-  const base = pool?.baseSymbol ?? 'base';
-  const quote = pool?.quoteSymbol ?? 'quote';
+  const { base, quote } = getPoolSymbols(pool);
   const [symbolIn, symbolOut] = terms.direction === 'BaseToQuote' ? [base, quote] : [quote, base];
   const amountIn = `${terms.amountIn} ${symbolIn}`;
   const settled = settlement?.outcome === 'settled';
   const inputDone = settlement?.outcome === 'returned' || inputReturned;
   const outputDone = settlement?.outcome === 'returned' || outputReleased;
   return {
+    symbolIn,
+    symbolOut,
     amountIn,
     minOut: `${terms.minOut} ${symbolOut}`,
     payout: settled
@@ -171,8 +240,27 @@ export function getSwapLegs(
         state: settled ? 'Received' : outputDone ? 'Released' : 'Open',
         recover: 'Release receipt permission',
       },
-    ] satisfies { leg: SwapLeg; name: string; allocation: string; done: boolean; state: string; recover: string }[],
+    ] satisfies [SwapLegState, SwapLegState],
   };
+}
+
+/** The input of a swap request above the minimum it accepts, such as `0.1 dCBTC` and `Min. 9,900 cUSDC`. */
+export function formatSwapTermLines(swap: SwapRequest, pool: PoolSummary | undefined): readonly [string, string] {
+  const { symbolIn, symbolOut } = getSwapLegs(swap, pool);
+  return [
+    `${formatGroupedAmount(swap.terms.amountIn)} ${symbolIn}`,
+    `Min. ${formatGroupedAmount(swap.terms.minOut)} ${symbolOut}`,
+  ];
+}
+
+/** One allocation of a swap request: which leg, its contract, whether it is final and its state, such as `Locked`. */
+interface SwapLegState {
+  leg: SwapLeg;
+  name: string;
+  allocation: string;
+  done: boolean;
+  state: string;
+  recover: string;
 }
 
 /**
@@ -213,6 +301,15 @@ export function getSwapSettlement({ settlement, inputReturned, outputReleased }:
 export const isRejectedSignature = (cause: unknown) =>
   cause instanceof DexClientError && cause.hasCode('INVALID_PREPARATION_SIGNATURE');
 
+/**
+ * Whether the venue refused a read because the trader has no verified party or no approved application yet. A trader
+ * who browses the pools before the onboarding ends gets this answer, and it does not show a fault.
+ */
+export const isOnboardingPending = (cause: unknown) =>
+  cause instanceof DexClientError &&
+  cause.status === 409 &&
+  (cause.hasCode('PARTY_REQUIRED') || cause.problem?.code === undefined);
+
 /** Whether the venue refused the trader's session or access, so asking again cannot succeed. */
 export const isAccessRefused = (cause: unknown) =>
   cause instanceof DexClientError && (cause.kind === 'authentication' || cause.status === 401 || cause.status === 403);
@@ -245,9 +342,10 @@ export const getLiquidityRequestIdentity = ({ requestId, partyId }: LiquidityReq
 /** A base and a quote amount in the pool's symbols, such as `0.25 dCBTC + 100.5 cUSDC`. */
 export function formatTokenAmounts(
   { baseAmount, quoteAmount }: { baseAmount: string; quoteAmount: string },
-  pool: PoolSummary | undefined,
+  pool: PoolSymbols | undefined,
 ) {
-  return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
+  const { base, quote } = getPoolSymbols(pool);
+  return `${baseAmount} ${base} + ${quoteAmount} ${quote}`;
 }
 
 /** Why a request did not settle, as its trader and the operator read it. */
@@ -342,4 +440,185 @@ export function toImpliedQuoteAmount(baseAmount: string, { numerator, denominato
   const step = 10n ** BigInt(DAML_DECIMAL_PLACES - decimals);
   const units = ((decimalToUnits(baseAmount) * numerator) / denominator / step) * step;
   return units > 0n ? unitsToDecimal(units) : undefined;
+}
+
+/** A summary shows an amount of one or more with two decimal places. */
+const SUMMARY_FRACTION_DIGITS = 2;
+/** A summary shows an amount below one with its first four significant digits. */
+const SUMMARY_SIGNIFICANT_DIGITS = 4;
+
+const groupThousands = (whole: bigint) => String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/** Nonnegative decimal text with any number of decimal places, such as a spot price, as units and decimal places. */
+function parseDecimalText(amount: string) {
+  const [whole = '0', fraction = ''] = amount.split('.');
+  return { units: BigInt(whole + fraction), decimals: fraction.length };
+}
+
+/** An amount in full, with its whole part in groups of three digits, such as `1,250,000.125`. */
+export function formatGroupedAmount(amount: string) {
+  const [whole = '0', fraction = ''] = amount.split('.');
+  const shownFraction = fraction.replace(/0+$/, '');
+  return `${groupThousands(BigInt(whole))}${shownFraction ? `.${shownFraction}` : ''}`;
+}
+
+/** A pool reserve with every decimal place the venue reports and its token, or `Unavailable` while it is unknown. */
+export function formatPoolReserve(reserve: string | undefined, symbol: string) {
+  return reserve === undefined ? unavailableLabel : `${formatGroupedAmount(reserve)} ${symbol}`;
+}
+
+/**
+ * An amount for a summary, with its whole part in groups of three digits. A whole amount has no decimal places, such as
+ * `1,250,000`, or two with `padWhole`, such as `4,000.00`. Another amount of one or more has two, such as `12.50`. An
+ * amount below one keeps its first four significant digits, such as `0.001235`, so a positive amount never reads as
+ * zero.
+ */
+export function formatSummaryAmount(amount: string, { padWhole = false }: { padWhole?: boolean } = {}) {
+  const { units, decimals } = parseDecimalText(amount);
+  const unit = 10n ** BigInt(decimals);
+  if (units % unit === 0n) {
+    const whole = groupThousands(units / unit);
+    return padWhole ? `${whole}.${'0'.repeat(SUMMARY_FRACTION_DIGITS)}` : whole;
+  }
+  const places =
+    units >= unit
+      ? SUMMARY_FRACTION_DIGITS
+      : Math.min(decimals, decimals - String(units).length + SUMMARY_SIGNIFICANT_DIGITS);
+  const rounded =
+    places >= decimals
+      ? units * 10n ** BigInt(places - decimals)
+      : (units + 10n ** BigInt(decimals - places) / 2n) / 10n ** BigInt(decimals - places);
+  const scale = 10n ** BigInt(places);
+  const digits = String(rounded % scale)
+    .padStart(places, '0')
+    .padEnd(SUMMARY_FRACTION_DIGITS, '0');
+  const fraction = digits.slice(0, SUMMARY_FRACTION_DIGITS) + digits.slice(SUMMARY_FRACTION_DIGITS).replace(/0+$/, '');
+  return `${groupThousands(rounded / scale)}.${fraction}`;
+}
+
+/**
+ * What a base and a quote amount are worth together in the quote token at the spot price, as exact decimal text: the
+ * quote amount plus the base amount times the price. A spot price can have more decimal places than a Daml `Decimal`.
+ */
+export function toQuoteValue({ baseAmount, quoteAmount }: Position['redemption'], spotPrice: string) {
+  const price = parseDecimalText(spotPrice);
+  const units = decimalToUnits(quoteAmount) * 10n ** BigInt(price.decimals) + decimalToUnits(baseAmount) * price.units;
+  return unitsToDecimal(units, DAML_DECIMAL_PLACES + price.decimals);
+}
+
+/** The most decimal places a quotient takes to show its first significant digits. */
+const MAX_QUOTIENT_DECIMALS = 60;
+
+/**
+ * `numerator / denominator` as decimal text, rounded down, with ten decimal places or more: enough for its first four
+ * significant digits, so a small positive quotient keeps its digits. Both operands are units of the same scale.
+ */
+function toSignificantQuotient(numerator: bigint, denominator: bigint) {
+  let decimals = DAML_DECIMAL_PLACES;
+  const shift = () => (numerator * 10n ** BigInt(decimals)) / denominator;
+  let quotient = shift();
+  while (quotient < 10n ** BigInt(SUMMARY_SIGNIFICANT_DIGITS - 1) && decimals < MAX_QUOTIENT_DECIMALS) {
+    decimals += 1;
+    quotient = shift();
+  }
+  return unitsToDecimal(quotient, decimals);
+}
+
+/** What a pool holds, valued in its quote token at its own spot price, and what one LP token is worth. */
+export interface PoolValue {
+  /** What each reserve is worth: the base reserve at the spot price is worth the quote reserve. */
+  reserveValue: string;
+  /** Both reserves together: twice the quote reserve. */
+  totalValue: string;
+  /** The total value over the whole LP supply, the locked supply included, or undefined without LP supply. */
+  lpTokenValue: string | undefined;
+}
+
+/** The value of the pool's reserves, or undefined while the pool state is unavailable or a reserve is not positive. */
+export function findPoolValue(reserves: PoolReserves | null): PoolValue | undefined {
+  if (!reserves || !isPositiveDecimal(reserves.baseReserve) || !isPositiveDecimal(reserves.quoteReserve)) return;
+  // The spot price is quoteReserve / baseReserve, so the base reserve at that price is worth the quote reserve.
+  const reserveUnits = decimalToUnits(reserves.quoteReserve);
+  const totalUnits = 2n * reserveUnits;
+  return {
+    reserveValue: unitsToDecimal(reserveUnits),
+    totalValue: unitsToDecimal(totalUnits),
+    lpTokenValue: isPositiveDecimal(reserves.lpTokenSupply)
+      ? toSignificantQuotient(totalUnits, decimalToUnits(reserves.lpTokenSupply))
+      : undefined,
+  };
+}
+
+/** The part as a whole percentage of the total, such as `50%`. */
+export function formatValueShare(part: string, total: string) {
+  const totalUnits = decimalToUnits(total);
+  return `${String((decimalToUnits(part) * 100n + totalUnits / 2n) / totalUnits)}%`;
+}
+
+/** The LP supply that holders can redeem: the total less the seed's locked supply, if the supplies are valid. */
+export function findCirculatingSupply({ lpTokenSupply, lockedSupply }: PoolReserves) {
+  if (![lpTokenSupply, lockedSupply].every((supply) => isQuantized(supply, DAML_DECIMAL_PLACES))) return;
+  const circulating = decimalToUnits(lpTokenSupply) - decimalToUnits(lockedSupply);
+  return circulating < 0n ? undefined : unitsToDecimal(circulating);
+}
+
+/** A party hint longer than this shows its first characters only. */
+const SHORT_PARTY_HINT_LENGTH = 12;
+
+/**
+ * A Canton party ID shortened for a table cell: its hint, cut after twelve characters, and the ends of its namespace,
+ * such as `demo-dvv::1220…7fa1` or `dex_patagon…::1220…199b`.
+ */
+export function formatShortPartyId(partyId: string) {
+  const separator = partyId.lastIndexOf('::');
+  if (separator < 0) return formatShortId(partyId);
+  const hint = partyId.slice(0, separator);
+  const shownHint = hint.length > SHORT_PARTY_HINT_LENGTH ? `${hint.slice(0, SHORT_PARTY_HINT_LENGTH - 1)}…` : hint;
+  const namespace = truncateMiddle(partyId.slice(separator + 2), { headLength: 4, tailLength: 4 });
+  return `${shownHint}::${namespace}`;
+}
+
+/**
+ * A Canton party ID shortened to its hint, cut after eleven characters when it is longer than twelve, and the last
+ * four characters of the ID, such as `dex_bob…6789`, as the request tables show it.
+ */
+export function formatCompactPartyId(partyId: string) {
+  const separator = partyId.lastIndexOf('::');
+  if (separator < 0) return formatRequestReference(partyId);
+  const hint = partyId.slice(0, separator);
+  const shownHint = hint.length > SHORT_PARTY_HINT_LENGTH ? hint.slice(0, SHORT_PARTY_HINT_LENGTH - 1) : hint;
+  return `${shownHint}…${partyId.slice(-COMPACT_ID_END_LENGTH)}`;
+}
+
+/** Up to two capital letters from the first words of a name, such as `AC` for Andes Capital. */
+export function getInitials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? `${words[0]?.[0] ?? ''}${words[1]?.[0] ?? ''}` : (words[0]?.slice(0, 2) ?? '');
+  return letters.toUpperCase() || '?';
+}
+
+/** The browser's calendar day of a moment, such as `2026-12-21`. */
+export function getLocalDayKey(time: Date) {
+  const month = String(time.getMonth() + 1).padStart(2, '0');
+  const day = String(time.getDate()).padStart(2, '0');
+  return `${String(time.getFullYear())}-${month}-${day}`;
+}
+
+/** The last `count` calendar days in the browser's time zone, oldest first, ending with the day of `now`. */
+export function listLocalDays(count: number, now: Date) {
+  return Array.from({ length: count }, (_, index) => {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (count - 1 - index));
+    return { key: getLocalDayKey(day), date: day };
+  });
+}
+
+/** How many of the moments fall on each of the days, in the days' order. Moments on other days are left out. */
+export function countByLocalDay(times: readonly string[], days: readonly { key: string }[]) {
+  const counts = new Map(days.map(({ key }) => [key, 0]));
+  for (const time of times) {
+    const key = getLocalDayKey(new Date(time));
+    const count = counts.get(key);
+    if (count !== undefined) counts.set(key, count + 1);
+  }
+  return days.map(({ key }) => counts.get(key) ?? 0);
 }

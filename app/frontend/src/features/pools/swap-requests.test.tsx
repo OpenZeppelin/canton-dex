@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
 import { createClientForTest, createPoolForTest } from '../../test/client';
 import { WalletError } from '@canton-dex/client/wallets';
-import { clickButton, signer } from '../../test/onboarding';
+import { clickButton, closeRequestDetails, signer } from '../../test/onboarding';
 import {
   createSwapRecoveryPreparationForTest,
   createSwapRecoveryForTest,
@@ -120,11 +120,32 @@ function renderActivity(
   return { client, cip103Wallet, snapWallet };
 }
 
-/** Each shown swap as its heading and, per allocation, its ID, its state and its action if any. */
-function listShownSwaps() {
-  return screen.getAllByRole('group').map((group) => ({
-    heading: within(group).getByRole('heading').textContent,
-    allocations: within(group)
+const swapReference = /^Details for request /;
+const settlementLabels =
+  /^(Queued|Settlement in progress|Deferred|Withdrawn|Return in progress|Funds returned|Settled)$/;
+
+/** Opens the details of the swap in row `index` from its reference, since pairs can share a request ID. */
+async function openSwapDetails(index = 0) {
+  fireEvent.click((await screen.findAllByRole('button', { name: swapReference })).at(index) ?? document.body);
+  return within(await screen.findByRole('dialog'));
+}
+
+/** What `read` finds in the details of each swap, which open one at a time. */
+async function readEachSwap<T>(read: (details: Awaited<ReturnType<typeof openSwapDetails>>) => T) {
+  const results: T[] = [];
+  const count = screen.getAllByRole('button', { name: swapReference }).length;
+  for (let index = 0; index < count; index++) {
+    results.push(read(await openSwapDetails(index)));
+    closeRequestDetails();
+  }
+  return results;
+}
+
+/** Each shown swap as its terms and, per allocation, its ID, its state and its action if any. */
+const listShownSwaps = () =>
+  readEachSwap((details) => ({
+    terms: details.getAllByRole('definition')[0]?.textContent,
+    allocations: details
       .getAllByRole('listitem')
       .map((item) => [
         item.querySelector('code')?.title,
@@ -132,47 +153,46 @@ function listShownSwaps() {
         within(item).queryByRole('button')?.textContent ?? null,
       ]),
   }));
-}
 
 it('lists each swap pair by its input allocation with the ledger evidence of each allocation', async () => {
   const { client } = renderActivity([lockedSwap, inputReturnedSwap, receiptReleasedSwap, recoveredSwap, repeatedSwap]);
   await screen.findByText('5 swaps loaded');
-  await screen.findAllByText(/^dCBTC\/cUSDC · Created/);
+  await screen.findAllByText('dCBTC/cUSDC');
 
-  const heading = '10 dCBTC for at least 20 cUSDC';
+  const terms = '10 dCBTC for at least 20 cUSDC';
   const withdraw = 'Withdraw 10 dCBTC';
   const release = 'Release receipt permission';
-  expect(listShownSwaps()).toEqual([
+  expect(await listShownSwaps()).toEqual([
     {
-      heading,
+      terms,
       allocations: [
         ['input-A', 'Locked', withdraw],
         ['output-A', 'Open', release],
       ],
     },
     {
-      heading,
+      terms,
       allocations: [
         ['input-B', 'Returned', null],
         ['output-B', 'Open', release],
       ],
     },
     {
-      heading,
+      terms,
       allocations: [
         ['input-C', 'Locked', withdraw],
         ['output-C', 'Released', null],
       ],
     },
     {
-      heading,
+      terms,
       allocations: [
         ['input-D', 'Returned', null],
         ['output-D', 'Released', null],
       ],
     },
     {
-      heading,
+      terms,
       allocations: [
         ['input-E', 'Locked', withdraw],
         ['output-E', 'Open', release],
@@ -201,25 +221,25 @@ it('shows the settlement of each swap and offers withdrawal only of the open all
     createSwapRequestForTest('input-F', { settlement: { outcome: 'returned' } }),
     createSwapRequestForTest('input-G', { settlement: settled }),
   ]);
-  await screen.findAllByText(/^dCBTC\/cUSDC · Created/);
+  await screen.findAllByText('dCBTC/cUSDC');
 
   const withdraw = 'Withdraw 10 dCBTC';
   const release = 'Release receipt permission';
-  // The settlement rows come before the deadline and the request reference.
+  // The badge, the reason the venue gave, the payout and its receipt after the five terms, then the withdrawals.
   expect(
-    screen.getAllByRole('group').map((card) => [
-      ...within(card)
+    await readEachSwap((details) => [
+      details.getByText(settlementLabels).textContent,
+      ...details.queryAllByText(/^Deferred \(/).map((detail) => detail.textContent),
+      ...details
         .getAllByRole('definition')
-        .slice(0, -2)
+        .slice(5)
         .map((value) => value.textContent),
-      ...within(card)
-        .queryAllByRole('button')
-        .map((button) => button.textContent),
+      ...details.queryAllByRole('button', { name: /^(Withdraw|Release)/ }).map((button) => button.textContent),
     ]),
   ).toEqual([
     ['Queued', withdraw, release],
     ['Settlement in progress', withdraw, release],
-    ['Deferred', 'BelowMinOut', withdraw, release],
+    ['Deferred', 'Deferred (BelowMinOut)', withdraw, release],
     ['Withdrawn', withdraw],
     ['Withdrawn', release],
     ['Return in progress', withdraw, release],
@@ -227,7 +247,7 @@ it('shows the settlement of each swap and offers withdrawal only of the open all
     ['Funds returned'],
     ['Settled', '27.198326 cUSDC', 'receipt-S'],
   ]);
-  expect(screen.getAllByRole('heading', { name: '10 dCBTC for at least 20 cUSDC' })).toHaveLength(9);
+  expect(screen.getAllByText('10 dCBTC')).toHaveLength(9);
 });
 
 it.each([
@@ -249,6 +269,7 @@ it.each([
 ] as const)('offers withdrawal of the open allocations %s', async (_case, now, wallet, disabled, captions) => {
   renderActivity([lockedSwap], { now, wallet });
   await screen.findByText('1 swap loaded');
+  await openSwapDetails();
   expect(
     screen.queryAllByRole<HTMLButtonElement>('button', { name: /^(Withdraw|Release)/ }).map((b) => b.disabled),
   ).toEqual(disabled);
@@ -269,6 +290,9 @@ it('offers withdrawal only after the deadline passes, also when the deadline is 
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('1 swap loaded')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: swapReference }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole('dialog')).toBeDefined();
 
   await act(() => vi.advanceTimersToNextTimerAsync());
   expect(Date.now()).toBe(now + longestTimerMs);
@@ -288,6 +312,7 @@ it.each([
   async (_case, now, reportedAtMs, open) => {
     renderActivity([lockedSwap], { now, reportedAtMs });
     await screen.findByText('1 swap loaded');
+    await openSwapDetails();
     expect(Boolean(screen.queryByRole('button', { name: 'Withdraw 10 dCBTC' }))).toBe(open);
   },
 );
@@ -313,11 +338,12 @@ it.each([
       Promise.resolve(createSwapRecoveryForTest(swap, chosen)),
     );
     const check = deferRecoveryCheck(client);
+    await openSwapDetails();
     await clickButton(action);
 
     await screen.findByText(submittedNote);
-    const card = within(screen.getByRole('group'));
-    expect(card.getByRole('heading')).toBe(document.activeElement);
+    const card = within(screen.getByRole('dialog'));
+    expect(card.getByRole('heading', { name: /^Swap request / })).toBe(document.activeElement);
     expect(card.getByText(leg === 'input' ? 'Locked' : 'Open')).toBeDefined();
     await act(async () => {
       check.resolve(markWithdrawn(swap, leg));
@@ -348,8 +374,8 @@ it('withdraws only the pair the trader chose when two pairs share a request ID',
     Promise.resolve(createSwapRecoveryForTest(repeatedSwap, leg)),
   );
   await screen.findByText('2 swaps loaded');
-  const [, repeated] = screen.getAllByRole('group');
-  fireEvent.click(within(repeated ?? document.body).getByRole('button', { name: 'Withdraw 10 dCBTC' }));
+  const repeated = await openSwapDetails(1);
+  fireEvent.click(repeated.getByRole('button', { name: 'Withdraw 10 dCBTC' }));
 
   await screen.findByText(submittedNote);
   expect(client.swaps.loadSwapRecovery.mock.calls).toEqual([['input-E', 'input']]);
@@ -364,8 +390,7 @@ it('checks a submitted leg again until the list shows the withdrawal of its own 
     .mockResolvedValue(undefined);
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(second, 'input'));
   await screen.findByText('2 swaps loaded');
-  const [firstRow, secondRow] = screen.getAllByRole('group');
-  const target = within(secondRow ?? document.body);
+  const target = await openSwapDetails(1);
   client.swaps.listOwnSwapRequests
     .mockResolvedValueOnce(createPage([first, second]))
     .mockResolvedValueOnce(createPage([markWithdrawn(first, 'input'), second]))
@@ -384,14 +409,18 @@ it('checks a submitted leg again until the list shows the withdrawal of its own 
   await act(() => vi.advanceTimersToNextTimerAsync());
   expect(target.getByText('Returned')).toBeDefined();
 
-  expect(within(firstRow ?? document.body).getByText('Locked')).toBeDefined();
+  // The rows keep the withdrawal once its details close.
+  closeRequestDetails();
+  const [firstRow, secondRow] = screen.getAllByRole('row').slice(1);
+  expect(within(firstRow ?? document.body).getByText('Input locked')).toBeDefined();
+  expect(within(secondRow ?? document.body).getByText('Input returned')).toBeDefined();
   expect(listSearches(client)).toEqual([undefined, ...Array<string>(3).fill(searchOf(second))]);
   expect(recover).toHaveBeenCalledOnce();
 });
 
 it.each([
   ['a return', { settlement: { outcome: 'returned' } }, 'Funds returned', []],
-  ['the payout of a settlement', { settlement: settled }, '27.198326 cUSDC', []],
+  ['the payout of a settlement', { settlement: settled }, 'Paid 27.198326 cUSDC', []],
   ['the withdrawal of the input', { inputReturned: true }, 'Withdrawn', ['Release receipt permission']],
 ] as const)('keeps %s when a later list read lags the ledger', async (_case, evidence, shown, actions) => {
   const { client } = renderActivity([skip(lockedSwap)]);
@@ -410,6 +439,7 @@ it.each([
     await lagging.promise;
   });
   expect(screen.getByText(shown)).toBeDefined();
+  await openSwapDetails();
   expect(screen.queryAllByRole('button', { name: /^(Withdraw|Release)/ }).map((button) => button.textContent)).toEqual(
     actions,
   );
@@ -423,7 +453,7 @@ it.each(['pending', 'hanging'] as const)('allows retry after the status deadline
     .mockResolvedValue(undefined);
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
   if (check === 'hanging') deferRecoveryCheck(client);
-  const withdraw = await screen.findByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
+  const withdraw = (await openSwapDetails()).getByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
 
   await act(async () => {
@@ -456,7 +486,7 @@ it.each([
   const { client } = renderActivity([skip(lockedSwap)]);
   vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery').mockResolvedValue(undefined);
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
-  const withdraw = await screen.findByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
+  const withdraw = (await openSwapDetails()).getByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
   client.swaps.listOwnSwapRequests.mockRejectedValueOnce(refusal);
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: afterDeadline });
 
@@ -476,6 +506,7 @@ it('withdraws as the party of the listed swap without onboarding or a pool in th
     .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
     .mockResolvedValue(undefined);
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
+  await openSwapDetails();
   await clickButton('Withdraw 10 base');
 
   await screen.findByText(submittedNote);
@@ -493,6 +524,7 @@ it('keeps an allocation open and the list as it was when the wallet does not wit
   client.swaps.loadSwapRecovery.mockImplementation((_inputAllocation, leg) =>
     Promise.resolve(createSwapRecoveryForTest(lockedSwap, leg)),
   );
+  await openSwapDetails();
   await clickButton('Withdraw 10 dCBTC');
 
   await screen.findByText('You rejected the request in your wallet.');
@@ -509,6 +541,7 @@ it('keeps a withdrawal rejected by a late wallet event out of the pending state'
     .mockResolvedValue(undefined);
   client.swaps.loadSwapRecovery.mockResolvedValue(createSwapRecoveryForTest(lockedSwap, 'input'));
   const check = deferRecoveryCheck(client);
+  await openSwapDetails();
   await clickButton('Withdraw 10 dCBTC');
   await screen.findByText(submittedNote);
   const onLateFailure = recover.mock.calls[0]?.[5];
@@ -609,7 +642,12 @@ it('reads the swaps again through the last loaded one when new swaps come first'
 
   await act(() => vi.advanceTimersByTimeAsync(2_000));
   expect(screen.getByText('3 swaps loaded')).toBeDefined();
-  expect(listShownSwaps().map(({ allocations }) => allocations[0]?.[0])).toEqual(['input-N', 'input-B', 'input-A']);
+  expect(
+    screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => row.getAttribute('data-row-key')),
+  ).toEqual(['input-N', 'input-B', 'input-A']);
   expect(client.swaps.listOwnSwapRequests.mock.calls.map(([query]) => query?.cursor)).toEqual([
     undefined,
     undefined,
@@ -700,9 +738,10 @@ it('lists the swap requests of delegated pools for the operator, one row per pai
   await clickButton('Load more');
   await screen.findByText('4 requests loaded');
 
-  const deadline = new Date(swapTerms.settlementDeadline).toLocaleString();
-  const created = new Date(lockedSwap.createdAt).toLocaleString();
-  const reference = '6f39b35d-2…350d3e';
+  const createdAt = new Date(lockedSwap.createdAt);
+  const created =
+    createdAt.toLocaleDateString(undefined, { dateStyle: 'medium' }) +
+    createdAt.toLocaleTimeString(undefined, { timeStyle: 'short' });
   expect(
     screen
       .getAllByRole('row')
@@ -714,21 +753,29 @@ it('lists the swap requests of delegated pools for the operator, one row per pai
       ),
   ).toEqual(
     [
-      ['10 dCBTC for at least 20 cUSDC', 'Input lockedReceipt open', 'Queued'],
-      ['10 dCBTC for at least 20 cUSDC', 'Input lockedReceipt open', 'Queued'],
-      ['10 dCBTC for at least 20 cUSDC', 'Input returnedReceipt open', 'Withdrawn'],
-      ['10 cUSDC for at least 20 dCBTC', 'Input paidReceipt received', 'SettledPaid 27.198326 dCBTCreceipt-S'],
-    ].map(([terms, badges, settlement]) => [
-      `${reference}Trader Alice`,
-      'dCBTC/cUSDC',
-      terms,
-      deadline,
-      badges,
-      settlement,
-      created,
-    ]),
+      ['10 dCBTCMin. 20 cUSDC', 'QueuedInput locked'],
+      ['10 dCBTCMin. 20 cUSDC', 'QueuedInput locked'],
+      ['10 dCBTCMin. 20 cUSDC', 'WithdrawnInput returned'],
+      ['10 cUSDCMin. 20 dCBTC', 'SettledPaid 27.198326 dCBTC'],
+    ].map(([terms, settlement]) => ['6f39…0d3eAlice', 'dCBTC/cUSDC', terms, settlement, created, '']),
   );
   expect(client.swaps.listSwapRequests.mock.calls.map(([query]) => query?.cursor)).toEqual([undefined, 'input-E']);
+
+  fireEvent.click(screen.getByText('Paid 27.198326 dCBTC'));
+  const dialog = within(screen.getByRole('dialog', { name: 'Swap request 6f39…0d3e' }));
+  expect(dialog.getAllByRole('definition').map(({ textContent }) => textContent)).toEqual([
+    '10 cUSDC for at least 20 dCBTC',
+    new Date(swapTerms.settlementDeadline).toLocaleString(),
+    swapTerms.requestId,
+    'Alice',
+    'dCBTC/cUSDC',
+    'pool',
+    'Input paidinput-S',
+    'Receipt receivedoutput-S',
+    'receipt-S',
+  ]);
+  expect(dialog.getByText('Paid 27.198326 dCBTC')).toBeDefined();
+  expect(client.swaps.listSwapRequests).toHaveBeenCalledTimes(2);
 });
 
 const venueNote = /The venue received your signed withdrawal\./;
@@ -749,6 +796,7 @@ async function renderSnapActivity(swap: SwapRequest) {
     Promise.resolve({ requestId: commandId, outcome: 'pending' }),
   );
   await screen.findByText('1 swap loaded');
+  await openSwapDetails();
   return rendered;
 }
 
@@ -765,9 +813,10 @@ it('withdraws with the chosen Snap key and applies confirmation directly from su
   fireEvent.click(withdraw);
 
   await screen.findByText('Returned');
-  expect(listShownSwaps()).toEqual([
+  closeRequestDetails();
+  expect(await listShownSwaps()).toEqual([
     {
-      heading: '10 dCBTC for at least 20 cUSDC',
+      terms: '10 dCBTC for at least 20 cUSDC',
       allocations: [
         ['input-A', 'Returned', null],
         ['output-A', 'Open', 'Release receipt permission'],

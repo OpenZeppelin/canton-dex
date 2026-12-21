@@ -3,6 +3,21 @@
 @import './workspace.css';
 
 @layer base {
+  /* The page keeps the scrollbar's space, so its width stays the same when a tab makes it longer or shorter. */
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  /*
+   * A Radix select or dialog adds the scrollbar's width as a margin while it locks the scroll. Where the gutter keeps
+   * that space, the margin goes. Other browsers keep the margin.
+   */
+  @supports (scrollbar-gutter: stable) {
+    html body[data-scroll-locked] {
+      margin-right: 0 !important;
+    }
+  }
+
   body {
     font-family: var(--font-sans);
     font-size: 0.9375rem;
@@ -35,27 +50,123 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding-block: 0.875rem;
+  min-height: 3.75rem;
 }
 
 .venue-header img { width: auto; height: 1.65rem; }
 .venue-username { color: var(--muted-foreground); font-size: .82rem; overflow-wrap: anywhere; }
-.venue-header button { margin-inline-start: auto; }
+/*
+ * The username and Sign out stay at the right end before the tabs show. Once they show, the nav takes the free space,
+ * so these margins come to zero. Sign out keeps the gap after the username, and goes to the right end without one.
+ */
+.venue-header > div > :is(.venue-username, button) { margin-inline-start: auto; }
+.venue-header > div > .venue-username + button { margin-inline-start: 0; }
 .venue-main { padding-block: clamp(1.5rem, 5vw, 3.5rem); }
 
+.venue-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-height: 100dvh;
+  padding: 3rem 1.25rem;
+}
+
+.venue-welcome > * { width: min(100%, 27rem); }
+
 .sign-in-panel {
-  max-width: 30rem;
-  margin: 8vh auto;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+
+.sign-in-mark {
+  display: grid;
+  place-items: center;
+  width: 7rem;
+  height: 7rem;
+  margin-bottom: 1.5rem;
+  border: 1px solid var(--primary-border);
+  border-radius: 2rem;
+  background: linear-gradient(145deg, var(--card), var(--primary-soft));
+  box-shadow: 0 12px 44px color-mix(in oklab, var(--primary) 14%, transparent);
+}
+
+.sign-in-panel h1 {
+  margin-bottom: 2rem;
+  font-size: 2.75rem;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+}
+
+.sign-in-card {
+  width: 100%;
+  border-radius: 1.5rem;
+  box-shadow: var(--workspace-shadow);
+}
+
+.sign-in-card-header { padding: 2.25rem 2.25rem 0; }
+.sign-in-card-header h2 { font-size: 1.25rem; }
+
+.sign-in-actions { display: grid; gap: 0.75rem; padding: 1.75rem 2.25rem 2.25rem; }
+.sign-in-actions button { width: 100%; gap: 0.5rem; }
+
+.sign-in-footnote {
+  margin-top: 1.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  letter-spacing: 0.025em;
 }
 
 .venue-header > div { flex-wrap: wrap; }
-.venue-header nav { display:flex; flex:1; align-items:center; flex-wrap:wrap; gap:.3rem; }
-.venue-header nav a[aria-current="page"] { color:var(--primary); background:var(--primary-soft); }
-.venue-header nav a:hover { background:var(--surface); }
-.venue-header nav button { margin-left:auto; }
+/*
+ * The tabs of both roles reuse .operator-tab and fill the height of the bar, so the line under the open tab meets the
+ * lower border. A rule on `.venue-header nav a` or `nav button` outranks .operator-tab, so none sets their look here.
+ * The margin makes the space from the brand to the first tab equal to the space between two tabs.
+ */
+.venue-header nav {
+  --venue-tab-gap: clamp(1rem, 2vw, 1.5rem);
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  flex-wrap: wrap;
+  gap: var(--venue-tab-gap);
+  margin-inline-start: calc(var(--venue-tab-gap) - 0.5rem);
+}
+.venue-header nav > :not(.operator-tab) { align-self:center; margin-inline-start:auto; }
+.venue-header .wallet-options button { margin-inline-start:auto; }
 @media (max-width:42rem) {
-  .venue-header nav { order:1; flex-basis:100%; }
+  .venue-header nav { order:1; flex-basis:100%; margin-inline-start:0; }
 }
 
 .wallet-picker { position: relative; }
 .wallet-options { position: absolute; z-index: 20; top: 100%; right: 0; display: grid; width: max-content; padding: 0.5rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--card, white); box-shadow: var(--shadow-popover); }
+
+/*
+ * A tab change fades only the panel that useTabFade marks: out, then in once the exit ends. The rest of the page, its
+ * tabs and headers included, is not captured, so it changes at once and stays usable. These rules apply only during
+ * such a fade.
+ */
+html.tab-panel-fade {
+  --tab-fade-out: 80ms;
+  --tab-fade-in: 90ms;
+  view-transition-name: none;
+}
+/* Clicks reach the tabs during the fade, but not the controls of a panel that is not visible yet. */
+html.tab-panel-fade::view-transition { pointer-events: none; }
+html.tab-panel-fade .tab-panel-fading { view-transition-name: tab-panel; pointer-events: none; }
+html.tab-panel-fade::view-transition-group(tab-panel) { animation: none; }
+html.tab-panel-fade::view-transition-old(tab-panel) {
+  animation: tab-panel-fade-out var(--tab-fade-out) ease-in both;
+}
+html.tab-panel-fade::view-transition-new(tab-panel) {
+  animation: tab-panel-fade-in var(--tab-fade-in) ease-out var(--tab-fade-out) both;
+}
+@keyframes tab-panel-fade-out { to { opacity: 0; } }
+@keyframes tab-panel-fade-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html.tab-panel-fade::view-transition-old(tab-panel),
+  html.tab-panel-fade::view-transition-new(tab-panel) { animation: none; }
+}

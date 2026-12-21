@@ -14,6 +14,7 @@ import {
   formatBasisPoints,
   getBalance,
   getBalanceError,
+  getWithdrawalMaximum,
   type PoolBalances,
   type PositionRead,
 } from './helpers';
@@ -71,19 +72,16 @@ export function WithdrawTicket({
   const [reviewing, setReviewing] = useState(false);
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
-  const liquidityRequest = useLiquidityRequest(client, createWithdrawalFlow(client), poolId, onFinished);
+  const liquidityRequest = useLiquidityRequest(client, createWithdrawalFlow(client), pool, onFinished);
   const { pendingId, recorded } = liquidityRequest;
   const recordedId = recorded?.requestId;
   const position = positionRead.outcome === 'current' ? positionRead.position : undefined;
-  // Known only while the last read is current, so neither Max nor the limit uses a stale position.
+  // Known only while the last read is current, so neither Max nor the limit uses a stale or unknown position.
   const lpAvailable = positionRead.outcome === 'current' ? (position?.lpAvailable ?? '0') : undefined;
   const amount = lpAmount.trim();
   const isWellFormed = isPositiveDecimal(amount) && isQuantized(amount, DAML_DECIMAL_PLACES);
   const balance = getBalance(balances, pool.lpAdmin, pool.lpSymbol);
-  const maximum =
-    typeof balance !== 'string' && lpAvailable && decimalToUnits(balance.largestUnlocked) < decimalToUnits(lpAvailable)
-      ? balance.largestUnlocked
-      : lpAvailable;
+  const maximum = getWithdrawalMaximum(balance, lpAvailable);
   const exceedsAvailable =
     isWellFormed && lpAvailable !== undefined && decimalToUnits(amount) > decimalToUnits(lpAvailable);
   const invalid = amount !== '' && (!isWellFormed || exceedsAvailable);
@@ -189,7 +187,7 @@ export function WithdrawTicket({
           rows={[
             ['Redeem', `${quote.input.lpAmount} LP`],
             ...payouts,
-            ['Tolerance', formatBasisPoints(quote.input.toleranceBps)],
+            ['Slippage tolerance', formatBasisPoints(quote.input.toleranceBps)],
             ['Settlement deadline', <LocalTime key="deadline" time={quote.settlementDeadline} />],
           ]}
         />

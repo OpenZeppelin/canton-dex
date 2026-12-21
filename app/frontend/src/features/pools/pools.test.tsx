@@ -10,7 +10,16 @@ import {
   type WithdrawalQuoteInput,
 } from '@canton-dex/client';
 import { createWalletConnection, WalletError, type approveCip103Swap } from '@canton-dex/client/wallets';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+  type BoundFunctions,
+  type queries,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
 import { createBalanceForTest, createClientForTest, createPoolForTest, mockPoolBalances } from '../../test/client';
@@ -37,21 +46,52 @@ import {
   deadlineRangeUnavailableMessage,
   findImpliedPrice,
   findSuggestedSeedAmount,
+  formatBasisPoints,
+  formatPoolShare,
+  formatSummaryAmount,
   formatTimeLeft,
   toImpliedQuoteAmount,
+  toQuoteValue,
 } from './helpers';
 import { VenuePools } from './VenuePools';
 import { RequestResult } from './RequestResult';
 import { TraderPools } from './TraderPools';
 
 const grantedPool = createPoolForTest('btc-pool', 'dCBTC', '100000.1234567891');
-const pools = [grantedPool, { ...createPoolForTest('gold-pool', 'deXAU'), hasPoolAccess: false }];
+const goldPool = { ...createPoolForTest('gold-pool', 'deXAU'), hasPoolAccess: false };
+const pools = [grantedPool, goldPool];
 const position: Position = {
   poolId: 'btc-pool',
   lpAvailable: '7.5055534994',
   lpLocked: '0',
   share: '0.0415335463',
   redemption: { baseAmount: '4.333333', quoteAmount: '12.999999' },
+};
+/** The bitcoin pool with its reserves, worth twice its quote reserve. */
+const valuedPool = {
+  ...grantedPool,
+  reserves: { baseReserve: '10.101', quoteReserve: '990228.41', lpTokenSupply: '3162.2776601683', lockedSupply: '1' },
+};
+/** The gold pool with its reserves and spot price. */
+const valuedGoldPool = {
+  ...goldPool,
+  spotPrice: '4000',
+  reserves: { baseReserve: '250', quoteReserve: '1000000', lpTokenSupply: '500', lockedSupply: '1' },
+};
+/** A position that redeems to 0.001 dCBTC + 99.5 cUSDC, about 199.50 cUSDC at the spot price. */
+const valuedPosition: Position = { ...position, redemption: { baseAmount: '0.001', quoteAmount: '99.5' } };
+/** What 7.5055534994 LP redeem to at the reserves of the valued bitcoin pool, and their share of its supply. */
+const positionAtReserves: Position = {
+  ...position,
+  share: '0.0023734644',
+  redemption: { baseAmount: '0.02397436', quoteAmount: '2350.271894' },
+};
+/** What 7.5055534994 available and 2.5 locked LP redeem to at the same reserves, and their share of the supply. */
+const lockedPositionAtReserves: Position = {
+  ...position,
+  lpLocked: '2.5',
+  share: '0.0031640338',
+  redemption: { baseAmount: '0.0319599', quoteAmount: '3133.116189' },
 };
 
 function createSwapSnapshot(poolId: string, changes: Partial<SwapSnapshot> = {}): SwapSnapshot {
@@ -83,16 +123,242 @@ function renderPools(client: ReturnType<typeof createClientForTest>, identity = 
   );
 }
 
-it('lists every pool with the trader’s access to it and its spot price', async () => {
+/** Opens the pool once the catalogue has read the positions, so the pool page makes the next read. */
+async function openPoolAfterCatalogue(poolName = 'dCBTC/cUSDC') {
+  const card = within(await screen.findByRole('group', { name: poolName }));
+  await waitFor(() => {
+    expect(card.queryByText('Loading…')).toBeNull();
+  });
+  fireEvent.click(card.getByRole('button', { name: `View pool ${poolName}` }));
+}
+
+const listDefinitions = (scope: BoundFunctions<typeof queries>) =>
+  scope.getAllByRole('definition').map(({ textContent }) => textContent);
+
+it('lists every pool with the trader’s access, spot price, value and position from one read of the positions', async () => {
   const client = createClientForTest();
-  client.pools.listPools.mockResolvedValue(pools);
+  client.pools.listPools.mockResolvedValue([valuedPool, valuedGoldPool, createPoolForTest('silver-pool', 'deXAG')]);
   renderPools(client);
+  client.positions.listPositions.mockResolvedValue([valuedPosition]);
   const bitcoinCard = within(await screen.findByRole('group', { name: 'dCBTC/cUSDC' }));
   const goldCard = within(screen.getByRole('group', { name: 'deXAU/cUSDC' }));
+  const silverCard = within(screen.getByRole('group', { name: 'deXAG/cUSDC' }));
+  await bitcoinCard.findByText('≈ 199.50');
+  expect(screen.getByRole('heading', { level: 1, name: 'Pools' })).toBe(document.activeElement);
   expect(bitcoinCard.getByText('Access approved')).toBeDefined();
   expect(goldCard.getByText('Access required')).toBeDefined();
-  expect(bitcoinCard.getByText('100000.1234567891 cUSDC per dCBTC')).toBeDefined();
-  expect(goldCard.getByText('Spot price unavailable')).toBeDefined();
+  expect(bitcoinCard.getAllByRole('term').map(({ textContent }) => textContent)).toEqual([
+    'Spot price',
+    'TVL',
+    'Your position',
+  ]);
+  expect(listDefinitions(bitcoinCard)).toEqual(['100,000.12 cUSDC per dCBTC', '1,980,456.82 cUSDC', '≈ 199.50 cUSDC']);
+  expect(bitcoinCard.getByText('100,000.12').title).toBe('100000.1234567891');
+  expect(bitcoinCard.getByText('≈ 199.50').title).toBe('199.5001234567891');
+  expect(listDefinitions(goldCard)).toEqual(['4,000.00 cUSDC per deXAU', '2,000,000.00 cUSDC', 'No LP tokens']);
+  // The positions leave out a pool without a pool state, so its position is unknown rather than empty.
+  expect(listDefinitions(silverCard)).toEqual(['Unavailable', 'Unavailable', 'Unavailable']);
+  expect(client.positions.listPositions).toHaveBeenCalledOnce();
+});
+
+it('shows an unknown position, not an empty one, on the page of a pool whose state is unavailable', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue([grantedPool]);
+  renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const card = within(await screen.findByRole('group', { name: 'Your position' }));
+  expect(await card.findByText('Unavailable')).toBeDefined();
+  expect(card.queryByText('No LP tokens in this pool.')).toBeNull();
+  await selectTab('Withdraw');
+  const withdraw = within(screen.getByRole('form', { name: 'Withdraw' }));
+  expect(withdraw.getByText('Available LP unknown')).toBeDefined();
+  expect(withdraw.queryByText('0 LP available')).toBeNull();
+  expect(withdraw.getByRole<HTMLButtonElement>('button', { name: 'Max' }).disabled).toBe(true);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  fireEvent.change(withdraw.getByRole('textbox', { name: 'Redeem LP tokens' }), { target: { value: '1' } });
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(withdraw.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' }).disabled).toBe(true);
+  expect(client.withdrawalRequests.quoteWithdrawal).not.toHaveBeenCalled();
+});
+
+/** The venue's answer to a trader who browses the pools before the party is verified. */
+const partyRequired = new DexClientError('http', 'Verify your party before you continue', {
+  status: 409,
+  problem: { code: 'PARTY_REQUIRED' },
+});
+
+it.each([
+  ['no verified party', partyRequired],
+  [
+    'an application to approve',
+    new DexClientError('http', 'The venue must approve this application first', { status: 409 }),
+  ],
+])(
+  'shows the position as unavailable, not as a fault or as zero, to a trader with %s and no pool access',
+  async (_case, refusal) => {
+    const client = createClientForTest();
+    client.pools.listPools.mockResolvedValue([valuedGoldPool]);
+    renderPools(client);
+    client.positions.listPositions.mockRejectedValue(refusal);
+    const card = within(await screen.findByRole('group', { name: 'deXAU/cUSDC' }));
+    await waitFor(() => {
+      expect(card.queryByText('Loading…')).toBeNull();
+    });
+    expect(listDefinitions(card)).toEqual(['4,000.00 cUSDC per deXAU', '2,000,000.00 cUSDC', 'Unavailable']);
+    expect(screen.queryByText('Could not load your position')).toBeNull();
+
+    fireEvent.click(card.getByRole('button', { name: 'View pool deXAU/cUSDC' }));
+    const position = within(await screen.findByRole('group', { name: 'Your position' }));
+    expect(await position.findByText('Unavailable')).toBeDefined();
+    expect(position.queryByText('No LP tokens in this pool.')).toBeNull();
+    expect(screen.getByText('Available LP unknown')).toBeDefined();
+    expect(screen.queryByText('Could not load your position')).toBeNull();
+    expect(screen.queryByText(refusal.message)).toBeNull();
+    expect(client.positions.listPositions).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([
+  ['the same refusal when a pool grants access', [valuedPool, valuedGoldPool], partyRequired],
+  ['any other failure', [valuedGoldPool], new DexClientError('http', 'Internal Server Error', { status: 500 })],
+])('reports a failed read of the positions on %s', async (_case, shownPools, failure) => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(shownPools);
+  renderPools(client);
+  client.positions.listPositions.mockRejectedValue(failure);
+  expect(await screen.findByText(failure.message)).toBeDefined();
+  expect(screen.getByText('Could not load your position')).toBeDefined();
+});
+
+it('keeps a held position without its value after a failed read of the pools', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValueOnce([valuedPool]).mockRejectedValue(new Error('Catalogue unavailable'));
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([valuedPosition]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const card = within(await screen.findByRole('group', { name: 'Your position' }));
+  await card.findByText('≈ 199.50');
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByText('Catalogue unavailable');
+  expect(card.getByText('Value unavailable')).toBeDefined();
+  expect(card.queryByText('≈ 199.50')).toBeNull();
+  expect(listDefinitions(card)).toEqual(['0.001 dCBTC', '99.5 cUSDC', '7.5055534994', '≈ 4.1533%']);
+});
+
+it('values locked LP and shows a failed read of the positions as unavailable, not as zero, until a retry', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue([valuedPool]);
+  renderPools(client);
+  client.positions.listPositions
+    .mockRejectedValueOnce(new Error('Positions unavailable'))
+    .mockResolvedValue([{ ...valuedPosition, lpAvailable: '0', lpLocked: '7.5055534994' }]);
+  const card = within(await screen.findByRole('group', { name: 'dCBTC/cUSDC' }));
+  await screen.findByText('Positions unavailable');
+  expect(listDefinitions(card).at(-1)).toBe('Unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await card.findByText('≈ 199.50')).toBeDefined();
+  expect(screen.queryByText('Positions unavailable')).toBeNull();
+});
+
+it('reads the positions afresh on opening a pool and on returning to the catalogue, without an earlier read', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue([valuedPool]);
+  renderPools(client);
+  const reread = Promise.withResolvers<Position[]>();
+  client.positions.listPositions
+    .mockResolvedValueOnce([valuedPosition])
+    .mockResolvedValueOnce([valuedPosition])
+    .mockReturnValueOnce(reread.promise);
+  const card = within(await screen.findByRole('group', { name: 'dCBTC/cUSDC' }));
+  await card.findByText('≈ 199.50');
+  fireEvent.click(card.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const position = within(await screen.findByRole('group', { name: 'Your position' }));
+  expect(await position.findByText('≈ 199.50')).toBeDefined();
+  expect(client.positions.listPositions).toHaveBeenCalledTimes(2);
+
+  fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'Pools' })).toBe(document.activeElement);
+  const returned = within(screen.getByRole('group', { name: 'dCBTC/cUSDC' }));
+  expect(returned.getByText('Loading…')).toBeDefined();
+  expect(returned.queryByText('≈ 199.50')).toBeNull();
+  await act(async () => {
+    reread.resolve([{ ...valuedPosition, redemption: { baseAmount: '0', quoteAmount: '50' } }]);
+    await reread.promise;
+  });
+  expect(returned.getByText('≈ 50.00')).toBeDefined();
+  expect(client.positions.listPositions).toHaveBeenCalledTimes(3);
+});
+
+it('shows the open pool’s spot price, value and reserves beside the position and its exact payouts', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue([valuedPool]);
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([lockedPositionAtReserves]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'dCBTC/cUSDC' })).toBe(document.activeElement);
+  expect(screen.queryByRole('heading', { name: 'Set your position' })).toBeNull();
+  const summary = within(screen.getByRole('group', { name: 'Pool summary' }));
+  expect(summary.getAllByRole('term').map(({ textContent }) => textContent)).toEqual([
+    'Spot price',
+    'TVL',
+    'dCBTC reserve',
+    'cUSDC reserve',
+  ]);
+  expect(listDefinitions(summary)).toEqual([
+    '100,000.12 cUSDC per dCBTC',
+    '1,980,456.82 cUSDC',
+    '10.101 dCBTC',
+    '990,228.41 cUSDC',
+  ]);
+  const card = within(await screen.findByRole('group', { name: 'Your position' }));
+  expect(await card.findByText('≈ 6,329.11')).toBeDefined();
+  expect(card.getAllByRole('term').map(({ textContent }) => textContent)).toEqual([
+    'dCBTC in pool',
+    'cUSDC in pool',
+    'LP tokens',
+    'Pool share',
+  ]);
+  expect(listDefinitions(card)).toEqual([
+    '0.0319599 dCBTC',
+    '3133.116189 cUSDC',
+    '7.5055534994 + 2.5 locked',
+    '≈ 0.3164%',
+  ]);
+  // The tokens in the pool include the locked LP, which no withdrawal can redeem yet.
+  expect(card.getByText('Max per withdrawal: 7.5055534994 LP ≈ 0.02397436 dCBTC + 2350.271894 cUSDC')).toBeDefined();
+});
+
+it('estimates one withdrawal of the LP that Max offers when the largest unlocked LP holding is smaller', async () => {
+  const connection = createWalletConnectionForTest('trader');
+  connection.setSnapshot({ snapSession: { wallet: createSnapWalletForTest(), isCurrent: () => true } });
+  vi.mocked(createWalletConnection).mockReturnValue(connection);
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue([valuedPool]);
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([positionAtReserves]);
+  client.faucet.listBalances.mockResolvedValue([createBalanceForTest(valuedPool.lpSymbol, '7.5055534994', '5')]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const card = within(await screen.findByRole('group', { name: 'Your position' }));
+  expect(await card.findByText('Max per withdrawal: 5 LP ≈ 0.01597108 dCBTC + 1565.688589 cUSDC')).toBeDefined();
+  expect(listDefinitions(card)).toEqual(['0.02397436 dCBTC', '2350.271894 cUSDC', '7.5055534994', '≈ 0.2373%']);
+  await selectTab('Withdraw');
+  fireEvent.click(screen.getByRole('button', { name: 'Max' }));
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' }).value).toBe('5');
+});
+
+it.each([
+  ['a paused pool', { ...valuedPool, paused: true }],
+  ['a pool without reserves', grantedPool],
+])('shows the tokens of a position with locked LP in %s without an estimate of one withdrawal', async (_case, pool) => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue([pool]);
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([{ ...valuedPosition, lpLocked: '2.5' }]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const card = within(await screen.findByRole('group', { name: 'Your position' }));
+  expect(await card.findByText('7.5055534994 + 2.5 locked')).toBeDefined();
+  expect(listDefinitions(card).slice(0, 2)).toEqual(['0.001 dCBTC', '99.5 cUSDC']);
+  expect(card.queryByText(/^Max per withdrawal/)).toBeNull();
 });
 
 it('shows the swap, deposit and withdrawal tickets as tabs of one card that opens on Swap', async () => {
@@ -137,7 +403,7 @@ it('restores the pool and operation on reload for the same trader only, then for
   other.unmount();
   const restored = renderPools(client);
   expect(await screen.findByRole('tabpanel', { name: 'Withdraw' })).toBeDefined();
-  expect(screen.getByRole('heading', { level: 1, description: 'dCBTC/cUSDC' })).toBeDefined();
+  expect(screen.getByRole('heading', { level: 1, name: 'dCBTC/cUSDC' })).toBeDefined();
   restored.unmount();
   renderPools(client);
   expect(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' })).toBeDefined();
@@ -156,9 +422,7 @@ it.each([
   renderPools(client);
   const name = `${baseSymbol}/cUSDC`;
   fireEvent.click(await screen.findByRole('button', { name: `View pool ${name}` }));
-  expect(screen.getByRole('heading', { level: 1, name: 'Set your position', description: name })).toBe(
-    document.activeElement,
-  );
+  expect(screen.getByRole('heading', { level: 1, name })).toBe(document.activeElement);
   await selectTab('Deposit');
   const deposit = screen.getByRole('form', { name: 'Deposit' });
   const baseAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: `Deposit ${baseSymbol}` });
@@ -190,7 +454,8 @@ it('keeps the deposit quote when the trader picks the tolerance already chosen',
   fireEvent.change(deposit.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
   await deposit.findByDisplayValue('100.5');
 
-  fireEvent.click(deposit.getByRole('button', { name: '0.5%' }));
+  const tolerance = within(deposit.getByRole('group', { name: 'Slippage tolerance' }));
+  fireEvent.click(tolerance.getByRole('button', { name: '0.5%' }));
   expect(deposit.getByDisplayValue('100.5')).toBeDefined();
   expect(deposit.getByRole<HTMLButtonElement>('button', { name: 'Review deposit' }).disabled).toBe(false);
   expect(client.depositRequests.quoteDeposit).toHaveBeenCalledOnce();
@@ -276,7 +541,7 @@ it('opens the next pool with an empty form after a return to the catalogue', asy
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   await selectTab('Deposit');
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '100.5' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
+  fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
   fireEvent.click(screen.getByRole('button', { name: 'View pool deXAU/cUSDC' }));
   await selectTab('Deposit');
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Deposit cUSDC' }).value).toBe('');
@@ -312,18 +577,22 @@ it('reports a failed refresh on the open pool and replaces stale access on retry
   await selectTab('Deposit');
   const baseAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Deposit dCBTC' });
   fireEvent.change(baseAmount, { target: { value: '1.25' } });
+  const summary = within(screen.getByRole('group', { name: 'Pool summary' }));
   expect(screen.getByText('Access approved')).toBeDefined();
   expect(screen.getByText('1 dCBTC = 100000.1234567891 cUSDC')).toBeDefined();
+  expect(summary.getByText('100,000.12')).toBeDefined();
 
   fireEvent(document, new Event('visibilitychange'));
   await screen.findByText('Catalogue unavailable');
   expect(screen.queryByText('Access approved')).toBeNull();
   expect(screen.getByText('Access unavailable')).toBeDefined();
   expect(screen.queryByText('1 dCBTC = 100000.1234567891 cUSDC')).toBeNull();
+  expect(listDefinitions(summary)[0]).toBe('Unavailable');
 
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByText('Access required');
   expect(screen.getByText('1 dCBTC = 200000.25 cUSDC')).toBeDefined();
+  expect(summary.getByText('200,000.25')).toBeDefined();
   expect(baseAmount.value).toBe('1.25');
 });
 
@@ -340,7 +609,7 @@ it.each([
   expect(await card.findByText('<0.0001%')).toBeDefined();
 });
 
-it('reads the trader’s positions only once a pool is open and shows the one of that pool', async () => {
+it('shows the open pool’s position with its locked LP and offers only the available LP to withdraw', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
@@ -348,14 +617,12 @@ it('reads the trader’s positions only once a pool is open and shows the one of
   client.withdrawalRequests.quoteWithdrawal.mockImplementation((input) =>
     Promise.resolve(createWithdrawalQuote(input)),
   );
-  await screen.findByRole('group', { name: 'dCBTC/cUSDC' });
-  expect(client.positions.listPositions).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   const card = within(await screen.findByRole('group', { name: 'Your position' }));
   expect(await card.findByText('7.5055534994 + 2.5 locked')).toBeDefined();
-  expect(card.getByText('4.1533%')).toBeDefined();
-  expect(card.getByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeDefined();
-  expect(client.positions.listPositions).toHaveBeenCalledOnce();
+  expect(card.getByText('≈ 4.1533%')).toBeDefined();
+  expect(card.getByText('4.333333 dCBTC')).toBeDefined();
+  expect(card.getByText('12.999999 cUSDC')).toBeDefined();
 
   await selectTab('Withdraw');
   const withdraw = within(screen.getByRole('form', { name: 'Withdraw' }));
@@ -388,7 +655,7 @@ it.each([
 
 it('shows an empty position without LP in the open pool and keeps Max disabled', async () => {
   const client = createClientForTest();
-  client.pools.listPools.mockResolvedValue(pools);
+  client.pools.listPools.mockResolvedValue([grantedPool, valuedGoldPool]);
   renderPools(client);
   client.positions.listPositions.mockResolvedValue([position]);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
@@ -403,9 +670,10 @@ it('reports a failed position read and recovers on retry', async () => {
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   client.positions.listPositions
+    .mockResolvedValueOnce([])
     .mockRejectedValueOnce(new Error('Positions unavailable'))
     .mockResolvedValue([position]);
-  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await openPoolAfterCatalogue();
   await screen.findByText('Positions unavailable');
   expect(screen.queryByText('No LP tokens in this pool.')).toBeNull();
   const card = within(screen.getByRole('group', { name: 'Your position' }));
@@ -514,10 +782,11 @@ it('hides the position and the available LP after a failed refresh until a read 
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   client.positions.listPositions
+    .mockResolvedValueOnce([])
     .mockResolvedValueOnce([position])
     .mockRejectedValueOnce(new Error('Positions unavailable'))
     .mockResolvedValue([position]);
-  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await openPoolAfterCatalogue();
   const card = within(await screen.findByRole('group', { name: 'Your position' }));
   await card.findByText('7.5055534994');
   await selectTab('Withdraw');
@@ -528,7 +797,7 @@ it('hides the position and the available LP after a failed refresh until a read 
   fireEvent(document, new Event('visibilitychange'));
   await card.findByText('Positions unavailable');
   expect(card.queryByText('7.5055534994')).toBeNull();
-  expect(card.queryByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeNull();
+  expect(card.queryByText('4.333333 dCBTC')).toBeNull();
   expect(screen.getByText('Available LP unknown')).toBeDefined();
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Max' }).disabled).toBe(true);
   // An unknown balance limits nothing, so only the amount's form is checked.
@@ -544,12 +813,17 @@ it('shows no earlier position while a reopened pool reads it again', async () =>
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   const reread = Promise.withResolvers<Position[]>();
-  client.positions.listPositions.mockResolvedValueOnce([position]).mockReturnValueOnce(reread.promise);
-  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  // The catalogue reads the positions before and after the pool page.
+  client.positions.listPositions
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([position])
+    .mockResolvedValueOnce([])
+    .mockReturnValueOnce(reread.promise);
+  await openPoolAfterCatalogue();
   await screen.findByText('7.5055534994 LP available');
   await selectTab('Withdraw');
-  fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
-  fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
+  await openPoolAfterCatalogue();
   await selectTab('Withdraw');
 
   const card = within(screen.getByRole('group', { name: 'Your position' }));
@@ -563,7 +837,7 @@ it('shows no earlier position while a reopened pool reads it again', async () =>
     await reread.promise;
   });
   expect(screen.getByText('1 LP available')).toBeDefined();
-  expect(client.positions.listPositions).toHaveBeenCalledTimes(2);
+  expect(client.positions.listPositions).toHaveBeenCalledTimes(4);
 });
 
 const reviewTime = Date.parse('2026-12-09T10:00:00.000Z');
@@ -592,6 +866,8 @@ it('estimates a swap in both directions in the browser and sends the venue only 
   expect(swap.getByRole<HTMLInputElement>('textbox', { name: 'You receive cUSDC' }).value).toBe('27.198326');
   expect(swap.getByText('27.062335 cUSDC')).toBeDefined();
   expect(swap.getByText('0.03 dCBTC (30 bps)')).toBeDefined();
+  expect(swap.getByText('0.30%')).toBeDefined();
+  expect(swap.getByRole('group', { name: 'Slippage tolerance' })).toBeDefined();
   expect(
     swap.getByText(/^Your browser calculated this estimate from the venue’s pool data, reported at/),
   ).toBeDefined();
@@ -1136,7 +1412,7 @@ it('reads no pool state without a grant and starts the next pool with an empty s
   renderPools(client);
   const swap = within(await openSwap());
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
+  fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
   fireEvent.click(screen.getByRole('button', { name: 'View pool deXAU/cUSDC' }));
 
   const form = within(screen.getByRole('form', { name: 'Swap' }));
@@ -1809,7 +2085,7 @@ it('shows the swap recorded when a check from an earlier visit to the pool answe
   await waitFor(() => {
     expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
+  fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   await waitFor(() => {
     expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledTimes(2);
@@ -1953,6 +2229,41 @@ describe('seed suggestions', () => {
     expect(findImpliedPrice(foreign, instrument('dCBTC'), instrument('deXAU'))).toBeUndefined();
     expect(findSuggestedSeedAmount(foreign, instrument('deXAU', 'other'), 6)).toBe('25');
     expect(findSuggestedSeedAmount(foreign, instrument('deXAU'), 6)).toBeUndefined();
+  });
+});
+
+describe('trader summary figures', () => {
+  it.each([
+    ['4000', '4,000.00'],
+    ['1980456.82', '1,980,456.82'],
+    ['98032.7149', '98,032.71'],
+    ['0.0012345', '0.001235'],
+    ['0', '0.00'],
+  ])('shows %s as %s', (amount, shown) => {
+    expect(formatSummaryAmount(amount, { padWhole: true })).toBe(shown);
+  });
+
+  it.each([
+    [30, '0.30%'],
+    [5, '0.05%'],
+    [100, '1.00%'],
+  ])('shows a fee of %i bps as %s', (bps, shown) => {
+    expect(formatBasisPoints(bps, { padFraction: true })).toBe(shown);
+  });
+
+  it.each([
+    ['0.25', '25%'],
+    ['0.0415335463', '≈ 4.1533%'],
+    ['0.0000009999', '<0.0001%'],
+  ])('shows a pool share of %s as %s', (share, shown) => {
+    expect(formatPoolShare(share)).toBe(shown);
+  });
+
+  it('values a redemption exactly in the quote token, also at a spot price beyond ten decimal places', () => {
+    expect([
+      toQuoteValue({ baseAmount: '0.001', quoteAmount: '99.5' }, '100000.1234567891'),
+      toQuoteValue({ baseAmount: '3', quoteAmount: '0' }, '0.012345678901'),
+    ]).toEqual(['199.5001234567891', '0.037037036703']);
   });
 });
 
