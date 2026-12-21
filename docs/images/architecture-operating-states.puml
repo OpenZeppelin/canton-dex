@@ -8,13 +8,10 @@ hide empty description
 state "Whole venue: the operator's delegation (on ledger)" as venue {
   state "Delegated" as delegated : the operator grants access, settles\nand returns funds through VenueDelegation
   state "Operator revoked" as revoked $OZ_ORANGE_TINT : no delegation: nothing settles\npools, grants and allocations untouched
-  state "Handover" as handover : one dvv transaction moves every pool\nto the new operator; Pool and grants kept
 
   [*] --> delegated : dvv creates VenueDelegation
   delegated --> revoked : dvv: VenueDelegation_Revoke
-  delegated --> handover : dvv: VenueDelegation_Handover
   revoked --> delegated : dvv issues a new delegation
-  handover --> delegated : new operator settles\nthe pending requests
 }
 
 state "Each pool: pause (in the backend)" as pool {

@@ -11,7 +11,7 @@ box "Adopter systems (examples)" $OZ_ORANGE_TINT
 end box
 participant "DEX contracts\n(dvv signs)" as ledger
 database "Venue database" as db
-participant "Observer node\n(optional, hosts dvv)" as observer
+participant "Auditor\n(optional)" as observer
 
 == Onboarding ==
 trader -> backend : application: legal name, country, documents
@@ -47,5 +47,5 @@ note right of ledger
 end note
 
 == Record ==
-ledger -> observer : grants, batches, receipts and reason codes,\nas a dvv stakeholder
+ledger -> observer : grants, batches, receipts and reason codes
 @enduml

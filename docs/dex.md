@@ -10,7 +10,7 @@ and integrates with OpenZeppelin's implementation of that standard in
 | Related document | What it covers |
 |---|---|
 | [Contracts README](../app/contracts/README.md) | What the Daml package provides, how to adopt it, and its security caveats |
-| [Integration guide](../app/contracts/integration-guide.md) | Disclosures per command, settling, cancelling, and replacing the operator |
+| [Integration guide](../app/contracts/integration-guide.md) | Disclosures per command, settling and cancelling |
 | [Architecture](architecture.md) | Components, actors and signing paths, and where custody, compliance and risk management systems connect |
 | [Contract flows](contracts/flows/) | One page per flow, with the choices involved and a diagram |
 | [Invariants](../artifacts/03-invariants.md) | The numbered on-ledger (`INV-n`) and off-ledger (`OFF-n`) properties |
@@ -145,22 +145,10 @@ We considered two alternative designs:
    screening systems.
 
 **Decentralizing a party.** The single-writer decision concentrates execution
-in the venue, so the trust question moves from contracts to parties. Canton
-decentralizes a party along three independent axes:
-
-1. **party governance** - whose signatures can change the party's identity and hosting (re-home the party to their own participant node and act freely);
-2. **validation** - how many independent participant nodes must confirm the party's transactions (the `PartyToParticipant` confirmation threshold; a threshold above 1 defends against a malicious participant node, and such a party can no longer submit Ledger API commands directly - it acts through externally signed submissions or through choices submitted by others);
-3. **authorization** - what the Daml signatory/controller topology requires regardless of hosting.
-
-Three layers carry these axes: **organizations**
-(the legal entities that operate infrastructure and can be held accountable),
-their **participant nodes** (the infrastructure that hosts and confirms), and
-**parties** (the on-ledger identities hosted on those nodes). Guarantees are
-only as strong as the organizations behind the nodes: a party confirmed at
-threshold `f + 1` keeps its guarantees until `f + 1` distinct participant nodes
-collude, so ideally the threshold should be spread across participant nodes of different organizations.
-
-The design assigns each role a deliberate position on each axis
+in the venue, so the trust question moves from contracts to parties: who holds
+a party's signing keys, and what the Daml signatory and controller topology
+lets that party do. The design keeps the venue's authority in a party the
+operator does not control and gives the operator only the choices it needs
 ([trust topology](#decentralization-and-trust-topology)).
 
 **New versus existing components.** The venue adds one organization - the
@@ -168,10 +156,7 @@ venue operator - and one Daml package ([section 4](#4-contracts)): the pool
 contracts, the factory that creates them, the delegation that carries `dvv`'s
 authority to the operator, and the traders' access grants. The LP token needs
 no code of its own: it is an instrument `dvv` issues in a CIP-0112 registry
-it administers. The `dvv` hosting consortium can be assembled from
-the operator and existing covalidation offerings
-([trust topology](#decentralization-and-trust-topology)). Everything else
-already exists. Each traded asset is administered by its issuer's own
+it administers. Everything else already exists. Each traded asset is administered by its issuer's own
 **registry** application (its instrument admin), whose contracts hold the
 asset's holdings, allocations, and settlement factory; the design assumes
 every traded registry implements the CIP-0112 Token Standard V2 interfaces,
@@ -198,9 +183,9 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
 
 - **Decentralized Venue Validation (`dvv`)** - the party that signs all venue
   state (every venue contract except a pool proposal) and is the settlement
-  executor named in every allocation. It is
-  **decentralized**: hosted across several participant nodes, ideally operated by
-  distinct organizations, with a confirmation threshold above 1. It administers the LP-token registry, minting and burning the
+  executor named in every allocation. Its keys are held by the venue's
+  **consortium** - the organizations that govern the venue - separately from
+  the operator, and the consortium signs each transaction `dvv` submits. It administers the LP-token registry, minting and burning the
   pool-share receipt. It holds the pool's reserves, but never
   custody of, nor any unilateral transfer right over, trader funds. To
   intermediate swaps or liquidity operations, or to move reserves or LP-token
@@ -224,62 +209,41 @@ registrars, traders, and LPs are the pre-existing network structure ([Background
   moves their assets into the pool's reserves - holdings owned by `dvv` -
   against LP tokens they redeem with a withdrawal.
 
-No auditor is implemented. An adopter that wants one hosts `dvv` on an
-independent participant node with observation permission: that node receives
-every transaction `dvv` is a stakeholder in, and the contracts give it a
-receipt for each settled request citing the state its batch consumed, the
-skipped requests in each batch result, and a reason code on each cancel.
+No auditor is implemented. The contracts give an adopter that appoints one
+what it needs: a receipt for each settled request citing the state its batch
+consumed, the skipped requests in each batch result, and a reason code on
+each cancel.
 
 ### Decentralization and Trust Topology
 
-Two questions decide each party's security posture: **how it is hosted and
-validated**, and **who submits transactions in its name**. The following table answers both:
+Two questions decide each party's security posture: **who holds its keys**,
+and **who submits transactions in its name**. The following table answers both:
 
-| Party | Hosting and validation | Who submits in its name |
+| Party | Keys held by | Who submits in its name |
 |---|---|---|
-| `dvv` | multi-hosted on several participant nodes, confirmation threshold above 1 | submits the venue's governance actions as externally signed, consortium-approved transactions: accepting or rejecting a pool proposal, changing a pool's fee or registry factories, and creating, handing over or revoking the operator's delegation; for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4](#4-contracts)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
-| `vo` | single-organization backend on its own participant, threshold 1 | submits its own commands: pool proposals, and the delegation exercises for pool access, swaps, deposits, withdrawals and early cancel |
+| `dvv` | the venue's consortium, separately from the operator | submits the venue's governance actions as externally signed, consortium-approved transactions: accepting or rejecting a pool proposal, changing a pool's fee or registry factories, and creating or revoking the operator's delegation; for swaps and liquidity operations its authority is exercised only through delegation choices submitted by `vo` ([section 4](#4-contracts)); its LP-token mint and burn authority and the pool reserve legs are likewise reachable only inside the `Pool` choices it signs, so LP-token supply cannot change and pool funds cannot move outside them |
+| `vo` | the venue operator, whose backend runs on its own participant | submits its own commands: pool proposals, and the delegation exercises for pool access, swaps, deposits, withdrawals and early cancel |
 | Instrument registrars | external organizations, vetted by the listing policy | submit their own registry operations, never venue flows |
 | Trader / LP | their own participant node, or the venue's participant with the signing key in the trader's wallet | sign every request with their own key ([wallet integration](#wallet-integration)) |
 
-The **`dvv` party** is decentralized also because **cross-registry atomicity
-is executor trust**: an executor could settle one registry's batch without
-the other, or settle through the factory directly. Multi-hosting removes
-that key - the delegation choices
-([section 4](#4-contracts)) are the operator's only path to
-the executor authority. Whoever holds the `dvv` party's external signing keys
-is not bound by the pool choices, so "the only path" holds under the
-assumption that the consortium confines those keys to consortium-approved
-configuration changes; the confirmation threshold across the consortium's
-nodes is what enforces it. One hosting candidate is the [covalidation service provider](https://docs.digitalasset.com/covalidation/overview).
-
-**A minimal viable deployment.**
-
-| Organization | Hosts the `dvv` party (confirmation threshold 2 of 3) | For the `vo` party | Other responsibilities |
-|---|---|---|---|
-| Venue operator | yes, confirming | hosts it; sole submitter of venue flows | onboards traders and grants pool access ([D1](#d1-compliance-through-pool-access)); pauses pools; records a reason code on each request it returns |
-| Venue validator A (covalidation offering) | yes, confirming | - | - |
-| Venue validator B (covalidation offering) | yes, confirming | - | - |
-
-The `dvv` confirmation threshold of 2 of 3 means breaking the guarantees it
-checks takes two colluding organizations; revoking the operator's
-delegation is likewise a 2-of-3
-consortium action. Instrument registrars, traders, and
+The **`dvv` party** is kept apart from the operator also because
+**cross-registry atomicity is executor trust**: an executor could settle one
+registry's batch without the other, or settle through the factory directly.
+The operator never holds `dvv`'s keys, so the delegation choices
+([section 4](#4-contracts)) are its only path to the executor authority.
+Whoever holds the `dvv` party's external signing keys is not bound by the
+pool choices, so "the only path" holds under the assumption that the
+consortium confines those keys to consortium-approved configuration changes
+and does not collude with the operator. Instrument registrars, traders, and
 LPs stay outside the venue consortium.
 
-Larger deployments grow along the same lines: more covalidation
-organizations hosting `dvv` and a higher confirmation threshold.
-
-**The reference deployment.** The LocalNet demo runs the whole venue on one
-participant: it hosts both `dvv` and `vo`, with a confirmation threshold of
-1, and its bootstrap script creates the factory, the delegation and the demo
-pools. The backend accepts pool proposals with a `dvv` service identity,
-kept separate from the operator's; the other `dvv` actions - rejecting a
-proposal, updating a pool's configuration, handing over or revoking the
-delegation - are contract choices `dvv` exercises directly. The target for a
-production venue is the topology above: `dvv` spread across the participant
-nodes of several organizations, and each `dvv` transaction signed by that
-consortium.
+**The reference deployment.** In the LocalNet demo the bootstrap script
+creates the factory, the delegation and the demo pools. The backend accepts
+pool proposals with a `dvv` service identity, kept separate from the
+operator's; the other `dvv` actions - rejecting a proposal, updating a pool's
+configuration, revoking the delegation - are contract choices `dvv`
+exercises directly. In a production venue each `dvv` transaction is signed
+by the consortium.
 
 **Pausing.** The operator pauses a pool in its backend, which then quotes
 and prepares no new request for that pool, opens no settlement and returns
@@ -303,7 +267,7 @@ governed by super-validator vote. The residual assumptions per component:
   [section 5.3](#53-threat-model).
 - **Mediator**: sees view metadata, can stall finality.
 - **Counterparty participants**: a malicious participant misbehaves only for
-  parties it hosts; confirmation thresholds above 1 mitigates this risk.
+  parties it hosts.
 - **Super-validator governance**: sets the traffic price and grants or revokes
   the venue's `FeaturedAppRight`; a business dependency, not a custody risk.
 
@@ -566,12 +530,9 @@ Consequences:
   trader, and batch choices have no observers.
 - **The operator sees the whole venue.** It observes the configuration and
   the state, and quotes from them. Settlement also needs contracts only
-  `dvv` sees - the traders' grants and allocations and, after a handover,
-  the `Pool` - so the operator is hosted on one of `dvv`'s participants and
-  reads as `dvv`, or a separate service reads as `dvv` and passes those
-  contracts on as explicit disclosures. A handover does not change who hosts
-  `dvv`: giving the new operator this view, and taking it from the former
-  one, is a separate topology step.
+  `dvv` sees - the traders' grants and allocations - so the operator reads
+  as `dvv`, or a separate service reads as `dvv` and passes those contracts
+  on as explicit disclosures.
 - **Each registry sees its own instrument.** An instrument's admin signs
   every holding and allocation of that instrument, so it sees the pool's
   reserve of it, every request that touches it, with the request's full
@@ -643,7 +604,7 @@ returned request carries only a reason code.
 
 ### D4: Authority and Privilege Transfer
 
-Institutional DeFi requires administrative power to be explicit and accountable: every privileged action traces to a named authority. There is no single admin holding every privilege. Each action sits with the role responsible for it: swap execution, reserve custody, and LP-token minting and burning with `dvv` (driven by `vo` under delegation); the emergency brake is `dvv`'s revocation of the operator's delegation. A permission is bound by direct controllership when its holder is fixed for the life of the contract, as `dvv`'s is. When it must be swappable or revocable, it is a contract `dvv` signs that names the holder: the operator's delegation, which `dvv` hands over to a new operator in one transaction without recreating the `Pool`, and a trader's pool-access grant, which the operator issues and revokes through that delegation.
+Institutional DeFi requires administrative power to be explicit and accountable: every privileged action traces to a named authority. There is no single admin holding every privilege. Each action sits with the role responsible for it: swap execution, reserve custody, and LP-token minting and burning with `dvv` (driven by `vo` under delegation); the emergency brake is `dvv`'s revocation of the operator's delegation. A permission is bound by direct controllership when its holder is fixed for the life of the contract, as `dvv`'s is. When it must be swappable or revocable, it is a contract `dvv` signs that names the holder: the operator's delegation, which `dvv` issues and revokes and which the contracts also let it move to another operator, and a trader's pool-access grant, which the operator issues and revokes through that delegation.
 
 ### Wallet Integration
 
@@ -669,11 +630,12 @@ registries' rules as disclosed contracts, and a withdrawal after
 
 ### Deployment and Bootstrap
 
-1. **Parties.** `dvv` and `vo` are created and hosted as the
+1. **Parties.** `dvv` is created with its keys held by the consortium and
+   `vo` by the operator, as the
    [trust topology](#decentralization-and-trust-topology) describes.
 2. **Packages.** Every participant that hosts a stakeholder vets the venue
-   package, the registries' packages and the CIP-0112 interfaces: `dvv`'s
-   hosts and the operator's node before the venue starts, a trader's node
+   package, the registries' packages and the CIP-0112 interfaces: the nodes
+   of `dvv` and of the operator before the venue starts, a trader's node
    before its first request.
 3. **Registries.** `dvv` sets up the registry that issues the LP tokens; the
    traded instruments' registries already exist.
@@ -685,8 +647,8 @@ registries' rules as disclosed contracts, and a withdrawal after
 
 The [contracts README](../app/contracts/README.md#adopt-it) gives the
 on-ledger steps as Daml Script, and the
-[integration guide](../app/contracts/integration-guide.md#topology) the
-hosting and vetting each party needs.
+[integration guide](../app/contracts/integration-guide.md#topology) what
+each party needs.
 
 ### Smart Contract Upgrade Process
 
@@ -697,10 +659,9 @@ owner, and the listing policy records the version the venue accepts.
 
 **Who can deploy an upgrade.** A new version changes what the contracts
 carrying `dvv`'s authority can do, so the protection sits at the **vetting
-layer**: each of `dvv`'s hosting nodes decides which package versions it
-vets, and a transaction using an upgraded package confirms only once the
-confirmation threshold of those nodes accepts it. Deploying an upgrade is an
-explicit act of the hosting consortium - effectively a multi-sig over code.
+layer**: a transaction using an upgraded package confirms only once the
+nodes of `dvv` have vetted that version. Deploying an upgrade is an explicit
+act of the consortium.
 
 **A compatible release** keeps the package name, increments the version,
 sets `upgrades:` to the deployed DAR and only appends `Optional` fields to
@@ -822,10 +783,10 @@ verification with [daml-verify](https://github.com/OpenZeppelin/daml-verify).
 | Executor partial settlement / `Pool_SettleSwaps` bypass | With allocations committed at two registries, a settlement-executor key settles the trader's input batch without the pool's output batch (taking the input), or exercises a settlement factory directly, skipping the curve and reserve update. | The executor authority is reachable only through `dvv`-signed delegation choices calling `Pool_SettleSwaps`, which settles both registries in one transaction ([trust topology](#decentralization-and-trust-topology)). A compromised backend can delay or reorder, never partially settle. |
 | Compliance evasion | A non-compliant or unverified party attempts to trade, or a settlement is submitted that was never checked. | The backend screens every party and settlement before submission and logs each decision ([D1](#d1-compliance-through-pool-access)). Residual: enforcement is operational, not ledger-enforced; mitigated by the on-ledger cancel reason codes and the auditor. |
 | Failed SCU rollout | A poorly executed upgrade makes a live `Pool` or pending allocation unusable, or a client selects an unintended package version. | Releases preserve the SCU-compatible surface, define `None` semantics, and test v1 state under the v2 workflow; breaking changes use an explicit migration ([SCU process](#smart-contract-upgrade-process)). |
-| Malicious venue package upgrade | An SCU release deploys choices that abuse the `dvv` party's authority (new delegation shapes, an altered curve). | Upgrades bind at the vetting layer: the `dvv` party's hosting nodes vet only third-party-audited venue DARs, and an upgrade takes effect only once their confirmation threshold accepts it ([SCU process](#smart-contract-upgrade-process)). |
+| Malicious venue package upgrade | An SCU release deploys choices that abuse the `dvv` party's authority (new delegation shapes, an altered curve). | Upgrades bind at the vetting layer: the consortium vets only third-party-audited venue DARs for `dvv`, and an upgrade takes effect only once it does ([SCU process](#smart-contract-upgrade-process)). |
 | Venue Operator swap re-ordering / private MEV | The venue operator sees traders' allocations before batching and can order or delay batch-settlement submissions to its own benefit (e.g. sandwiching a large swap). MEV does **not** disappear on Canton - it moves from a public mempool into the venue operator's private view. | The signed `minOut` bounds every fill; an auditor, where the venue deploys one, makes ordering abuse provable after the fact ([trust topology](#decentralization-and-trust-topology)); fee revenue from honest volume is another mitigation - the venue and its validators earn more from running a good business than from extraction. |
 | Malicious or buggy token registry | Settlement executes registry-implemented code for both legs. A hostile registry can fail legs selectively (griefing one side of a pair), inflate supply and drain the pool through the curve, freeze the pool's reserve holdings via its own freeze or seizure capability, or break settlement with a bad upgrade. | Listing is a trust decision gated by an **instrument listing policy**: audited TSv2 code, bounded admin powers, disclosed freeze or seizure capabilities, SCU-conformant upgrades, factory contracts signed by the registry admin, and a visibility check of who signs and observes the registry's holdings, allocations, cancels and settlements and whether any of them publishes what it sees, recorded as a per-instrument privacy statement for traders. The curve cannot defend against supply inflation; the policy is the only mitigation. |
-| Infrastructure censorship or delay | A sequencer or the venue's participant node delays submissions until `settlementDeadline` lapses, stalling the venue and handing traders a free withdraw option (exit if the price moved against them). | The multi-hosted `dvv` party, deadline monitoring with re-quote on lapse, deadlines sized to absorb transient delay; residual risk accepted. |
+| Infrastructure censorship or delay | A sequencer or the venue's participant node delays submissions until `settlementDeadline` lapses, stalling the venue and handing traders a free withdraw option (exit if the price moved against them). | Deadline monitoring with re-quote on lapse, deadlines sized to absorb transient delay; residual risk accepted. |
 
 ### 5.4 Failure Modes and Recovery
 
@@ -846,19 +807,11 @@ through the operator, both to keep the compliance gate in front of every
 settlement and to avoid LP-driven contention on the `Pool`
 ([section 5.5](#55-throughput-and-contention)). Losing the operator therefore
 blocks LP withdrawal: LP reserves are custodial with respect to liveness,
-not value. Recovery is at the party layer rather than through a
-parallel exit path: a lost or misbehaving operator is replaced by a `dvv`
-transaction that leaves the `Pool` and every pending allocation intact and
-replaces the factory and each pool's configuration and state with identical
-successors observed by the new operator, after which pending requests, kept across the
-change, settle under the new operator; the consortium commits to a replacement
-service level because LP exits wait on it. A lost operator thus gets a new delegation from the `dvv`
-party ([authority transfer](#d4-authority-and-privilege-transfer)), and
-the `dvv` party itself is multi-hosted, so its hosting consortium
-can re-home it and resume operation
-([trust topology](#decentralization-and-trust-topology)). The residual case - the
-`dvv` party unrecoverable even by its consortium - strands LP reserves
-and is an accepted risk of the operator-serialized design.
+not value. At the contract level `dvv` can revoke a lost or misbehaving
+operator's delegation and move the venue to another operator
+([authority transfer](#d4-authority-and-privilege-transfer)). The residual
+case - the `dvv` party itself lost - strands LP reserves and is an accepted
+risk of the operator-serialized design.
 
 | Failure | Effect while pending | Recovery path | Funds locked at most |
 |---|---|---|---|
@@ -870,7 +823,7 @@ and is an accepted risk of the operator-serialized design.
 | Trader's node fails to confirm the batch | the whole batch's settle rejected | backend resubmits without that trader's swaps and reports the exclusion in the resubmitted batch ([execution model](#execution-model)); the allocation cannot be cancelled without that node, so the trader withdraws at the deadline, or re-quotes with other funds | `settlementDeadline` |
 | Venue validator out of traffic | venue submissions rejected at the sequencer | traffic top-up and monitoring ([section 6](#6-network-economics-traffic-costs-and-app-rewards)); trader exit unaffected (own validator) | `settlementDeadline` |
 | Synchronizer outage | ledger halted: no one can settle, and no one can withdraw | service resumes; if `settlementDeadline` lapsed during the outage the allocation is withdraw-only | outage duration + `settlementDeadline` |
-| Venue operator or `dvv` party gone permanently | no new settles; LP removal blocked | a lost operator gets a new delegation from the `dvv` party ([authority transfer](#d4-authority-and-privilege-transfer)); a lost `dvv` party is re-homed by its hosting consortium; reserves stranded only if the `dvv` party is unrecoverable | allocations: `settlementDeadline`; reserves: until a successor operates |
+| Venue operator or `dvv` party gone permanently | no new settles; LP removal blocked | the contracts let `dvv` move the venue to another operator ([authority transfer](#d4-authority-and-privilege-transfer)); reserves stranded if the `dvv` party is lost | allocations: `settlementDeadline`; reserves: until an operator settles again |
 
 Each row becomes a Daml Script test in the reference implementation (RI) test suite.
 

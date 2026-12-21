@@ -169,17 +169,6 @@ The sequence is the lifecycle the test suite runs; every block mirrors
          allocationCids = swapAllocations request; reason = Limit; cancelArgs = emptyArgs
    ```
 
-8. The DVV replaces the operator in one transaction and brings a pool it left out under the
-   new operator afterwards.
-
-   ```daml
-   result <- submit dvv $ exerciseCmd delegationCid VenueDelegation_Handover with
-     newOperator; factoryCid
-     pools = [PoolHandover with configCid = pool.configCid; stateCid = pool.stateCid]
-   adopted <- submit dvv $ exerciseCmd result.delegationCid VenueDelegation_AdoptPools with
-     pools = [PoolHandover with configCid = other.configCid; stateCid = other.stateCid]
-   ```
-
 ## Authority and lifecycle
 
 The DVV is the executor of every allocation. The `Pool` settle and cancel choices name the
@@ -196,17 +185,16 @@ is a deployment decision the package cannot enforce (see [Security caveats](#sec
 | A batch that settles at least one request | `PoolState`, once | its successor and one receipt per settled request |
 | A batch in which every request is skipped | nothing | nothing; the result returns the cited state cid |
 | `PoolConfig_Update` | `PoolConfig` | its successor |
-| `VenueDelegation_Handover` | the delegation, the factory and each listed pool's `PoolConfig` and `PoolState` | successors naming the new operator |
-| `VenueDelegation_AdoptPools` | each listed pool's `PoolConfig` and `PoolState` | successors naming the delegation's operator |
 | `VenueDelegation_Revoke` | the delegation | nothing |
 | `VenueDelegation_RevokePoolAccess` | the grant | nothing |
 
 `Pool` is never recreated, so pending allocations, which bind its cid, survive every action
-above. A grant keeps its cid across a handover; the current operator revokes it with the pool's
-current configuration.
+above. The current operator revokes a grant with the pool's current configuration. The
+contracts also let the DVV move the venue to another operator (`VenueDelegation_Handover`,
+`VenueDelegation_AdoptPools`); the reference backend does not support it yet.
 
-The consumer supplies the issuer arguments (`ExtraArgs`) of each registry call, the output
-amount of each swap, the cited configuration and state cids, and the disclosures listed in
+The consumer supplies the issuer arguments (`ExtraArgs`) of each registry call, the cited
+configuration and state cids, and the disclosures listed in
 [`integration-guide.md`](integration-guide.md).
 
 ## Limits
@@ -263,8 +251,9 @@ data-dependencies:
 
 Authority:
 
-- The DVV's external signing keys are not bound by the pool choices; the consortium's confirmation
-  threshold and its commitment to use them only for the listed transactions are the control.
+- The DVV's external signing keys are not bound by the pool choices; the control is that the
+  consortium holding them uses them only for the listed transactions and does not collude with
+  the operator.
 - The ledger enforces neither one pool per `poolId` or instrument pair nor one active delegation
   per venue: two pools with one `poolId` both accept and share the LP instrument and account, so
   shares minted by one redeem against the other's reserves and the other pool's providers can no
@@ -274,7 +263,7 @@ Authority:
   settlement id, not the reason, the deadline or which operator the pool's configuration names:
   it cites no configuration, so any active delegation of the DVV can return any pending request
   with any of the six reasons. The reason is recorded on each cancelled allocation, so the trader
-  and the DVV's hosts can check afterwards whether it was justified.
+  and the DVV can check afterwards whether it was justified.
 - `VenueDelegation_GrantPoolAccess` creates a new grant on every call, and settlement accepts any
   grant naming the pool, the DVV and the trader. The operator's backend, which issues the grants,
   is trusted not to issue two for the same trader and pool; revoking a trader means revoking

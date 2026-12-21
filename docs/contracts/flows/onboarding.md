@@ -19,7 +19,7 @@ Approved traders use its choices to request swaps and to deposit or withdraw liq
 
 Each choice receives a `PoolConfig` and checks that its pool and `dvv` match `PoolAccess`. The three registries' rules, the `Pool` and the `PoolConfig` are disclosed to the trader's submission.
 
-Settlement checks the grant again: every queued request names the grant it was made under, and `Pool_SettleSwaps`, `Pool_SettleDeposits` and `Pool_SettleWithdrawals` settle it only if that grant names the request's trader, this pool and its `dvv`. A grant that does not match skips the request (`AccessMismatch`); an archived grant fails the batch. After an operator handover the same grant, with the same contract id, works for new and pending requests.
+Settlement checks the grant again: every queued request names the grant it was made under, and `Pool_SettleSwaps`, `Pool_SettleDeposits` and `Pool_SettleWithdrawals` settle it only if that grant names the request's trader, this pool and its `dvv`. A grant that does not match skips the request (`AccessMismatch`); an archived grant fails the batch.
 
 Archiving a `PoolAccess` through `VenueDelegation_RevokePoolAccess`, which the current operator exercises with the pool's current configuration, therefore blocks new requests and the settlement of pending ones. Revoking a trader entirely means archiving each of their grants. Funds locked by a blocked request return through the operator's early cancel (`VenueDelegation_CancelRequest`, reason `access`) or, after the deadline, through CIP-0112 `Allocation_Withdraw`, which the trader exercises directly at each token registry without any grant.
 

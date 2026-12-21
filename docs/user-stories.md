@@ -18,23 +18,18 @@ Roles define what a user can do in the app. These backend roles are assigned to 
 ### Canton Parties
 
 - **`dvv`**: the decentralized Canton party, independent of `venueOperator`, that governs the pools, owns their reserves, and administers their LP tokens.
-  It is multi-hosted on several participants with a confirmation threshold above one.
+  Its keys are held by the venue's consortium, separately from the operator.
 - **`venueOperator`**: the venue operator that proposes pools, grants trader
   access, settles requests, and returns rejected funds with permission from `dvv`.
-  One operator serves every pool at a time. `dvv` can replace it on the ledger;
-  every operator check reads the current operator, and the new operator can revoke
-  the existing access grants.
+  One operator serves every pool at a time; the contracts let `dvv` replace it.
 - **`trader`**: the user's party that owns the tokens used to trade and
   authorizes swap requests.
 
-### Hosting
+### Keys and submission
 
-- `dvv` acts only when enough of its hosting participants confirm; no single participant controls it.
 - Venue flows (settlements and early cancels) are submitted by the operator's participant as
   `venueOperator` alone; `dvv`'s authority reaches them through the delegation contract it
-  signed. No participant hosts `dvv` with submission rights for venue flows: the operator's
-  participant hosts `dvv` with confirmation rights at most, and `dvv`'s hosts confirm each
-  flow up to the threshold.
+  signed.
 - Traders keep their keys in their wallets. A trader's party is either a new external party
   the venue registers for the wallet's key, or an existing party the trader links from its own
   wallet.
@@ -287,20 +282,3 @@ skips or reorders requests.
   - **Client:** Changes the pause through the admin API.
   - **Backend:** Refuses new quotes and first preparations. Keeps recording the requests that reach the ledger, but settles none of them and starts no fund return until the pool resumes. Pause lives only in the backend.
   - **DAML:** - (no on-ledger pause flag)
-
-### Authority Management
-
-- **Replace the venue operator.** One operator serves all pools at a time. `dvv` decides
-  the replacement and performs it on the ledger; every on-chain operator check follows the current
-  operator. **(Required parties: `dvv` and the new `venueOperator`)**
-
-  - **Frontend:** -
-  - **Client:** -
-  - **Backend:** -
-  - **DAML:** In one transaction, `dvv` revokes the delegation contract that names the operator,
-    issues one to the successor and replaces the pool factory and each pool's configuration and
-    state with identical successors observed by the new operator; `Pool` is not recreated, so
-    pending allocations stay valid. Active grants keep their contract IDs across the handover.
-    A pool missed by the handover can be brought under the new operator afterwards. `dvv` can
-    also remove an operator without naming a successor; settlement then stops until a new
-    delegation is issued.

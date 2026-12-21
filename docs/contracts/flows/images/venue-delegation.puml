@@ -12,43 +12,11 @@ naming the venue operator; <<#palegreen>>
 and cancel requests through **VenueDelegation_***
 as venueOperator, reading as dvv;
 |dvv\nParty|
-if (Operator change?) then (replace)
-  :Exercise **VenueDelegation_Handover**
-  with the new operator, the factory
-  and every pool's configuration and state;
-  |DEX\nContracts · on-ledger|
-  partition "Atomic handover transaction" {
-    :Archive the delegation and the factory;
-    :Create **VenueDelegation** and **PoolFactory**
-    naming the new operator; <<#palegreen>>
-    while (next listed pool?) is (yes)
-      :Archive its **PoolConfig** and **PoolState**;
-      :Create identical successors
-      observed by the new operator; <<#palegreen>>
-    endwhile (no)
-    :**Pool**, grants and pending allocations untouched;
-  }
-  |dvv\nParty|
-  if (A pool was left out?) then (yes)
-    :Exercise **VenueDelegation_AdoptPools**
-    on the new delegation with the pool's
-    configuration and state;
-    |DEX\nContracts · on-ledger|
-    :Replace them with successors
-    observed by the current operator; <<#palegreen>>
-  else (no)
-  endif
-  |venueOperator\nParty|
-  :New operator resumes the queues
-  in their original order;
-  stop
-else (revoke)
-  |dvv\nParty|
-  :Exercise **VenueDelegation_Revoke**;
-  |DEX\nContracts · on-ledger|
-  :Archive the delegation
-  Pools, states and allocations untouched
-  Nothing settles until a new delegation exists;
-  stop
-endif
+:Exercise **VenueDelegation_Revoke**
+when the operator must stop;
+|DEX\nContracts · on-ledger|
+:Archive the delegation
+Pools, states and allocations untouched
+Nothing settles until a new delegation exists;
+stop
 @enduml

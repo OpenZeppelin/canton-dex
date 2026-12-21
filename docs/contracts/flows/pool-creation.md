@@ -2,7 +2,7 @@
 
 ## `template PoolFactory`
 
-Created by `dvv`, this reusable factory is the app's only entry point for pool creation, and each proposal requires `dvv`'s approval. A handover replaces it with a factory naming the new operator; archiving it blocks acceptance of its pending proposals, which `dvv` can still reject.
+Created by `dvv`, this reusable factory is the app's only entry point for pool creation, and each proposal requires `dvv`'s approval. Archiving it blocks acceptance of its pending proposals, which `dvv` can still reject.
 
 - **Signatory:** `dvv`.
 - **Observer:** `venueOperator`.
@@ -39,8 +39,8 @@ Tests: `test_acceptance_seeds_and_locks_pool`, `test_proposal_checks_settings_an
 Holds the three tokens (instrument and precision), the reserve account owned by `dvv` and `lockedSupply`. The registries' factories live in `PoolConfig`.
 
 - **Signatory:** `dvv`.
-- **Observer:** `venueOperator`, the founding operator; informational after a handover.
-- **Lifecycle:** Never recreated. Remains active across settlements, configuration changes and handovers, so pending allocations, which bind its contract id, stay valid.
+- **Observer:** `venueOperator`, the founding operator.
+- **Lifecycle:** Never recreated. Remains active across settlements and configuration changes, so pending allocations, which bind its contract id, stay valid.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ Each settle choice takes `venueOperator`, `configCid`, `stateCid`, the queue's `
 Stores the swap fee and the three registries' current factories. It carries its own `dvv` and `venueOperator` because signatories and observers must come from a contract's own fields.
 
 - **Signatory:** `dvv`.
-- **Observer:** `venueOperator`, the current operator; replaced at a handover.
+- **Observer:** `venueOperator`, the current operator.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
@@ -68,5 +68,5 @@ Stores the swap fee and the three registries' current factories. It carries its 
 Tracks reserves, LP supply and one backing holding per token. It is born funded from the seed with `lpTokenSupply = lockedSupply`; every batch that settles at least one request replaces it with a funded successor that keeps one holding per reserve, and withdrawals keep the supply at or above `lockedSupply`.
 
 - **Signatory:** `dvv`.
-- **Observer:** `venueOperator`, the current operator, so the backend quotes from its own projection; replaced at a handover.
-- **Lifecycle:** Replaced once per batch that settles something, and at a handover or adoption.
+- **Observer:** `venueOperator`, the current operator, so the backend quotes from its own projection.
+- **Lifecycle:** Replaced once per batch that settles something.

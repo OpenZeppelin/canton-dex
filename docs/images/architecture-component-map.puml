@@ -30,9 +30,8 @@ Boundary(venue, "Venue: canton-dex") {
   Container(contracts, "DEX contracts", "Daml, canton-dex-ri", "Pool, PoolConfig, PoolState, PoolAccess, VenueDelegation, PoolFactory, receipts")
 }
 
-Boundary(consortium, "dvv hosting") {
-  Container_Ext(dvvNodes, "dvv hosting nodes", "Canton participants", "Several organizations, confirmation threshold above 1")
-  System_Ext(observer, "Observer node (optional)", "Hosts dvv with observation permission")
+Boundary(consortium, "Venue authority") {
+  Container_Ext(dvv, "dvv", "Canton party", "Keys held by the consortium, separately from the operator")
 }
 
 Boundary(adopter, "Adopter systems (examples)") {
@@ -55,9 +54,8 @@ Rel(backend, db, "Reads and writes")
 Rel(backend, voNode, "Grants, settles, returns funds; submits signed requests", "Ledger API")
 Rel(voNode, contracts, "VenueDelegation_*, PoolAccess_Request*", $tags="ledger")
 Rel(traderNode, contracts, "PoolAccess_Request*", $tags="ledger")
-Rel(dvvNodes, contracts, "Confirm as dvv", $tags="ledger")
+Rel(dvv, contracts, "Accepts pools, updates configurations, issues the delegation", $tags="ledger")
 Rel(contracts, registries, "Allocate, settle, cancel", "CIP-0112", $tags="ledger")
-Rel(observer, dvvNodes, "Observes dvv", $tags="adopter")
 Rel_U(sync, contracts, "Orders and confirms")
 
 Rel(backend, kyc, "Onboarding review", $tags="adopter")

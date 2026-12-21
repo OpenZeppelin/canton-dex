@@ -4,8 +4,8 @@ project: canton-dex
 mode: extension
 extends: app/contracts/daml (HEAD 1871511 on feat/daml-liquidity plus the uncommitted working tree of 2026-11-18)
 status: draft
-revision: 12
-timestamp: 2026-12-20
+revision: 14
+timestamp: 2026-12-21
 author: igingu
 previous_stage: null
 tags: [canton, daml, cip-0112, amm, liquidity, swap, dvv, pool-access, operator-handover, backend, design-review, sdk-3.7.1, lf-2.4]
@@ -15,7 +15,7 @@ tags: [canton, daml, cip-0112, amm, liquidity, swap, dvv, pool-access, operator-
 
 ## Summary
 
-The app is a venue-operated constant-product DEX on Canton. On ledger it is a template package: one `Pool` per instrument pair signed by a multi-hosted `dvv`, a `PoolConfig` and `PoolState` beside it, a `PoolAccess` grant per trader signed by `dvv`, a `PoolFactory`/`PoolProposal` pair for creation, and receipts. Every asset movement rides CIP-0112 V2 allocations settled inside `Pool` choices reached through a `dvv`-signed delegation the operator controls; `dvv` never signs a batch. Off ledger, a backend owned by the operator onboards traders, quotes, prepares requests, batches settlements in arrival order and returns rejected funds. The organizing principle is that authority over reserves is concentrated in `dvv`'s signature and reachable only through `Pool` choices; every amount the pool pays or mints is either recomputed on ledger from signed terms (liquidity) or computed on ledger from the curve and checked against the signed bound (swap outputs), and reserves are reconciled against the registry holdings before and after each batch; and everything the ledger cannot enforce is stated as an off-chain invariant with a named owner.
+The app is a venue-operated constant-product DEX on Canton. On ledger it is a template package: one `Pool` per instrument pair signed by `dvv`, a `PoolConfig` and `PoolState` beside it, a `PoolAccess` grant per trader signed by `dvv`, a `PoolFactory`/`PoolProposal` pair for creation, and receipts. Every asset movement rides CIP-0112 V2 allocations settled inside `Pool` choices reached through a `dvv`-signed delegation the operator controls; `dvv` never signs a batch. Off ledger, a backend owned by the operator onboards traders, quotes, prepares requests, batches settlements in arrival order and returns rejected funds. The organizing principle is that authority over reserves is concentrated in `dvv`'s signature and reachable only through `Pool` choices; every amount the pool pays or mints is either recomputed on ledger from signed terms (liquidity) or computed on ledger from the curve and checked against the signed bound (swap outputs), and reserves are reconciled against the registry holdings before and after each batch; and everything the ledger cannot enforce is stated as an off-chain invariant with a named owner.
 
 The artifact covers the whole app, not only the liquidity branch. Each on-chain invariant carries a status: **implemented** (enforced by the current code), **target** (required by the design, by a decision recorded here, or by the M1 design review, not yet coded), or **trust assumption** (holds by the consortium's conduct, not by the ledger). Off-chain invariants are numbered `OFF-n` and are the specification for the backend, client and wallet work that follows.
 
@@ -46,14 +46,14 @@ Design sources (no `stage: design` artifact exists): `docs/dex.md`, `docs/user-s
 
 **Category:** Authorization/Privacy — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** Every settlement and every early cancel is submitted by the current venue operator alone. `dvv`'s authority over the consequences (moving reserves, minting or burning LP, replacing `PoolState`, cancelling allocations as executor) comes from a contract `dvv` signed whose choice the operator controls: the delegation (INV-47). The authorizers of a choice are the exercised contract's signatories plus the choice's controllers, so the delegation choice carries `dvv`'s authority into the `Pool` choices it exercises without `dvv` submitting anything. No participant hosts `dvv` with submission rights for venue flows: the operator's participant hosts `dvv` with confirmation permission at most, as one node of the consortium, and every batch is confirmed by `dvv`'s confirmation threshold across its hosts. `dvv` submits only consortium-approved configuration transactions, externally signed (OFF-21). Neither party alone can bring about a settlement: the operator has no authority without an active delegation, and `dvv` never exercises the settle path itself.
+**Statement:** Every settlement and every early cancel is submitted by the current venue operator alone. `dvv`'s authority over the consequences (moving reserves, minting or burning LP, replacing `PoolState`, cancelling allocations as executor) comes from a contract `dvv` signed whose choice the operator controls: the delegation (INV-47). The authorizers of a choice are the exercised contract's signatories plus the choice's controllers, so the delegation choice carries `dvv`'s authority into the `Pool` choices it exercises without `dvv` submitting anything. The operator cannot submit as `dvv`. `dvv` submits only consortium-approved configuration transactions, externally signed (OFF-21). Neither party alone can bring about a settlement: the operator has no authority without an active delegation, and `dvv` never exercises the settle path itself.
 
 **Enforcement mechanism:**
 - Ledger model: `signatory dvv` on the delegation and on `Pool`; `controller venueOperator` on the delegation choices. The inner `Pool` choices name the operator as a choice-argument controller beside `dvv` (`controller dvv, venueOperator` with `venueOperator` supplied by the delegation from its own field), so the inner body is reachable only where `dvv`'s authority is present.
-- Topology: `dvv` has no submission permission on the operator's participant; verified at deployment (OFF-24).
+- Deployment: the operator cannot submit as `dvv`; verified at deployment (OFF-24).
 - Test: the operator alone (`submit venueOperator`) settles a batch through the delegation; `dvv` alone cannot exercise a delegation choice; a party that is not the current operator cannot; after revocation (INV-47) the old operator's submission fails; a direct exercise of a `Pool` settle choice without the delegation fails. `test_settle_requires_delegation`, `test_revoke_stops_settlement_until_new_delegation`.
 
-**Violation scenario:** the operator's participant holds submission rights for `dvv`, so the backend can submit any command as `dvv` (registry commands against the pool account, LP mints) and the other hosts confirm it as a valid transaction; or the settle choices keep `dvv` as a submitting co-controller, so every batch needs a multi-party submission that only a node hosting both can make, which is the same topology.
+**Violation scenario:** the operator can submit as `dvv`, so the backend can submit any command as `dvv` (registry commands against the pool account, LP mints); or the settle choices keep `dvv` as a submitting co-controller, so every batch needs a submission as both parties, which gives the operator the same power.
 
 **Severity:** Critical
 
@@ -61,7 +61,7 @@ Design sources (no `stage: design` artifact exists): `docs/dex.md`, `docs/user-s
 
 **Category:** Authorization/Privacy — **Status:** implemented on ledger; **trust assumption** for direct registry use
 
-**Statement:** The pool account (`owner = Some dvv`), the LP mint account and the LP burn account are allocated only inside `Pool_Settle*` with `actors = [dvv]`. Outside the pool, `dvv` never submits registry commands against the pool account or the LP instrument. The dev confirmed the second half as a trust assumption: `dvv` is multi-hosted, so direct registry use would need the consortium to collude. Whoever holds `dvv`'s external signing keys is not bound by the pool choices; the control is the confirmation threshold across the consortium's nodes, so "partial settlement across registries is structurally impossible" holds only under that assumption (review L-07).
+**Statement:** The pool account (`owner = Some dvv`), the LP mint account and the LP burn account are allocated only inside `Pool_Settle*` with `actors = [dvv]`. Outside the pool, `dvv` never submits registry commands against the pool account or the LP instrument. The dev confirmed the second half as a trust assumption: the consortium holds `dvv`'s keys, so direct registry use would need the consortium to collude. Whoever holds `dvv`'s external signing keys is not bound by the pool choices; the control is the consortium's conduct, so "partial settlement across registries is structurally impossible" holds only under that assumption (review L-07).
 
 **Enforcement mechanism:**
 - Ledger model: the pool, mint and burn allocations run under the settle choice's authorizer set; `Pool.ensure` pins `lpToken.instrument.admin == dvv` and `account.owner == Some dvv`.
@@ -118,7 +118,7 @@ Design sources (no `stage: design` artifact exists): `docs/dex.md`, `docs/user-s
 
 **Category:** Authorization/Privacy — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** `PoolState`'s only observer is the current venue operator, so the backend quotes and runs its pre-flight from its own projection without hosting `dvv` (decision 2026-11-19; the observer is replaced at handover, INV-51). No trader is an observer and no trader-controlled choice fetches it, so no venue contract or choice exposes reserves to a trader; a trader's request divulges only `Pool` and `PoolConfig` (instruments, account, fee). That is the whole guarantee. Reserves are not secret: the operator's API serves each pool's reserves to every signed-in account (OFF-4), a trader can request the current state as a disclosed contract and verify it (INV-61), and for an instrument whose registry publishes its own stakeholder data, reserves and legs may be readable by third parties, which is a property of that registry stated per instrument by the listing policy (OFF-20). There is no way for a trader to observe `PoolConfig` from their ACS: observers are template fields, so "direct" observation would mean an observer list on `PoolConfig` or copying the values into every `PoolAccess`; both broadcast every fee change to every trader and are rejected. Disclosure stays the model (OFF-5).
+**Statement:** `PoolState`'s only observer is the current venue operator, so the backend quotes and runs its pre-flight from its own projection without reading as `dvv` (decision 2026-11-19; the observer is replaced at handover, INV-51). No trader is an observer and no trader-controlled choice fetches it, so no venue contract or choice exposes reserves to a trader; a trader's request divulges only `Pool` and `PoolConfig` (instruments, account, fee). That is the whole guarantee. Reserves are not secret: the operator's API serves each pool's reserves to every signed-in account (OFF-4), a trader can request the current state as a disclosed contract and verify it (INV-61), and for an instrument whose registry publishes its own stakeholder data, reserves and legs may be readable by third parties, which is a property of that registry stated per instrument by the listing policy (OFF-20). There is no way for a trader to observe `PoolConfig` from their ACS: observers are template fields, so "direct" observation would mean an observer list on `PoolConfig` or copying the values into every `PoolAccess`; both broadcast every fee change to every trader and are rejected. Disclosure stays the model (OFF-5).
 
 **Enforcement mechanism:**
 - Privacy scope: `PoolState` stakeholders = {dvv, current operator}; `PoolAccess_Request*` informees = {dvv, trader}.
@@ -200,7 +200,7 @@ Design sources (no `stage: design` artifact exists): `docs/dex.md`, `docs/user-s
 
 **Category:** Authorization/Privacy — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** Allocations bind the executor `dvv`, the pool cid and the encoded terms, never the operator. A request created before a handover is settleable after it by the new operator, provided its trader holds a grant (INV-50); otherwise it is cancelled with reason `access` (INV-58) or expires (INV-32). The venue keeps pending requests across a handover (decision 2026-11-19): intake pauses, the new operator settles the queues in their original order. Reserves and LP supply are unaffected by the handover itself.
+**Statement:** Allocations bind the executor `dvv`, the pool cid and the encoded terms, never the operator. A request created before a handover is settleable after it by the new operator, provided its trader holds a grant (INV-50); otherwise it is cancelled with reason `access` (INV-58) or expires (INV-32). Reserves and LP supply are unaffected by the handover itself.
 
 **Enforcement mechanism:**
 - Test: `test_handover_moves_listed_pools_and_keeps_grants` (a request made before the handover settles under the new operator, which can then revoke the grant).
@@ -271,7 +271,7 @@ Design sources (no `stage: design` artifact exists): `docs/dex.md`, `docs/user-s
 **Statement:** Removal runs only through the current operator, so LP reserves are custodial with respect to liveness, not value: no party can take them, but an absent or refusing operator blocks withdrawals (review L-07, M-04). The bound on that dependency is `dvv`'s ability to replace the operator (INV-47): until the replacement commits, removals wait, and after it the pending withdrawal requests settle under the new operator if their traders' grants are active (INV-49, INV-50). An unrecoverable `dvv` strands LP reserves; that is the accepted residual risk of the design.
 
 **Enforcement mechanism:**
-- Consumer obligation: the consortium acts within its stated SLA (OFF-22).
+- Backend: replacing the operator is not supported yet; the remedy exists on ledger only.
 - Test: `test_handover_moves_listed_pools_and_keeps_grants` (a request pending at the handover settles under the new operator).
 
 **Violation scenario:** an operator stops settling withdrawals; providers cannot exit until the consortium replaces it.
@@ -938,7 +938,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Category:** Composability/Upgrade — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** A node hosting `dvv` with observation permission can re-derive every batch: the terms from the allocation ids and metadata, the outcome from receipts, the state transition from consecutive `PoolState`s and the receipts' consumed state cid (INV-61), the backing from the holdings, the order from the ledger order of the allocations (OFF-11), and every exclusion from the choice result's skip list, a cancel's reason code or the batch's `meta`. No off-ledger feed is required to detect a batch that violates arrival order, the curve, or a signed minimum. The venue provides these means and nothing more: the auditor party, its tooling and its observability are an adopter's addition and are not implemented here (OFF-28).
+**Statement:** An auditor reading `dvv`'s contracts can re-derive every batch: the terms from the allocation ids and metadata, the outcome from receipts, the state transition from consecutive `PoolState`s and the receipts' consumed state cid (INV-61), the backing from the holdings, the order from the ledger order of the allocations (OFF-11), and every exclusion from the choice result's skip list, a cancel's reason code or the batch's `meta`. No off-ledger feed is required to detect a batch that violates arrival order, the curve, or a signed minimum. The venue provides these means and nothing more: the auditor party, its tooling and its observability are an adopter's addition and are not implemented here (OFF-28).
 
 **Enforcement mechanism:**
 - Privacy scope: `dvv` is a stakeholder of every venue contract and an executor-observer of every allocation.
@@ -1033,9 +1033,6 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 ### OFF-21: dvv actions are consortium-approved, externally signed, never automated by the operator
 **Owner:** `dvv` consortium. Pool acceptance, fee updates, factory rotation (INV-45) and the delegation's issuance and revocation (INV-47) are prepared as externally signed transactions and approved by the consortium's process; the operator backend holds no `dvv` signing authority and submits only the delegation choices (INV-2). Protects INV-1, INV-3, INV-47. **Test:** operator credentials cannot produce a `dvv` signature.
 
-### OFF-22: Operator replacement follows a drained, atomic procedure
-**Owner:** `dvv` consortium and backend. Replacement: pause intake (OFF-23); keep every pending request (INV-49); `dvv` revokes the delegation, issues the successor's and replaces each pool's configuration and state with identical successors observed by the new operator (INV-47, INV-51); the new operator receives the existing grant cids and any required disclosures (INV-50) and resumes the queues in their original order; the backend re-keys its party configuration; the old operator's credentials are revoked. `Pool` is not recreated and reserves are untouched. The consortium commits to a replacement SLA, since LP exits wait on it (INV-63). **Test:** LocalNet rehearsal of the procedure with a pending request on each path.
-
 ### OFF-23: Pause is a backend function that stops intake and settlement
 **Owner:** backend. A paused pool accepts no new requests, and the backend submits no new settlement and starts no fund return for it; in-flight batches finish; a trader's own withdrawal after the deadline is unaffected (INV-32); the pause status is served with the pool list. Pause exists only in the backend (decision 2026-11-19): there is no on-ledger pause flag, so the ledger does not block a settle submitted while paused; the control is that the backend is the only submitter of venue flows (INV-2, OFF-12). **Test:** a paused pool rejects new requests; no `paused` field exists on any template.
 
@@ -1047,8 +1044,8 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 
 ## Operations and security
 
-### OFF-24: Key custody matches the party topology
-**Owner:** all organizations. Operator party keys live on the operator's participant only; `dvv` is hosted across the consortium's nodes above threshold one with no single node able to confirm alone, and with submission permission on no participant a venue backend controls: the operator's node hosts `dvv` with confirmation permission at most (INV-2); trader keys stay in wallets (OFF-3); an auditor node, if any, has observation permission only. Protects INV-1, INV-2, INV-3. **Test:** topology inspection at deployment; threshold verified on `PartyToParticipant`.
+### OFF-24: Key custody keeps dvv apart from the operator
+**Owner:** all organizations. Operator party keys live on the operator's participant only; `dvv`'s keys are held by the consortium, and no venue backend can submit as `dvv` (INV-2); trader keys stay in wallets (OFF-3). Protects INV-1, INV-2, INV-3. **Test:** a deployment check that the operator's credentials cannot act as `dvv`.
 
 ### OFF-25: Ledger ingestion is idempotent and the backend's view is at most one batch behind
 **Owner:** backend. ACS and transaction ingestion is idempotent and resumable from offsets; reserves served to clients come from the latest `PoolState` the backend witnessed; a backend that falls behind pauses quoting rather than serving stale reserves. Complements OFF-4, OFF-12, OFF-30. **Test:** replay from an earlier offset yields the same tables.
@@ -1057,10 +1054,10 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 **Owner:** backend operations. Validator top-up is configured, balance is monitored, intake is paused when the balance cannot cover a batch. **Test:** alerting on balance thresholds.
 
 ### OFF-27: Packages are vetted by the consortium and upgrades follow the SCU process
-**Owner:** `dvv` consortium and release engineering. Every `dvv` host vets only audited venue DARs; releases keep the `upgrades:` lineage and pass `dpm upgrade-check`; rollouts define the meaning of each new `Optional` field for existing pools, drain pending allocations where needed, and move clients to by-package-name identifiers. Protects INV-46. **Test:** CI gate; LocalNet rollout rehearsal.
+**Owner:** `dvv` consortium and release engineering. The consortium vets only audited venue DARs for `dvv`; releases keep the `upgrades:` lineage and pass `dpm upgrade-check`; rollouts define the meaning of each new `Optional` field for existing pools, drain pending allocations where needed, and move clients to by-package-name identifiers. Protects INV-46. **Test:** CI gate; LocalNet rollout rehearsal.
 
 ### OFF-28: An auditor is an adopter's addition; the venue provides the means, not the auditor
-**Owner:** adopter. The venue ships no auditor. It provides the means for one to exist: observation-mode hosting of `dvv` (OFF-24), documented metadata keys and reason codes, receipts naming the consumed state (INV-61), choice results listing skipped requests (INV-64) and batch `meta` for no-confirmation exclusions (INV-56). An adopter that appoints an auditor builds its own observability on those means: replaying each batch's curve and recomputing each swap's output (INV-53), checking fills against signed minima, checking arrival order against the ledger order of allocations (OFF-11), and comparing LP holdings with `lpTokenSupply` (INV-33). The venue assumes such an auditor detects and escalates and cannot block. **Test:** none in this app beyond INV-60's reconstruction script, which shows the means exist.
+**Owner:** adopter. The venue ships no auditor. It provides the means for one to exist: documented metadata keys and reason codes, receipts naming the consumed state (INV-61), choice results listing skipped requests (INV-64) and batch `meta` for no-confirmation exclusions (INV-56). An adopter that appoints an auditor builds its own observability on those means: replaying each batch's curve and recomputing each swap's output (INV-53), checking fills against signed minima, checking arrival order against the ledger order of allocations (OFF-11), and comparing LP holdings with `lpTokenSupply` (INV-33). The venue assumes such an auditor detects and escalates and cannot block. **Test:** none in this app beyond INV-60's reconstruction script, which shows the means exist.
 
 ### OFF-29: Activity and history show settled only with a receipt
 **Owner:** backend and frontend. A request is shown as settled only when its receipt exists; as skipped only when a choice result lists it; as cancelled only when the cancel committed; as expired only after the deadline passed on ledger time; expected versus actual amounts come from the receipt's outcome. Complements INV-25, INV-60, INV-64. **Test:** UI status derived purely from ledger records.
@@ -1083,7 +1080,6 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 | Request to provide / withdraw liquidity; Watch the position | OFF-5, OFF-7, OFF-8, OFF-10, OFF-4, OFF-30, OFF-32, OFF-37 | INV-34 to INV-39, INV-61, INV-63 |
 | Check activity and history; Venue activity | OFF-10, OFF-29 | INV-25, INV-60 |
 | Pause and resume a pool | OFF-23 | none, by decision (no on-ledger pause) |
-| Replace the venue operator | OFF-22, OFF-21 | INV-47 to INV-51, INV-63 |
 | (not a story) packages, vetting, an adopter's auditor | OFF-27, OFF-28 | INV-46, INV-60 |
 
 ## Out of Scope
@@ -1099,6 +1095,7 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 
 ## Revision Log
 
+- **r14 (2026-12-21):** `dvv`'s hosting is no longer described: the entries say only that the consortium holds its keys, separately from the operator. OFF-22 is removed, because the backend has no operator-replacement procedure; the handover invariants stay, since the contracts implement them.
 - **r13 (2026-12-20):** the document states properties, not code: the lists of functions and error constants, the authorizer table and the result-type listing are gone, as are the extension-mode notes, the function-level coverage matrix, the dev notes and the step-back record. OFF-15 and OFF-33 are removed: nothing in the contracts or the backend implements them.
 - **r12 (2026-12-20):** accuracy pass against the code; INV-62 and OFF-31 retired.
 - Revisions r1 to r11 (2026-11-19 to 2026-12-16) are in the git history of this file.

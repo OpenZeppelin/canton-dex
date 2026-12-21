@@ -15,11 +15,9 @@ shaped this way; the [threat model](threat-model.md) covers what can go wrong.
   grants pool access, settles batches and returns funds through the
   operator's delegation, and it submits the requests that traders on the
   venue's node have signed.
-- **`dvv` hosting.** `dvv` signs every pool, every grant and every receipt.
-  In production it is hosted on the participant nodes of several
-  organizations with a confirmation threshold above 1, and its transactions
-  are approved by that consortium. A node that hosts `dvv` with observation
-  permission sees every venue decision.
+- **Venue authority.** `dvv` signs every pool, every grant and every
+  receipt. Its keys are held by the venue's consortium, separately from the
+  operator, and the consortium approves its transactions.
 - **Trader organization.** The trader's wallet or custodian, and, for a
   party the trader hosts itself, its own participant node.
 - **Canton Network.** CIP-0112 token registries hold every holding and
@@ -34,7 +32,7 @@ shaped this way; the [threat model](threat-model.md) covers what can go wrong.
 |---|---|---|---|---|
 | Trader or liquidity provider | `TRADER` | its own | apply for access; request swaps, deposits and withdrawals; withdraw locked funds after the deadline | settle; see another trader's requests |
 | Venue operator | `OPERATOR` | `vo` | review applications; grant and revoke pool access; propose pools with a seed; settle; return a request's funds; pause a pool | move funds outside a trader's signed terms; create a pool; change a pool's fee |
-| Venue authority | `DVV` | `dvv` | accept or reject pool proposals; change a pool's fee and factories; issue, hand over and revoke the operator's delegation | settle or return a request without the operator |
+| Venue authority | `DVV` | `dvv` | accept or reject pool proposals; change a pool's fee and factories; issue and revoke the operator's delegation | settle or return a request without the operator |
 | Token registry | - | each instrument's admin | operate its own instrument | change venue contracts |
 
 Each account signs in through the venue's identity provider and has one
@@ -68,7 +66,6 @@ backend refuses to submit a venue flow if that identity can also act as
 | Onboarding | The trader applies; the operator approves pools or rejects; the trader registers or links a party; the backend grants access per approved pool | [onboarding](contracts/flows/onboarding.md) |
 | Pool listing | The operator proposes a pool and locks its seed; `dvv` accepts within the review window, which creates the funded pool | [pool creation](contracts/flows/pool-creation.md) |
 | Swap, deposit, withdrawal | The trader signs a request on its grant, which locks its funds; the backend settles requests in batches, in arrival order, after a dry run on the current pool state; a request that cannot settle is retried or its funds are returned with a reason code | [swap](contracts/flows/pool-swap.md), [deposit](contracts/flows/pool-provide-liquidity.md), [withdrawal](contracts/flows/pool-withdraw-liquidity.md) |
-| Operator change | `dvv` hands the delegation to a new operator in one transaction, or revokes it | [venue delegation](contracts/flows/venue-delegation.md) |
 
 The [life of a request](contracts/images/request-lifecycle.svg) shows the
 three steps every request takes: quote, request and settlement.
@@ -89,8 +86,8 @@ settlement.
 | **Self-custody.** The key stays in the trader's wallet and the venue hosts the party | Party registration at onboarding; signing a prepared request | The client decodes each prepared transaction and checks it against the terms the trader reviewed before the wallet signs |
 | **Institutional custodian or own validator.** The party lives on the institution's node and the custodian's MPC or HSM signs | Linking an existing party at onboarding: the backend checks its hosting and the packages its hosts vet, and the trader proves control with a transaction from its wallet | A request is an ordinary command on the trader's own node; withdrawing after the deadline needs no venue infrastructure |
 | **Policy-based approval.** A custodian's policy engine approves each request | Between the prepared request and the signature | Every request fixes the amount given, the minimum received and the deadline, so an approval is bounded; the checks of a prepared request (`app/shared/src/prepared-request.ts`) can be reused by a policy engine |
-| **Venue keys.** `dvv` held by a consortium, separate from the operator | `dvv`'s hosting topology and confirmation threshold | The operator's identity cannot act as `dvv`; the operator reaches `dvv`'s authority only through the delegation |
-| **Independent reserve check.** Each reserve is one `dvv` holding | A node hosting `dvv` with observation permission | The pool checks, at the start and end of every batch, that each reserve equals the holding it records |
+| **Venue keys.** `dvv` held by a consortium, separate from the operator | Who holds `dvv`'s keys | The operator's identity cannot act as `dvv`; the operator reaches `dvv`'s authority only through the delegation |
+| **Independent reserve check.** Each reserve is one `dvv` holding | An auditor reading the pool's state and receipts | The pool checks, at the start and end of every batch, that each reserve equals the holding it records |
 
 Two properties matter to a custody review:
 
@@ -99,8 +96,8 @@ Two properties matter to a custody review:
   them at the registries. A trader whose party the venue hosts submits that
   withdrawal through the venue's node.
 - **Liquidity needs an operator to leave, not to be safe.** A withdrawal is
-  settled by the operator; a lost operator is replaced by a `dvv` handover,
-  and the reserves move only inside pool choices meanwhile.
+  settled by the operator; the contracts let `dvv` move the venue to another
+  operator, and the reserves move only inside pool choices meanwhile.
 
 A registry's own freeze or seizure power is outside the venue: a frozen
 reserve holding stops every settlement of its pool until the registry lifts
@@ -141,7 +138,6 @@ something is wrong?*
 | Return a request | Operator | One request | Funds returned with a reason code |
 | Change the fee or the factories | `dvv` | One pool | Applies from the next batch, pending requests included |
 | Revoke the delegation | `dvv` | Whole venue | Nothing settles until a new delegation exists |
-| Hand over the delegation | `dvv` | Whole venue | Every pool moves to the new operator; pending requests settle under it |
 
 **Pre-trade limits.** An adopter's risk engine connects at the same point as
 screening: the dry run before each settlement attempt. Size per party or per
@@ -171,19 +167,18 @@ or a SIEM consumes these signals.
 |---|---|---|
 | Suspicious activity in one pool | Pause the pool | Investigate and resume; held requests settle, or their traders withdraw at the deadline |
 | A trader becomes ineligible | Revoke the trader's grants | Pending requests are returned with `access` |
-| Operator compromised or unresponsive | `dvv` revokes the delegation | Hand over to a new operator; traders withdraw at the deadline meanwhile |
+| Operator compromised or unresponsive | `dvv` revokes the delegation | Traders withdraw at the deadline; the contracts let `dvv` move the venue to another operator |
 | A registry freezes reserves or misbehaves | Pause the pools that list the instrument | Apply the listing policy |
 
 ## 8. From the reference deployment to production
 
-The LocalNet stack runs the whole venue on one participant. A production
+The LocalNet stack runs the whole venue locally. A production
 venue keeps the same code and changes how it is deployed:
 
 | Concern | Reference deployment | Production target |
 |---|---|---|
-| `dvv` hosting | one participant, which also hosts `vo`, threshold 1 | several organizations' participants, threshold above 1 |
 | `dvv` transactions | accepted through a `dvv` service identity; the other `dvv` choices exercised directly | approved and signed by the consortium |
 | Onboarding | manual review of simulated documents | the adopter's KYC/KYB provider behind the review |
 | Instruments | demo tokens issued by `dvv` in OpenZeppelin's CIP-0112 registry, with a faucet | instruments of external registries admitted by the listing policy |
-| Observer node | none | a node hosting `dvv` with observation permission, for an auditor if the adopter appoints one |
+| Auditor | none | one reading the receipts and batch results, if the adopter appoints one |
 | Screening, risk limits, monitoring | none | the adopter's systems, connected as in sections 6 and 7 |
