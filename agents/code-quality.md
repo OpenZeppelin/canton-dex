@@ -40,6 +40,11 @@ Use these words for these things in identifiers, comments and docs.
 | redemption | What an LP amount redeems to at the current reserves: one payout per pool token, each rounded down to its token's precision. | withdrawal quote, withdrawal request |
 | tolerance | How far below its estimate a payout may settle, in basis points. The trader chooses it. | slippage |
 | position | What a trader's LP tokens of one pool stand for: the LP amount, the share of the pool and what it redeems to today. | stake, LP balance |
+| pool proposal | The operator's request to create a pool: the pair, the seed and the fee, published as a `PoolProposal` that the DVV accepts or rejects. It is `UNPUBLISHED` until Canton confirms it, or `REFUSED` when Canton refused its funding or publication. | pool request |
+| seed | The two amounts that open a proposed pool and set its opening price. The operator locks them in two allocations before publishing the proposal; an accepted pool keeps them for good and mints no LP for them. | initial deposit, seed funds |
+| review window | How long the DVV can accept a pool proposal: a day from the operator's review, unless the registry's maximum TTL is shorter, less the signing window and the ledger time tolerance. | acceptance window |
+| seed recovery | The operator's withdrawal of one seed allocation after the seed deadline, when the pool was not created. | refund |
+| proposal withdrawal | The operator's `PoolProposal_Withdraw` of an expired pool proposal, which frees its pair. It is not a withdrawal request. | retraction |
 
 - Use one word per concept. Add a term to this table before you introduce a new one.
 - A name that belongs to one wallet kind or one party path says which: `SnapWallet`, `connectCip103`, `confirmPartyChallenge`.

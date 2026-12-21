@@ -27,6 +27,7 @@ export interface PoolSummary {
   name: string;
   baseSymbol: string;
   quoteSymbol: string;
+  /** The registry admin that issues each token: with the symbol, the token's instrument. */
   baseAdmin: string;
   quoteAdmin: string;
   /** The fractional digits an amount of each token may carry. */

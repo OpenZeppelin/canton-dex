@@ -27,7 +27,7 @@ import {
   formatFee,
   formatReserve,
   formatShortId,
-  formatTolerance,
+  formatBasisPoints,
   getBalance,
   getBalanceError,
   type PoolBalances,
@@ -389,7 +389,7 @@ export function SwapTicket({
             ['You receive about', `${amounts.amountOut} ${tokens.tokenOut.symbol}`],
             ['At least', `${amounts.minOut} ${tokens.tokenOut.symbol}`],
             ['Fee', formatFee(amounts.feeAmount, tokens.tokenIn.symbol, snapshot.feeBps)],
-            ['Tolerance', formatTolerance(reviewed.toleranceBps)],
+            ['Tolerance', formatBasisPoints(reviewed.toleranceBps)],
             ['Authorize by', <LocalTime key="authorize-by" time={authorizeByMs} />],
             ['Settlement deadline', <LocalTime key="deadline" time={settlementDeadlineMs} />],
             [

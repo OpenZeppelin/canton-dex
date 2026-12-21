@@ -1,5 +1,5 @@
 import { Button } from '@openzeppelin/ui-components';
-import { formatTolerance, TOLERANCE_PRESETS_BPS } from './helpers';
+import { formatBasisPoints, TOLERANCE_PRESETS_BPS } from './helpers';
 
 /** The tolerance presets a trader picks from, with the chosen one pressed. Picking the chosen one again changes nothing. */
 export function TolerancePicker({
@@ -27,7 +27,7 @@ export function TolerancePicker({
               if (preset !== toleranceBps) onChange(preset);
             }}
           >
-            {formatTolerance(preset)}
+            {formatBasisPoints(preset)}
           </Button>
         ))}
       </div>

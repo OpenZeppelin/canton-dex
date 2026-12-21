@@ -1,31 +1,66 @@
 import type {
   DexClient,
+  PoolSummary,
   PoolProposal,
   PoolProposalDecision,
   PoolProposalOptions,
   PoolProposalReview,
   PoolProposalTerms,
-  PoolSeed,
+  SeedState,
   SeedRecovery,
 } from '@canton-dex/client';
 import {
   calculateLiquidityRatio,
   DAML_DECIMAL_PLACES,
   getPoolProposalError,
+  isPositiveDecimal,
   isSameAmount,
   unitsToDecimal,
 } from '@canton-dex/shared';
-import { Button, Card, Input, LoadingButton } from '@openzeppelin/ui-components';
+import {
+  Button,
+  Card,
+  Input,
+  LoadingButton,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@openzeppelin/ui-components';
 import { useEffect, useState, type SubmitEvent } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { LocalTime } from '../../app/LocalTime';
 import { DefinitionList } from './DefinitionList';
-import { formatTolerance } from './helpers';
+import {
+  findImpliedPrice,
+  findSuggestedSeedAmount,
+  formatTimeLeft,
+  SECOND_MS,
+  formatBasisPoints,
+  toImpliedQuoteAmount,
+} from './helpers';
 import { useTimeReached } from './useTimeReached';
 
 type Admin = DexClient['admin'];
 
-const seedLock = 'If the DVV accepts, both amounts stay locked permanently. The provider receives no LP tokens.';
+const seedLockNotice = 'If the DVV accepts, both amounts stay locked permanently. The provider receives no LP tokens.';
+const sides = ['Base', 'Quote'] as const;
+type Side = (typeof sides)[number];
+/** What the operator closes after the deadline: one token of the seed, or the expired proposal. */
+type ClosingStep = { kind: 'seed-recovery'; side: SeedRecovery['side'] } | { kind: 'proposal-withdrawal' };
+type SeedChoice = Record<Side, { id: string; amount: string }>;
+
+/** What each proposal status means to the operator. */
+const proposalStatusLabels: Record<PoolProposal['status'], string> = {
+  UNPUBLISHED: 'Not published yet',
+  REFUSED: 'Refused by Canton',
+  PENDING: 'Awaiting the DVV',
+  CREATED: 'Pool created',
+  REJECTED: 'Rejected by the DVV',
+  WITHDRAWN: 'Withdrawn',
+  EXPIRED: 'Expired',
+};
 const proposalLoadError = 'Could not load pool proposals';
 const reviewClosed = 'The review window has closed.';
 
@@ -37,31 +72,103 @@ function ProposalTerms({ terms, provider }: { terms: PoolProposalTerms; provider
   return (
     <DefinitionList
       rows={[
-        ['Base', `${base.amount} ${base.id}`],
+        ['Base seed', `${base.amount} ${base.id}`],
         ['Base admin', base.admin],
-        ['Quote', `${quote.amount} ${quote.id}`],
+        ['Quote seed', `${quote.amount} ${quote.id}`],
         ['Quote admin', quote.admin],
-        ['Price (rounded down)', `${shownPrice} ${quote.id} per ${base.id}`],
-        ['Fee', `${String(feeBps)} bps (${formatTolerance(feeBps)})`],
-        [otherProvider ? 'Operator' : 'Operator (provider)', operator],
-        ...(otherProvider ? [['Provider', provider] as const] : []),
-        ['Settlement deadline', <LocalTime time={settlementDeadline} />],
+        ['Opening price (rounded down)', `${shownPrice} ${quote.id} per ${base.id}`],
+        ['Swap fee', `${String(feeBps)} bps (${formatBasisPoints(feeBps)} of each swap)`],
+        [otherProvider ? 'Operator' : 'Operator (seed provider)', operator],
+        ...(otherProvider ? [['Seed provider', provider] as const] : []),
+        ['Seed deadline', <LocalTime time={settlementDeadline} />],
       ]}
     />
   );
 }
 
+/**
+ * Suggests a seed for the chosen tokens from the venue's pools: a base amount, and the quote amount at the price both
+ * tokens have against a token they share.
+ */
+function SeedSuggestion({
+  pools,
+  side,
+  seed,
+  tokens,
+  onUse,
+}: {
+  pools: readonly PoolSummary[];
+  side: Side;
+  seed: SeedChoice;
+  tokens: PoolProposalOptions['tokens'];
+  onUse: (amount: string) => void;
+}) {
+  const { Base: base, Quote: quote } = seed;
+  const baseToken = tokens.find(({ id }) => id === base.id);
+  const quoteToken = tokens.find(({ id }) => id === quote.id);
+  const token = side === 'Base' ? baseToken : quoteToken;
+  if (!token) return null;
+  if (side === 'Base') {
+    const suggested = findSuggestedSeedAmount(pools, token, token.decimals);
+    if (!suggested || base.amount) return null;
+    return (
+      <p className="text-sm text-muted-foreground">
+        A tenth of the largest {base.id} reserve at the venue.{' '}
+        <Button
+          variant="link"
+          type="button"
+          className="h-auto p-0"
+          onClick={() => {
+            onUse(suggested);
+          }}
+        >
+          Use {suggested} {base.id}
+        </Button>
+      </p>
+    );
+  }
+  const price = baseToken ? findImpliedPrice(pools, baseToken, token) : undefined;
+  if (!price) return null;
+  const unitPrice = toImpliedQuoteAmount('1', price, DAML_DECIMAL_PLACES) ?? `<${unitsToDecimal(1n)}`;
+  const suggested = isPositiveDecimal(base.amount)
+    ? toImpliedQuoteAmount(base.amount, price, token.decimals)
+    : undefined;
+  return (
+    <p className="text-sm text-muted-foreground">
+      The venue prices {base.id} at {unitPrice} {quote.id} through its {price.through.id} pools.{' '}
+      {suggested && !(isPositiveDecimal(quote.amount) && isSameAmount(suggested, quote.amount)) && (
+        <Button
+          variant="link"
+          type="button"
+          className="h-auto p-0"
+          onClick={() => {
+            onUse(suggested);
+          }}
+        >
+          Use {suggested} {quote.id}
+        </Button>
+      )}
+    </p>
+  );
+}
+
 function NewPool({
   admin,
+  pools,
   onClose,
   onChange,
   proposals,
 }: {
   admin: Admin;
+  pools: readonly PoolSummary[];
   onClose: () => void;
   onChange: () => void;
   proposals: readonly PoolProposal[] | undefined;
 }) {
+  const [seed, setSeed] = useState<SeedChoice>({ Base: { id: '', amount: '' }, Quote: { id: '', amount: '' } });
+  function onSeedChange(side: Side, change: Partial<SeedChoice[Side]>) {
+    setSeed((current) => ({ ...current, [side]: { ...current[side], ...change } }));
+  }
   const [review, setReview] = useState<{ requestId: string; terms: PoolProposalTerms }>();
   const check = useAction((terms: PoolProposalTerms, settings: PoolProposalOptions) => {
     const message = getPoolProposalError(terms, settings);
@@ -123,31 +230,63 @@ function NewPool({
       {!options.data && !options.error && <p role="status">Loading pool settings…</p>}
       {options.data && !options.error && (
         <form hidden={!!review} onChange={check.clearError} onSubmit={onReview}>
+          <p className="mb-4 text-sm">
+            The seed opens the pool: its two amounts set the opening price, and you fund them from your own holdings.
+          </p>
           <fieldset disabled={check.pending} className="grid gap-4 sm:grid-cols-2">
-            {['Base', 'Quote'].map((side) => (
+            {sides.map((side) => (
               <div key={side} className="liquidity-amount-panel">
-                <label className="grid gap-2 text-sm">
+                <div className="grid gap-2 text-sm">
                   {side} token
-                  <select name={side} className="h-10 rounded-md border bg-background px-3" required defaultValue="">
-                    <option value="" disabled>
-                      Choose a token
-                    </option>
-                    {options.data?.tokens.map(({ id }) => (
-                      <option key={id} value={id}>
-                        {id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  <Select
+                    name={side}
+                    required
+                    value={seed[side].id}
+                    onValueChange={(id) => {
+                      check.clearError();
+                      onSeedChange(side, { id });
+                    }}
+                  >
+                    <SelectTrigger aria-label={`${side} token`}>
+                      <SelectValue placeholder="Choose a token" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options.data?.tokens.map(({ id }) => (
+                        <SelectItem key={id} value={id}>
+                          {id}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <label className="grid gap-2 text-sm">
-                  {side} amount
-                  <Input name={`${side}Amount`} required inputMode="decimal" placeholder="0.00" />
+                  {side} amount for seed
+                  <Input
+                    name={`${side}Amount`}
+                    required
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={seed[side].amount}
+                    onChange={(event) => {
+                      onSeedChange(side, { amount: event.target.value });
+                    }}
+                  />
                 </label>
+                <SeedSuggestion
+                  pools={pools}
+                  side={side}
+                  seed={seed}
+                  tokens={options.data?.tokens ?? []}
+                  onUse={(amount) => {
+                    onSeedChange(side, { amount });
+                  }}
+                />
               </div>
             ))}
             <label className="grid gap-2 text-sm">
-              Fee (bps)
+              Swap fee (bps)
               <Input name="feeBps" type="number" required defaultValue="30" />
+              <span className="text-muted-foreground">100 bps is 1% of each swap.</span>
             </label>
             <LoadingButton type="submit" className="self-end" loading={check.pending} disabled={expired}>
               Review terms
@@ -160,8 +299,9 @@ function NewPool({
         <>
           <ProposalTerms terms={review.terms} />
           <p className="text-sm">
-            Funding happens before submission. If it fails, you can withdraw any locked funds only after the deadline.{' '}
-            {seedLock}
+            Funding locks the seed before the proposal is published. The DVV can accept until{' '}
+            {options.data ? <LocalTime time={options.data.reviewUntilMs} /> : 'the seed deadline'}. If the proposal
+            fails or expires, you recover the seed after the deadline. {seedLockNotice}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" disabled={authorize.pending} onClick={onEditTerms}>
@@ -190,13 +330,25 @@ function NewPool({
   );
 }
 
-function SeedFunds({ admin, seed, onChange }: { admin: Admin; seed: PoolSeed; onChange: () => void }) {
-  const { requestId, canRecover, canWithdrawProposal } = seed;
-  const [requested, setRequested] = useState<SeedRecovery['side']>();
-  const withdrawal = useAction(async (side?: SeedRecovery['side']) => {
-    setRequested(side);
+function ProposalSeed({
+  admin,
+  proposal,
+  seed,
+  onChange,
+}: {
+  admin: Admin;
+  proposal: PoolProposal;
+  seed: SeedState;
+  onChange: () => void;
+}) {
+  const { requestId, status } = proposal;
+  const { canRecover } = seed;
+  const canWithdrawProposal = status === 'EXPIRED';
+  const [lastStep, setLastStep] = useState<ClosingStep>();
+  const closing = useAction(async (step: ClosingStep) => {
+    setLastStep(step);
     try {
-      if (side) await admin.recoverPoolSeed(requestId, { side });
+      if (step.kind === 'seed-recovery') await admin.recoverPoolSeed(requestId, { side: step.side });
       else await admin.withdrawPoolProposal(requestId);
     } finally {
       onChange();
@@ -210,17 +362,21 @@ function SeedFunds({ admin, seed, onChange }: { admin: Admin; seed: PoolSeed; on
         </p>
       )}
       {(['base', 'quote'] as const).map((side) => {
-        const token = seed[side];
-        if (!token) return null;
-        const amount = `${token.amount} ${token.id}`;
+        const state = seed[side];
+        if (state === 'unfunded') return null;
+        const { amount, id } = proposal[side];
         return (
           <div key={side} className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              {amount} · {token.recovered ? 'Recovered' : 'Locked'}
+              {amount} {id} · {state === 'recovered' ? 'Recovered' : 'Locked'}
             </span>
-            {!token.recovered && canRecover && (
-              <Button variant="outline" disabled={withdrawal.pending} onClick={() => void withdrawal.perform(side)}>
-                Recover {token.id}
+            {state === 'locked' && canRecover && (
+              <Button
+                variant="outline"
+                disabled={closing.pending}
+                onClick={() => void closing.perform({ kind: 'seed-recovery', side })}
+              >
+                Recover {id}
               </Button>
             )}
           </div>
@@ -229,30 +385,28 @@ function SeedFunds({ admin, seed, onChange }: { admin: Admin; seed: PoolSeed; on
       {canWithdrawProposal && (
         <>
           <p className="text-sm">Withdraw the expired proposal to free the pair. Recover each amount separately.</p>
-          <Button variant="outline" disabled={withdrawal.pending} onClick={() => void withdrawal.perform()}>
+          <Button
+            variant="outline"
+            disabled={closing.pending}
+            onClick={() => void closing.perform({ kind: 'proposal-withdrawal' })}
+          >
             Withdraw proposal
           </Button>
         </>
       )}
-      {(requested ? !seed[requested]?.recovered : canWithdrawProposal) && (
-        <ErrorBanner error={withdrawal.error} title="Could not confirm the withdrawal" />
+      {(lastStep?.kind === 'seed-recovery' ? seed[lastStep.side] !== 'recovered' : canWithdrawProposal) && (
+        <ErrorBanner
+          error={closing.error}
+          title={lastStep?.kind === 'seed-recovery' ? 'Could not recover the seed' : 'Could not withdraw the proposal'}
+        />
       )}
     </div>
   );
 }
 
-export function PoolProposals({ admin }: { admin: Admin }) {
+export function PoolProposals({ admin, pools }: { admin: Admin; pools: readonly PoolSummary[] }) {
   const [creating, setCreating] = useState(false);
   const proposals = useAsync((signal) => admin.listPoolProposals({ signal }), { pollWhile: () => true });
-  const seeds = useAsync((signal) => admin.listPoolSeeds({ signal }), { pollWhile: () => true });
-  const funds = new Map(seeds.error ? [] : seeds.data?.map((seed) => [seed.requestId, seed]));
-  const listed = new Map(proposals.error ? [] : proposals.data?.map((proposal) => [proposal.requestId, proposal]));
-  const unlisted = [...funds.values()].filter(({ requestId }) => !listed.has(requestId));
-
-  function onChange() {
-    proposals.reload();
-    seeds.reload();
-  }
 
   function onNewPool() {
     setCreating(true);
@@ -268,33 +422,28 @@ export function PoolProposals({ admin }: { admin: Admin }) {
         <h2>Pool proposals</h2>
         {!creating && <Button onClick={onNewPool}>New pool</Button>}
       </div>
-      {creating && <NewPool admin={admin} onClose={onClose} onChange={onChange} proposals={proposals.data} />}
-      <ErrorBanner error={seeds.error} title="Could not load seed funds" onRetry={seeds.reload} />
+      {creating && (
+        <NewPool admin={admin} pools={pools} onClose={onClose} onChange={proposals.reload} proposals={proposals.data} />
+      )}
       <ErrorBanner error={proposals.error} title={proposalLoadError} onRetry={proposals.reload} />
-      {[...unlisted, ...listed.values()].map(({ requestId, settlementDeadline }) => {
-        const proposal = listed.get(requestId);
-        const seed = funds.get(requestId);
-        return (
-          <Card key={requestId} className="pool-catalogue-card">
-            {proposal ? (
-              <>
-                <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposal.status}`}</h3>
-                <ProposalTerms terms={proposal} />
-              </>
-            ) : (
-              <h3>
-                Seed funds · <LocalTime time={settlementDeadline} />
-              </h3>
-            )}
-            {seed && proposal?.status !== 'CREATED' && <SeedFunds admin={admin} seed={seed} onChange={onChange} />}
-          </Card>
-        );
-      })}
+      {/* A failed refresh keeps the last list, so a recovery in progress stays on screen. */}
+      {proposals.data?.map((proposal) => (
+        <Card key={proposal.requestId} className="pool-catalogue-card">
+          <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposalStatusLabels[proposal.status]}`}</h3>
+          <ProposalTerms terms={proposal} />
+          {proposal.status === 'UNPUBLISHED' && (
+            <p className="text-sm">
+              Canton has not confirmed this proposal yet. If it is never published, recover the seed after the deadline.
+            </p>
+          )}
+          {proposal.seed && (
+            <ProposalSeed admin={admin} proposal={proposal} seed={proposal.seed} onChange={proposals.reload} />
+          )}
+        </Card>
+      ))}
     </section>
   );
 }
-
-const SECOND_MS = 1_000;
 
 function ReviewCountdown({ untilMs }: { untilMs: number }) {
   const [now, setNow] = useState(Date.now);
@@ -306,7 +455,7 @@ function ReviewCountdown({ untilMs }: { untilMs: number }) {
       clearInterval(timer);
     };
   }, []);
-  return <p className="text-sm">{Math.ceil((untilMs - now) / SECOND_MS)} s left to decide.</p>;
+  return <p className="text-sm">{formatTimeLeft(untilMs - now)} left to decide.</p>;
 }
 
 type Decision = 'accept' | 'reject';
@@ -349,7 +498,9 @@ function ProposalReview({
         <Button onClick={onToggleReview}>Review proposal</Button>
       ) : (
         <>
-          <p className="text-sm">{seedLock} If rejected, the provider can recover both amounts after the deadline.</p>
+          <p className="text-sm">
+            {seedLockNotice} If rejected, the provider can recover both amounts after the deadline.
+          </p>
           <ReviewCountdown untilMs={reviewUntilMs} />
           <div className="flex flex-wrap gap-2">
             <Button variant="ghost" disabled={submit.pending} onClick={onToggleReview}>
@@ -379,10 +530,11 @@ export function PoolProposalReviews({
 }) {
   const reviews = useAsync((signal) => governance.listPoolProposalReviews({ signal }), { pollWhile: () => true });
   const [selected, setSelected] = useState<PoolProposalDecision>();
-  const rows = reviews.error ? undefined : reviews.data;
+  // A failed refresh keeps the last list and the review in progress.
+  const rows = reviews.data;
   const current =
     selected && rows?.find((row) => row.proposalCid === selected.proposalCid && row.reviewId === selected.reviewId);
-  if (selected && !current) setSelected(undefined);
+  if (selected && rows && !current) setSelected(undefined);
 
   async function onDecide(decision: PoolProposalDecision, action: Decision) {
     try {

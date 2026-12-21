@@ -2,7 +2,7 @@ import {
   ALLOCATION_INTERFACE_ID,
   createLiquidityExercise,
   createSwapExercise,
-  createSwapRecoveryExercise,
+  createAllocationWithdrawalExercise,
   HOLDING_INTERFACE_ID,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
@@ -252,7 +252,7 @@ it('reuses the withdrawal command after losing a reply', async () => {
   wallet.approveTransaction.mockRejectedValueOnce(new Error('Response lost'));
   await expect(withdraw()).rejects.toThrow('Response lost');
   await withdraw();
-  const commands = [createSwapRecoveryExercise(allocationInterfaceId, inputAllocation, partyId)];
+  const commands = [createAllocationWithdrawalExercise(allocationInterfaceId, inputAllocation, partyId)];
   const ids = wallet.approveTransaction.mock.calls.map(([tx]) => tx.commandId);
   expect(ids).toEqual([expect.stringMatching(/^withdraw-swap-[0-9a-f]{64}$/), ids[0]]);
   expect(wallet.approveTransaction.mock.calls[1]?.[0]).toMatchObject({ commands, actAs: [partyId] });
