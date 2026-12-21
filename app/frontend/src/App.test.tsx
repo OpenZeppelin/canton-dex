@@ -287,6 +287,45 @@ it('remembers the onboardings each operator opened after a reload', async () => 
   await screen.findByRole('button', { name: 'Onboarding (2)' });
 });
 
+it('hides refused onboardings from the list, the open application and the count until a read succeeds', async () => {
+  const { client, show } = operatorSetup();
+  client.admin.listOnboardings
+    .mockResolvedValueOnce([applied, andesCapital])
+    .mockRejectedValueOnce(new DexClientError('http', 'Forbidden', { status: 403 }))
+    .mockRejectedValueOnce(new DexClientError('http', 'The venue is down', { status: 503 }))
+    .mockResolvedValue([applied, andesCapital]);
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  show();
+  const navigation = within(await within(screen.getByRole('banner')).findByRole('navigation', { name: 'Operator' }));
+  await clickButton(andesCapital.application.legalName);
+  await navigation.findByRole('button', { name: 'Onboarding (1)' });
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(andesCapital.application.legalName);
+  const listsNoOnboarding = () =>
+    [applied, andesCapital].every(({ application }) => screen.queryAllByText(application.legalName).length === 0) &&
+    screen.queryByText('passport.pdf') === null;
+
+  // The Onboarding tab stays mounted while hidden, so its count and its application follow the refusal there too.
+  fireEvent.click(navigation.getByRole('button', { name: 'Pools' }));
+  await screen.findByRole('heading', { level: 1, name: 'Pools' });
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByText(/Forbidden/);
+  await navigation.findByRole('button', { name: 'Onboarding' });
+  expect(listsNoOnboarding()).toBe(true);
+
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByText(/The venue is down/);
+  expect(navigation.getByRole('button', { name: 'Onboarding' })).toBeDefined();
+  expect(listsNoOnboarding()).toBe(true);
+  fireEvent.click(navigation.getByRole('button', { name: 'Onboarding' }));
+  expect(screen.getByRole('button', { name: 'All onboardings' })).toBeDefined();
+  expect(listsNoOnboarding()).toBe(true);
+
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByRole('heading', { level: 1, name: andesCapital.application.legalName });
+  expect(screen.getByText('passport.pdf')).toBeDefined();
+  expect(navigation.getByRole('button', { name: 'Onboarding (1)' })).toBeDefined();
+});
+
 it('gives the DVV a read-only catalogue and closes the review queue on sign-out', async () => {
   const { client, show, emit } = setup(createSignedInState('dvv-subject'));
   client.loadProfile.mockResolvedValue({ ...trader, role: 'DVV', partyId: 'dvv', displayName: 'DVV' });

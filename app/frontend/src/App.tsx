@@ -226,7 +226,8 @@ function OperatorWorkspace({
   const [unseenOnboardings, setUnseenOnboardings] = useState(0);
   // One read of the onboardings serves the review queue and the access of each pool.
   const onboardings = useOnboardings(client);
-  // The pool pages show no trader of a read that the venue refused, also after a later failure of another kind.
+  // The review queue, its count and the pool pages show no trader of a read that the venue refused, also after a later
+  // failure of another kind.
   const permittedOnboardings = usePermittedRead(onboardings);
   const onboardingLabel = unseenOnboardings > 0 ? `Onboarding (${String(unseenOnboardings)})` : 'Onboarding';
   return (
@@ -257,7 +258,7 @@ function OperatorWorkspace({
           <OperatorOnboarding
             client={client}
             identity={identity}
-            onboardings={onboardings}
+            onboardings={permittedOnboardings}
             onUnseenCountChange={setUnseenOnboardings}
           />
         </div>
