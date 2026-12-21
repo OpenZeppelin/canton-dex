@@ -103,6 +103,7 @@ const firstSubmissionRejections = ['INVALID_ARGUMENT', 'FAILED_PRECONDITION', 'N
 export function toFirstSubmissionRejection(cause: unknown) {
   const status = getLedgerErrorStatus(cause);
   const { code } = parseCantonError(cause);
+  if (code === 'UPDATE_NOT_FOUND') return undefined;
   if (status === 'ABORTED' && (code === 'PARTICIPANT_BACKPRESSURE' || code === 'LOCAL_VERDICT_LOCKED_CONTRACTS'))
     return { cause };
   return firstSubmissionRejections.includes(status) ? { cause } : undefined;

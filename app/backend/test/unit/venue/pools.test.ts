@@ -883,6 +883,19 @@ describe('pool proposals', () => {
       expect(await listProposals()).toEqual([]);
     });
 
+    it('releases the pair on publication refusal and keeps the seed recoverable', async () => {
+      mockSeed((attempt) => {
+        if (attempt === 2) throw createCantonError({ code: 'PARTICIPANT_BACKPRESSURE', grpcCodeValue: 10 });
+      });
+      const id = randomUUID();
+      expect((await authorizeProposal(id)).statusCode).toBe(409);
+      vi.spyOn(seed, 'findProposalCid').mockResolvedValueOnce('published');
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(200);
+      await expireSeed();
+      const refused = (await listProposals()).find((proposal) => proposal.requestId === id);
+      expect(refused).toMatchObject({ status: 'REFUSED', seed: { base: 'locked', quote: 'locked', canRecover: true } });
+    });
+
     const expireReservation = () => app.db.updateTable('pool_proposals').set({ publish_by: 'epoch' }).execute();
 
     it('keeps a late seed recoverable after a new request takes the pair', async () => {
@@ -1130,7 +1143,7 @@ describe('pool proposals', () => {
 
     it('finds a publication and a later rejection without reissuing either command', async () => {
       const submit = mockSeed((attempt) => {
-        if (attempt === 2) loseResponse();
+        if (attempt === 2) throw createCantonError({ code: 'UPDATE_NOT_FOUND', grpcCodeValue: 5 });
       });
       expect((await authorizeProposal(randomUUID())).statusCode).toBe(503);
       const { seed_command, proposal_command: command } = await loadProposal();

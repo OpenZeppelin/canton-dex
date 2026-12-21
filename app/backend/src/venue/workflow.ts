@@ -188,7 +188,7 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
       .submit([terms.operator], [terms.dvv], commands, { commandId, deduplicationOffset: beginOffset })
       .catch(async (cause: unknown) => {
         if (!toFirstSubmissionRejection(cause)) throw createPendingError(cause);
-        await saveProposalProgress(db, id, { command_rejected: true });
+        await saveProposalProgress(db, id, { command_rejected: true, publish_by: null });
         throw createRejection(cause);
       });
     return loadProposalTransaction(operatorLedger, terms.operator, command, submitted);
