@@ -3,8 +3,7 @@ version: 2
 updates:
   # Maintain dependencies for GitHub Actions
   - package-ecosystem: github-actions
-    directories:
-      - /
+    directory: /
     schedule:
       interval: monthly
     cooldown:
@@ -15,4 +14,23 @@ updates:
           - minor
           - patch
     commit-message:
-      prefix: 'chore(deps): '
+      prefix: "chore(deps): "
+
+  # Maintain dependencies for NPM
+  - package-ecosystem: npm
+    directory: /app/
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      npm-deps:
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+    commit-message:
+      prefix: "chore(deps): "
