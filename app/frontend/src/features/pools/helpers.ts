@@ -139,6 +139,22 @@ export function truncateMiddle(value: string, { headLength, tailLength }: { head
 /** A request or pool ID shortened for a table cell. */
 export const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });
 
+/** The request tables show this many characters at each end of a shortened ID. */
+const COMPACT_ID_END_LENGTH = 4;
+
+/** A request reference shortened to its first and last four characters, as the request tables show it. */
+export const formatRequestReference = (reference: string) =>
+  truncateMiddle(reference, { headLength: COMPACT_ID_END_LENGTH, tailLength: COMPACT_ID_END_LENGTH });
+
+/** A pool's token pair, base first, such as `dCBTC/cUSDC`. */
+export const formatPoolPair = ({ baseSymbol, quoteSymbol }: PoolSummary) => `${baseSymbol}/${quoteSymbol}`;
+
+/** The pool's base and quote symbols, or `base` and `quote` while the pool is unknown. */
+export const getPoolSymbols = (pool: PoolSummary | undefined) => ({
+  base: pool?.baseSymbol ?? 'base',
+  quote: pool?.quoteSymbol ?? 'quote',
+});
+
 export type SwapLeg = SwapRecovery['leg'];
 
 /**
@@ -151,14 +167,15 @@ export function getSwapLegs(
   { terms, inputAllocation, outputAllocation, inputReturned, outputReleased, settlement }: SwapRequest,
   pool: PoolSummary | undefined,
 ) {
-  const base = pool?.baseSymbol ?? 'base';
-  const quote = pool?.quoteSymbol ?? 'quote';
+  const { base, quote } = getPoolSymbols(pool);
   const [symbolIn, symbolOut] = terms.direction === 'BaseToQuote' ? [base, quote] : [quote, base];
   const amountIn = `${terms.amountIn} ${symbolIn}`;
   const settled = settlement?.outcome === 'settled';
   const inputDone = settlement?.outcome === 'returned' || inputReturned;
   const outputDone = settlement?.outcome === 'returned' || outputReleased;
   return {
+    symbolIn,
+    symbolOut,
     amountIn,
     minOut: `${terms.minOut} ${symbolOut}`,
     payout: settled
@@ -181,8 +198,27 @@ export function getSwapLegs(
         state: settled ? 'Received' : outputDone ? 'Released' : 'Open',
         recover: 'Release receipt permission',
       },
-    ] satisfies { leg: SwapLeg; name: string; allocation: string; done: boolean; state: string; recover: string }[],
+    ] satisfies [SwapLegState, SwapLegState],
   };
+}
+
+/** The input of a swap request above the minimum it accepts, such as `0.1 dCBTC` and `Min. 9,900 cUSDC`. */
+export function formatSwapTermLines(swap: SwapRequest, pool: PoolSummary | undefined): readonly [string, string] {
+  const { symbolIn, symbolOut } = getSwapLegs(swap, pool);
+  return [
+    `${formatGroupedAmount(swap.terms.amountIn)} ${symbolIn}`,
+    `Min. ${formatGroupedAmount(swap.terms.minOut)} ${symbolOut}`,
+  ];
+}
+
+/** One allocation of a swap request: which leg, its contract, whether it is final and its state, such as `Locked`. */
+interface SwapLegState {
+  leg: SwapLeg;
+  name: string;
+  allocation: string;
+  done: boolean;
+  state: string;
+  recover: string;
 }
 
 /**
@@ -257,7 +293,8 @@ export function formatTokenAmounts(
   { baseAmount, quoteAmount }: { baseAmount: string; quoteAmount: string },
   pool: PoolSummary | undefined,
 ) {
-  return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
+  const { base, quote } = getPoolSymbols(pool);
+  return `${baseAmount} ${base} + ${quoteAmount} ${quote}`;
 }
 
 /** Why a request did not settle, as its trader and the operator read it. */
@@ -470,6 +507,18 @@ export function formatShortPartyId(partyId: string) {
     hint.length > SHORT_PARTY_HINT_LENGTH ? `${hint.slice(0, SHORT_PARTY_HINT_LENGTH - 1)}…` : hint;
   const namespace = truncateMiddle(partyId.slice(separator + 2), { headLength: 4, tailLength: 4 });
   return `${shownHint}::${namespace}`;
+}
+
+/**
+ * A Canton party ID shortened to its hint, cut after eleven characters when it is longer than twelve, and the last
+ * four characters of the ID, such as `dex_bob…6789`, as the request tables show it.
+ */
+export function formatCompactPartyId(partyId: string) {
+  const separator = partyId.lastIndexOf('::');
+  if (separator < 0) return formatRequestReference(partyId);
+  const hint = partyId.slice(0, separator);
+  const shownHint = hint.length > SHORT_PARTY_HINT_LENGTH ? hint.slice(0, SHORT_PARTY_HINT_LENGTH - 1) : hint;
+  return `${shownHint}…${partyId.slice(-COMPACT_ID_END_LENGTH)}`;
 }
 
 /** Up to two capital letters from the first words of a name, such as `AC` for Andes Capital. */

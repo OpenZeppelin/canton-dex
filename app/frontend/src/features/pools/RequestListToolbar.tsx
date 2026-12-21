@@ -1,18 +1,19 @@
 import { Button, Input, Label } from '@openzeppelin/ui-components';
+import { ChevronDown, RotateCw, Search } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { useRequestPages } from './useRequestPages';
 
-type Pages = ReturnType<typeof useRequestPages>;
-
-/** Searches a request list and reads its first page again. */
-export function RequestListToolbar({
-  pages,
+/** Searches a request list for the text that the user submits, with a search icon in the field. */
+export function RequestSearchForm({
+  onSearch,
+  pending = false,
   label,
   searchLabel,
   placeholder,
   maxLength,
 }: {
-  pages: Pick<Pages, 'pending' | 'searchFor' | 'refresh'>;
+  onSearch: (text: string) => void;
+  /** Disables the search while the list reads. */
+  pending?: boolean;
   /** Names the search landmark. */
   label: string;
   searchLabel: string;
@@ -22,59 +23,54 @@ export function RequestListToolbar({
   const searchId = useId();
   const [searchInput, setSearchInput] = useState('');
   return (
-    <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-      <form
-        role="search"
-        aria-label={label}
-        className="flex min-w-0 flex-1 gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void pages.searchFor(searchInput);
-        }}
-      >
-        <Label className="sr-only" htmlFor={searchId}>
-          {searchLabel}
-        </Label>
+    <form
+      role="search"
+      aria-label={label}
+      className="request-table-search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSearch(searchInput);
+      }}
+    >
+      <Label className="sr-only" htmlFor={searchId}>
+        {searchLabel}
+      </Label>
+      <span className="pool-search">
+        <Search aria-hidden="true" />
         <Input
           id={searchId}
           type="search"
           placeholder={placeholder}
-          className="h-9 w-full min-w-0 text-sm sm:w-56"
           maxLength={maxLength}
           value={searchInput}
           onChange={(event) => {
             setSearchInput(event.target.value);
           }}
         />
-        <Button type="submit" variant="secondary" disabled={pages.pending}>
-          Search
-        </Button>
-      </form>
-      <Button type="button" variant="outline" disabled={pages.pending} onClick={() => void pages.refresh()}>
-        Refresh
+      </span>
+      <Button type="submit" disabled={pending}>
+        Search
       </Button>
-    </div>
+    </form>
   );
 }
 
-/** Reads the next page of a request list, while it has one. */
-export function LoadMoreButton({
-  pages,
-  className,
-}: {
-  pages: Pick<Pages, 'pending' | 'results' | 'loadMore'>;
-  className?: string;
-}) {
-  if (!pages.results?.nextCursor) return null;
+/** Reads a request list again under its current search. */
+export function RefreshButton({ onRefresh, pending = false }: { onRefresh: () => void; pending?: boolean }) {
   return (
-    <Button
-      type="button"
-      variant="secondary"
-      className={className}
-      disabled={pages.pending}
-      onClick={() => void pages.loadMore()}
-    >
+    <Button type="button" variant="outline" disabled={pending} onClick={onRefresh}>
+      <RotateCw aria-hidden="true" />
+      Refresh
+    </Button>
+  );
+}
+
+/** Reads the next page of a request list. */
+export function LoadMoreButton({ onLoadMore, pending }: { onLoadMore: () => void; pending: boolean }) {
+  return (
+    <Button type="button" variant="ghost" disabled={pending} onClick={onLoadMore}>
       Load more
+      <ChevronDown aria-hidden="true" />
     </Button>
   );
 }

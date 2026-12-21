@@ -1,10 +1,18 @@
 import type { DexClient } from '@canton-dex/client';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { saveActivityReference } from '../../app/activityReferences';
 import { WalletConnectionProvider } from '../../app/walletConnection';
-import { clickButton, clientForTest, createOnboardingIn, selectTab, signer } from '../../test/onboarding';
+import {
+  clickButton,
+  clientForTest,
+  closeRequestDetails,
+  createOnboardingIn,
+  openRequestDetails,
+  selectTab,
+  signer,
+} from '../../test/onboarding';
 import { createSnapWalletForTest, createWalletConnectionForTest } from '../../test/wallets';
 import { Faucet } from '../faucet/Faucet';
 import { AccountActivity } from './AccountActivity';
@@ -46,8 +54,9 @@ it('adds a faucet claim to the open activity list when the trader sends it, with
 
   await clickButton('Prepare claim');
   await clickButton('Sign and claim');
-  const row = within(await screen.findByRole('group', { name: 'Faucet claim grant-1' }));
-  expect(await row.findByText('Claimed 10 BASE')).toBeDefined();
+  const claim = await openRequestDetails('grant-1');
+  expect(await claim.findByText('Claimed 10 BASE')).toBeDefined();
+  expect(claim.getByRole('heading', { name: 'Faucet claim grant-1' })).toBeDefined();
 });
 
 it.each([
@@ -82,9 +91,10 @@ it.each([
   client.depositRequests.reconcileDeposit.mockResolvedValue({ outcome: 'confirmed', requestId: 'request-1', result });
   renderActivity(client);
   await selectTab('Deposits');
-  const row = within(await screen.findByRole('group', { name: 'Deposit request request-1' }));
-  expect(await row.findByText(text)).toBeDefined();
-  expect(row.queryByRole('button', { name: 'Check again' }) !== null).toBe(recheck);
+  const details = await openRequestDetails('request-1');
+  expect(await details.findByText(text)).toBeDefined();
+  expect(details.getByRole('heading', { name: 'Deposit request request-1' })).toBeDefined();
+  expect(details.queryByRole('button', { name: 'Check again' }) !== null).toBe(recheck);
 });
 
 it('reads one page of claim receipts per request and retries a failed page', async () => {
@@ -109,15 +119,17 @@ it('reads one page of claim receipts per request and retries a failed page', asy
     Array.from({ length: 10 }, (_, index) => `grant-${String(10 - index)}`),
   );
   await clickButton('Try again');
-  const unrecorded = within(screen.getByRole('group', { name: 'Faucet claim grant-9' }));
+  const unrecorded = await openRequestDetails('grant-9');
   expect(await unrecorded.findByText('Canton has not recorded this claim')).toBeDefined();
   expect(unrecorded.getByRole('button', { name: 'Check again' })).toBeDefined();
-  const claimed = within(screen.getByRole('group', { name: 'Faucet claim grant-1' }));
+  closeRequestDetails();
+  const claimed = await openRequestDetails('grant-1');
   expect(await claimed.findByText('Claimed 10 BASE')).toBeDefined();
-  expect(screen.queryByRole('group', { name: 'Faucet claim grant-0' })).toBeNull();
+  closeRequestDetails();
+  expect(screen.queryByTitle('grant-0')).toBeNull();
   await clickButton('Older');
-  await screen.findByRole('group', { name: 'Faucet claim grant-0' });
+  await screen.findByTitle('grant-0');
   expect(client.faucet.listClaims).toHaveBeenCalledTimes(3);
   expect(client.faucet.listClaims.mock.lastCall?.[0]).toEqual(['grant-0']);
-  expect(screen.queryByRole('group', { name: 'Faucet claim grant-1' })).toBeNull();
+  expect(screen.queryByTitle('grant-1')).toBeNull();
 });

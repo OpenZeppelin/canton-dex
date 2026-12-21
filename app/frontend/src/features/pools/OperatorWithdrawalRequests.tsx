@@ -1,44 +1,40 @@
-import type { DexClient } from '@canton-dex/client';
-import { Badge } from '@openzeppelin/ui-components';
-import { formatRequestResult, formatBasisPoints, getLiquidityRequestIdentity } from './helpers';
-import { OperatorRequestTable } from './OperatorRequestTable';
+import type { DexClient, WithdrawalRequest } from '@canton-dex/client';
+import { LiquidityRequestDetails } from './LiquidityRequestDetails';
+import { formatBasisPoints, formatGroupedAmount, getLiquidityRequestIdentity } from './helpers';
+import { OperatorRequestTable, type RequestDetailsProps } from './OperatorRequestTable';
+import { getLiquiditySettlementView } from './RequestSettlement';
 
-const withdrawalStatusLabels = { pending: 'Unconfirmed', confirmed: 'LP locked' } as const;
+function WithdrawalRequestDetails(props: RequestDetailsProps<WithdrawalRequest>) {
+  const { lpAmount, toleranceBps } = props.request;
+  return (
+    <LiquidityRequestDetails
+      kind="withdrawal"
+      terms={[
+        ['LP amount', `${lpAmount} LP`],
+        ['Tolerance', formatBasisPoints(toleranceBps)],
+      ]}
+      {...props}
+    />
+  );
+}
 
 /** The withdrawal requests of the operator's delegated pools, newest first, with search and paging. */
 export function OperatorWithdrawalRequests({ client }: { client: DexClient }) {
   return (
     <OperatorRequestTable
       title="Withdrawal requests"
+      requestName="Withdrawal request"
       listPage={client.withdrawalRequests.listWithdrawalRequests}
       getRequestIdentity={getLiquidityRequestIdentity}
-      columns={() => [
-        {
-          id: 'lp-in',
-          header: 'LP in',
-          align: 'end',
-          cellClassName: 'tabular-nums whitespace-nowrap',
-          cell: ({ lpAmount }) => `${lpAmount} LP`,
-        },
-        {
-          id: 'tolerance',
-          header: 'Tolerance',
-          align: 'end',
-          cellClassName: 'tabular-nums',
-          cell: ({ toleranceBps }) => formatBasisPoints(toleranceBps),
-        },
-        {
-          id: 'status',
-          header: 'Status',
-          cell: ({ status }) => <Badge tone="neutral" label={withdrawalStatusLabels[status]} />,
-        },
-        {
-          id: 'settlement',
-          header: 'Settlement',
-          cellClassName: 'text-muted-foreground whitespace-nowrap text-xs',
-          cell: formatRequestResult,
-        },
-      ]}
+      terms={{
+        header: 'LP in',
+        getLines: ({ lpAmount, toleranceBps }) => [
+          `${formatGroupedAmount(lpAmount)} LP`,
+          `${formatBasisPoints(toleranceBps)} tolerance`,
+        ],
+      }}
+      getSettlement={(request) => getLiquiditySettlementView('withdrawal', request)}
+      Details={WithdrawalRequestDetails}
     />
   );
 }
