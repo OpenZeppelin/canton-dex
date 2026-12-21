@@ -95,14 +95,26 @@ export function formatPoolShare(share: string) {
 /** A basis point is a hundredth of a percent. */
 const PERCENT_DECIMALS_IN_BASIS_POINTS = 2;
 
-/** A tolerance in basis points as a percentage, such as `0.5%`. */
-export function formatTolerance(toleranceBps: number) {
-  return `${unitsToDecimal(BigInt(toleranceBps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
+/** Basis points as a percentage, such as `0.5%` for a tolerance or `0.3%` for a swap fee. */
+export function formatBasisPoints(bps: number) {
+  return `${unitsToDecimal(BigInt(bps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
 }
 
 /** A swap fee as its amount and its rate, such as `0.03 dCBTC (30 bps)`. */
 export const formatFee = (feeAmount: string, symbol: string, feeBps: number) =>
   `${feeAmount} ${symbol} (${String(feeBps)} bps)`;
+
+export const SECOND_MS = 1_000;
+const MINUTE_MS = 60 * SECOND_MS;
+const HOUR_MS = 60 * MINUTE_MS;
+
+/** The time left before a deadline in its largest units, such as `23 h 59 min`, `5 min` or `45 s`. */
+export function formatTimeLeft(timeLeftMs: number) {
+  if (timeLeftMs >= HOUR_MS)
+    return `${String(Math.floor(timeLeftMs / HOUR_MS))} h ${String(Math.floor((timeLeftMs % HOUR_MS) / MINUTE_MS))} min`;
+  if (timeLeftMs >= MINUTE_MS) return `${String(Math.floor(timeLeftMs / MINUTE_MS))} min`;
+  return `${String(Math.max(0, Math.ceil(timeLeftMs / SECOND_MS)))} s`;
+}
 
 /** A reserve without trailing zeros, such as `100` for `100.0000000000`. */
 export const formatReserve = (reserve: string) => unitsToDecimal(decimalToUnits(reserve));
@@ -261,4 +273,73 @@ export function formatRequestResult(state: LiquidityRequestState) {
     return `Deferred (${result.cause}), ${String(result.deferrals)} of ${String(MAX_SETTLEMENT_DEFERRALS)}`;
   if (result.outcome === 'settled') return 'Settled';
   return `Not settled (${result.cause}), ${fundsLabels[result.funds]}`;
+}
+
+/** A suggested seed is this fraction of the token's largest reserve at the venue: a tenth. */
+const SUGGESTED_SEED_RESERVE_DIVISOR = 10n;
+
+/** A token by its instrument: two registries can issue tokens with the same ID. */
+export interface TokenInstrument {
+  admin: string;
+  id: string;
+}
+
+const isSameInstrument = (left: TokenInstrument, right: TokenInstrument) =>
+  left.admin === right.admin && left.id === right.id;
+
+/** The token's reserves in the pools whose current state the venue read, each with the pool's other token. */
+function getTokenReserves(pools: readonly PoolSummary[], token: TokenInstrument) {
+  return pools.flatMap(({ baseSymbol, baseAdmin, quoteSymbol, quoteAdmin, reserves }) => {
+    if (!reserves) return [];
+    const base = { admin: baseAdmin, id: baseSymbol };
+    const quote = { admin: quoteAdmin, id: quoteSymbol };
+    if (isSameInstrument(base, token))
+      return [{ reserve: reserves.baseReserve, other: quote, otherReserve: reserves.quoteReserve }];
+    if (isSameInstrument(quote, token))
+      return [{ reserve: reserves.quoteReserve, other: base, otherReserve: reserves.baseReserve }];
+    return [];
+  });
+}
+
+/** A tenth of the token's largest reserve in the venue's pools, rounded down to its decimals, if any pool holds it. */
+export function findSuggestedSeedAmount(pools: readonly PoolSummary[], token: TokenInstrument, decimals: number) {
+  const largest = getTokenReserves(pools, token)
+    .map(({ reserve }) => decimalToUnits(reserve))
+    .reduce((max, units) => (units > max ? units : max), 0n);
+  const step = 10n ** BigInt(DAML_DECIMAL_PLACES - decimals);
+  const suggested = (largest / SUGGESTED_SEED_RESERVE_DIVISOR / step) * step;
+  return suggested > 0n ? unitsToDecimal(suggested) : undefined;
+}
+
+/** How many quote tokens one base token is worth in the venue's pools, through a token both trade against. */
+export interface ImpliedPrice {
+  through: TokenInstrument;
+  /** Reserve units: the price is `numerator / denominator`. */
+  numerator: bigint;
+  denominator: bigint;
+}
+
+export function findImpliedPrice(
+  pools: readonly PoolSummary[],
+  base: TokenInstrument,
+  quote: TokenInstrument,
+): ImpliedPrice | undefined {
+  for (const baseSide of getTokenReserves(pools, base)) {
+    const quoteSide = getTokenReserves(pools, quote).find(({ other }) => isSameInstrument(other, baseSide.other));
+    if (!quoteSide || isSameInstrument(baseSide.other, quote)) continue;
+    // (through per base) / (through per quote)
+    return {
+      through: baseSide.other,
+      numerator: decimalToUnits(baseSide.otherReserve) * decimalToUnits(quoteSide.reserve),
+      denominator: decimalToUnits(baseSide.reserve) * decimalToUnits(quoteSide.otherReserve),
+    };
+  }
+}
+
+/** The quote amount that opens the pool at the price, rounded down to the quote token's decimals. */
+export function toImpliedQuoteAmount(baseAmount: string, { numerator, denominator }: ImpliedPrice, decimals: number) {
+  if (denominator === 0n) return undefined;
+  const step = 10n ** BigInt(DAML_DECIMAL_PLACES - decimals);
+  const units = ((decimalToUnits(baseAmount) * numerator) / denominator / step) * step;
+  return units > 0n ? unitsToDecimal(units) : undefined;
 }

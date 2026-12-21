@@ -86,7 +86,7 @@ export type RequestPool = NonNullable<Awaited<ReturnType<typeof findRequestPool>
 async function loadRequestCommand(party: VerifiedParty, pool: RequestPool): Promise<LiquidityWalletCommand> {
   const factories = await listTokenDisclosures(
     pool.dvv,
-    getFactoryCids(pool.config, ['base', 'quote', 'lp'], ['allocationFactory']),
+    getFactoryCids(pool.config.value, ['base', 'quote', 'lp'], ['allocationFactory']),
     'The venue cannot disclose the allocation factory',
   );
   return {

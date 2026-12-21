@@ -11,7 +11,7 @@ import { DefinitionList } from './DefinitionList';
 import {
   DEFAULT_TOLERANCE_BPS,
   focusShownElement,
-  formatTolerance,
+  formatBasisPoints,
   getBalance,
   getBalanceError,
   type PoolBalances,
@@ -189,7 +189,7 @@ export function WithdrawTicket({
           rows={[
             ['Redeem', `${quote.input.lpAmount} LP`],
             ...payouts,
-            ['Tolerance', formatTolerance(quote.input.toleranceBps)],
+            ['Tolerance', formatBasisPoints(quote.input.toleranceBps)],
             ['Settlement deadline', <LocalTime key="deadline" time={quote.settlementDeadline} />],
           ]}
         />

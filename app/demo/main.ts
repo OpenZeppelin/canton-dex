@@ -8,7 +8,7 @@ import { databaseConfig, requireEnv } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
 import { connectSeeder, createAdministratorLedger, provisionIdentities } from './identities.js';
 import { provideLiquidity } from './liquidity.js';
-import { createDemoPoolSpecs, demoQuoteInstrumentId, getSeededPoolCatalog } from './pool-catalog.js';
+import { createDemoPoolSpecs, demoQuoteInstrumentId, getSeededPoolCatalog, getOperatorFunds } from './pool-catalog.js';
 import { BOOTSTRAP_TICKET_TEMPLATE, demoArchive, runScript } from './script-runner.js';
 import { onboardDemoUser } from './users.js';
 
@@ -178,6 +178,11 @@ async function bootstrap(db: Db) {
   };
   // TEMPORARY(deposit flow): the seeded position goes with the script that creates it.
   await provideLiquidity(services.seeder, withSeederRights, { operator, dvv, trader, poolCids: poolIds });
+  await withSeederRights([dvv, operator], async () => {
+    const input = { operator, dvv, funds: getOperatorFunds() };
+    const minted = await runScript<string[]>(services.seeder, 'OperatorFunds:fundOperator', input);
+    console.log(minted.length ? `Funded the operator with ${minted.join(', ')}` : 'Preserved the operator funds');
+  });
 }
 
 await using db = createDatabase(databaseConfig, (error) => {

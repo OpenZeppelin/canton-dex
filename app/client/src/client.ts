@@ -10,7 +10,6 @@ import {
   PoolProposalOptions,
   PoolProposalReview,
   PoolRejection,
-  PoolSeed,
   SwapRequestStatus,
   SwapSnapshot,
   verifyDepositLimits,
@@ -554,16 +553,6 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       recoverPoolSeed: sendProposalAction('recovery'),
       withdrawPoolProposal: (requestId: string, options?: RequestOptions) =>
         sendProposalAction('withdraw')(requestId, undefined, options),
-      listPoolSeeds: (options?: RequestOptions) =>
-        sendVerified(
-          `${proposalRoute}/seeds`,
-          {
-            schema: Type.Array(PoolSeed),
-            isExpected: (rows) => rows.every(hasValidDeadline),
-            message: 'The venue returned invalid pool seeds.',
-          },
-          options,
-        ),
       listPoolProposals: (options?: RequestOptions) =>
         sendVerified(
           proposalRoute,

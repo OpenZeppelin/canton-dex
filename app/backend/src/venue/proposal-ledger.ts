@@ -14,18 +14,19 @@ import {
 import { loadPackages, loadRegistryPackages } from './packages.js';
 import { getFactoryCids, operatorLedger, parseTokenDecimals } from './pools.js';
 
-const reviewWindowMs = 15 * 60_000;
+/** How long the DVV can accept a proposal, unless the registry's maximum TTL is shorter. */
+export const reviewWindowMs = 24 * 60 * 60_000;
 
 export interface DvvSnapshot {
   ledger: Ledger;
   offset: number;
 }
 
-export function getProposalFactories(config: Contract) {
-  return getFactoryCids(config, ['base', 'quote', 'lp'], ['allocationFactory', 'settlementFactory']);
+export function getProposalFactories(settings: JsonObject) {
+  return getFactoryCids(settings, ['base', 'quote', 'lp'], ['allocationFactory', 'settlementFactory']);
 }
 
-function getProposalTokens(pools: readonly Contract[], proposals: readonly Contract[], dvv: string) {
+function getSeedTokens(pools: readonly Contract[], proposals: readonly Contract[], dvv: string) {
   const tokens = new Map(reserveInstruments);
   for (const { value } of pools) {
     tokens.delete(parsePoolInstrument(value.lpToken).id);
@@ -91,7 +92,7 @@ export async function loadProposalVenue(operator: string, dvv: string, snapshot?
     factoryCid: current.contractId,
     settlementDeadline: new Date(deadline).toISOString(),
     reviewUntilMs: deadline - minDeadlineMs,
-    tokens: getProposalTokens(pools, currentProposals, dvv),
+    tokens: getSeedTokens(pools, currentProposals, dvv),
   };
   return { options, pools, proposals, currentProposals };
 }

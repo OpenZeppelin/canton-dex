@@ -11,7 +11,7 @@ import {
   ALLOCATION_SENDER_SIDE,
   createLiquidityExercise,
   createSwapExercise,
-  createSwapRecoveryExercise,
+  createAllocationWithdrawalExercise,
   getSwapInputInstrument,
   isSwapDeadlineInRange,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
@@ -334,7 +334,7 @@ export async function approveCip103SwapRecovery(
   if (!Value.Check(activeAllocation, await wallet.loadContract(partyId, contractId, ALLOCATION_INTERFACE_ID)))
     throw new Error('Your participant could not verify the swap allocation to withdraw.');
   const transaction = { commandId: await toSwapRecoveryCommandId(contractId), actAs: [partyId], synchronizerId };
-  const commands = [createSwapRecoveryExercise(allocationInterfaceId, contractId, partyId)];
+  const commands = [createAllocationWithdrawalExercise(allocationInterfaceId, contractId, partyId)];
   await wallet.approveTransaction({ ...transaction, disclosedContracts: [disclosedContract], commands }, onLateFailure);
 }
 

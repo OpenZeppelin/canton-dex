@@ -32,16 +32,39 @@ export const PoolProposalTerms = Type.Object(
   { additionalProperties: false },
 );
 export type PoolProposalTerms = Static<typeof PoolProposalTerms>;
+
+/** What the ledger decided about a published proposal. */
+export const PublishedProposalStatus = Type.Union([
+  Type.Literal('PENDING'),
+  Type.Literal('CREATED'),
+  Type.Literal('REJECTED'),
+  Type.Literal('WITHDRAWN'),
+  Type.Literal('EXPIRED'),
+]);
+export type PublishedProposalStatus = Static<typeof PublishedProposalStatus>;
+
+/** Where one token of the seed stands: never funded, locked in its allocation, or back with the operator. */
+const SeedLegState = Type.Union([Type.Literal('unfunded'), Type.Literal('locked'), Type.Literal('recovered')]);
+export type SeedLegState = Static<typeof SeedLegState>;
+
+/** Where the seed of a proposal whose pool was not created stands, and when the operator can recover it. */
+export const SeedState = Type.Object({
+  base: SeedLegState,
+  quote: SeedLegState,
+  recoverAfterMs: Type.Integer(),
+  canRecover: Type.Boolean(),
+});
+export type SeedState = Static<typeof SeedState>;
+
+/**
+ * An operator's proposal: published with its ledger status, `UNPUBLISHED` until Canton confirms it, or `REFUSED` when
+ * Canton refused its funding or publication, and its seed, if any is funded.
+ */
 export const PoolProposal = Type.Object({
   ...terms,
   requestId: contractIdText,
-  status: Type.Union([
-    Type.Literal('PENDING'),
-    Type.Literal('CREATED'),
-    Type.Literal('REJECTED'),
-    Type.Literal('WITHDRAWN'),
-    Type.Literal('EXPIRED'),
-  ]),
+  status: Type.Union([PublishedProposalStatus, Type.Literal('UNPUBLISHED'), Type.Literal('REFUSED')]),
+  seed: Type.Union([SeedState, Type.Null()]),
 });
 export type PoolProposal = Static<typeof PoolProposal>;
 
@@ -50,21 +73,6 @@ export const SeedRecovery = Type.Object(
   { additionalProperties: false },
 );
 export type SeedRecovery = Static<typeof SeedRecovery>;
-
-const seedAllocation = Type.Union([
-  Type.Object({ id: contractIdText, amount: positiveAmount, recovered: Type.Boolean() }),
-  Type.Null(),
-]);
-export const PoolSeed = Type.Object({
-  requestId: contractIdText,
-  settlementDeadline: venue.settlementDeadline,
-  base: seedAllocation,
-  quote: seedAllocation,
-  canWithdrawProposal: Type.Boolean(),
-  recoverAfterMs: Type.Integer(),
-  canRecover: Type.Boolean(),
-});
-export type PoolSeed = Static<typeof PoolSeed>;
 
 export const PoolProposalReview = Type.Object({
   ...terms,
