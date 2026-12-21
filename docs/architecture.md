@@ -5,9 +5,14 @@ which key, and where an adopter's custody, compliance and risk management
 systems connect to it. The [DEX design](dex.md) explains why the venue is
 shaped this way; the [threat model](threat-model.md) covers what can go wrong.
 
+A typical adopter is a financial institution, such as a bank or a broker,
+that already knows its customers. It runs the venue, or has an operator run
+it, and gives those customers on-chain trading without verifying them again
+(section 6).
+
 ## 1. Components
 
-![Component map: the venue in violet, Canton and trader infrastructure in grey, adopter systems in orange](images/architecture-component-map.svg)
+![Component map: the trader side on the left, the venue in violet, adopter systems in orange on the right, Canton below](images/architecture-component-map.svg)
 
 - **Venue.** What this repository delivers: the UI, the backend with its
   PostgreSQL database, the operator's participant node and the Daml package
@@ -18,8 +23,10 @@ shaped this way; the [threat model](threat-model.md) covers what can go wrong.
 - **Venue authority.** `dvv` signs every pool, every grant and every
   receipt. Its keys are held by the venue's consortium, separately from the
   operator, and the consortium approves its transactions.
-- **Trader organization.** The trader's wallet or custodian, and, for a
-  party the trader hosts itself, its own participant node.
+- **Trader side.** The trader's wallet or custodian and, for a party not
+  hosted by the venue, the participant node that hosts it: the trader's own,
+  or its wallet provider's. A wallet provider connects through the CIP-0103
+  dApp API (section 5).
 - **Canton Network.** CIP-0112 token registries hold every holding and
   allocation; the Global Synchronizer orders and confirms transactions.
 - **Adopter systems.** Identity verification, screening, risk limits,
@@ -84,6 +91,7 @@ settlement.
 | Pattern | Where it connects | What the venue provides |
 |---|---|---|
 | **Self-custody.** The key stays in the trader's wallet and the venue hosts the party | Party registration at onboarding; signing a prepared request | The client decodes each prepared transaction and checks it against the terms the trader reviewed before the wallet signs |
+| **Wallet provider.** A provider's CIP-0103 wallet holds the key, and the provider's node hosts the party | The CIP-0103 dApp API the venue UI connects to: it lists the trader's accounts, reads the grant and holdings on the provider's node and asks the wallet to approve each request | The UI builds the request from what it read on that node; the wallet prepares, signs and submits it. The venue needs no access to the provider's node and never sees the key. The reference client connects through `@canton-network/dapp-sdk`, to a browser-extension wallet or a Wallet Gateway |
 | **Institutional custodian or own validator.** The party lives on the institution's node and the custodian's MPC or HSM signs | Linking an existing party at onboarding: the backend checks its hosting and the packages its hosts vet, and the trader proves control with a transaction from its wallet | A request is an ordinary command on the trader's own node; withdrawing after the deadline needs no venue infrastructure |
 | **Policy-based approval.** A custodian's policy engine approves each request | Between the prepared request and the signature | Every request fixes the amount given, the minimum received and the deadline, so an approval is bounded; the checks of a prepared request (`app/shared/src/prepared-request.ts`) can be reused by a policy engine |
 | **Venue keys.** `dvv` held by a consortium, separate from the operator | Who holds `dvv`'s keys | The operator's identity cannot act as `dvv`; the operator reaches `dvv`'s authority only through the delegation |
@@ -111,6 +119,7 @@ the freeze. The listing policy records each instrument's powers.
 
 | Pattern | Where it connects | What the venue provides |
 |---|---|---|
+| **An institution's verified customers** | The operator's review of an application: the institution's KYC records stand behind the approval instead of new documents | The same per-pool grant; identity data stays with the institution, which keeps the customer relationship |
 | **KYC/KYB to a pool-access credential** | The operator's review of an application (legal name, country, documents) | Approval issues a `PoolAccess` grant per pool, signed by `dvv`; every request and every settlement checks it. The reference deployment reviews by hand, on simulated documents |
 | **Eligibility over time** | Revoking a grant after a re-verification or a sanctions hit | `VenueDelegation_RevokePoolAccess`; a revoked grant blocks new requests, and pending ones are returned with the reason `access` |
 | **Screening before settlement** | The dry run that precedes every settlement attempt | A request that fails is returned with the reason `screening`; the contracts accept that code. A screening service that is unavailable should hold requests back, and the trader withdraws at the deadline |
@@ -125,8 +134,8 @@ Each stakeholder sees only its own contracts
 
 ## 7. Risk management
 
-*Which limits can I apply, how do I stop the venue, and how do I learn that
-something is wrong?*
+*Which limits can I apply, how do I stop the venue, how is the operator paid,
+and how do I learn that something is wrong?*
 
 ![Risk: the venue's operating states and who moves between them](images/architecture-operating-states.svg)
 
@@ -144,6 +153,30 @@ screening: the dry run before each settlement attempt. Size per party or per
 pool, price impact computed from the reserves the backend already reads, and
 exposure across pools are typical limits; a request that breaches one is
 returned with the reason `limit`.
+
+**Operator economics.** A venue runs only while its operator is paid, and how
+it is paid shapes how it orders and settles. Today the swap fee stays in the
+pool for the liquidity providers, and the operator earns nothing on ledger;
+the venue's app rewards go to `dvv` as the featured-app provider
+([network economics](dex.md#62-app-rewards)). Two models fit the design:
+
+- **An operator fee.** A share of each settled swap goes to the operator, for
+  example out of the pool fee. It pays for prompt, complete settlement in
+  arrival order and leaves the operator no reason to touch a trader's price.
+  It needs a contract change: the settle choices would pay an operator leg.
+- **Trading down to the agreed minimum.** The trader's signed `minOut` is the
+  price it agreed to. The operator settles every swap at or above it and
+  trades for itself in the same batches, keeping the difference between what
+  the curve would have paid and `minOut`: the pool prices each swap on the
+  reserves the earlier ones leave, so an operator swap placed ahead of a
+  trader's moves that trader's output toward `minOut`. The contracts allow
+  this as long as the operator trades through a party of its own, because
+  they refuse the operator's venue party as a trader. The backend would
+  depart from strict arrival order for its own requests. The trader never
+  receives less than `minOut`, but the quoted output becomes an upper bound,
+  and traders must be told: it is the ordering the
+  [threat model](dex.md#53-threat-model) lists as private MEV, so fairness
+  then rests on the disclosed terms rather than on arrival order.
 
 **Monitoring.** The signals and where each is read:
 
@@ -178,7 +211,7 @@ venue keeps the same code and changes how it is deployed:
 | Concern | Reference deployment | Production target |
 |---|---|---|
 | `dvv` transactions | accepted through a `dvv` service identity; the other `dvv` choices exercised directly | approved and signed by the consortium |
-| Onboarding | manual review of simulated documents | the adopter's KYC/KYB provider behind the review |
+| Onboarding | manual review of simulated documents | the adopter's KYC/KYB provider, or an institution's existing customer records, behind the review |
 | Instruments | demo tokens issued by `dvv` in OpenZeppelin's CIP-0112 registry, with a faucet | instruments of external registries admitted by the listing policy |
 | Auditor | none | one reading the receipts and batch results, if the adopter appoints one |
 | Screening, risk limits, monitoring | none | the adopter's systems, connected as in sections 6 and 7 |
