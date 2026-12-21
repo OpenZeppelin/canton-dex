@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 
-function getTokenHue(symbol: string) {
+/** The hue of a token's monogram, the same for every screen that shows the token. */
+export function getTokenHue(symbol: string) {
   let hash = 2166136261;
   for (let index = 0; index < symbol.length; index += 1) {
     hash ^= symbol.charCodeAt(index);
@@ -9,9 +10,11 @@ function getTokenHue(symbol: string) {
   return (hash >>> 0) % 360;
 }
 
-function TokenLogo({ symbol }: { symbol: string }) {
+/** One token's monogram, colored from its symbol, as `TokenPair` shows it. */
+export function TokenLogo({ symbol }: { symbol: string }) {
   return (
     <span
+      aria-hidden="true"
       className="pool-token-logo inline-grid size-[1.875rem] place-items-center rounded-full text-[0.625rem] font-bold text-white"
       style={{ '--token-hue': getTokenHue(symbol) } as CSSProperties}
     >

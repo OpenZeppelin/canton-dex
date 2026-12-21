@@ -20,12 +20,13 @@ import {
 } from '@openzeppelin/ui-components';
 import { Value } from '@sinclair/typebox/value';
 import { useEffect, useState } from 'react';
-import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import { ErrorBanner, useAction, useAsync, type AsyncRead } from '../../app/async';
 import { poolLoadErrorMessage, poolsLoadingMessage } from '../pools/helpers';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
 import { formatCount } from '../../app/helpers';
 import { listSeenOnboardingIds, markOnboardingSeen } from './seenOnboardings';
+import { useOnboardings } from './useOnboardings';
 
 const onboardingsHeading = 'Onboardings';
 
@@ -37,13 +38,16 @@ const getReviewLabel = ({ review }: Onboarding) =>
 export function OperatorOnboarding({
   client,
   identity = null,
+  onboardings: sharedOnboardings,
   onUnseenCountChange,
 }: {
   client: DexClient;
   identity?: string | null;
+  /** The operator workspace's read of the onboardings, which the pool pages share. */
+  onboardings?: AsyncRead<Onboarding[]>;
   onUnseenCountChange?: (count: number) => void;
 }) {
-  const onboardings = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
+  const onboardings = useOnboardings(client, sharedOnboardings);
   const [openId, setOpenId] = useState<string | null>(null);
   const [seenIds, setSeenIds] = useState(() => new Set(listSeenOnboardingIds(identity)));
   const [sort, setSort] = useState<DataTableSortState | null>(null);

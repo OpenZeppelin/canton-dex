@@ -11,7 +11,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
-import { operatorPoolPausedLabel, poolRunningLabel } from './features/pools/helpers';
+import { poolPausedBadgeLabel, poolRunningLabel, poolStatusUnavailableLabel } from './features/pools/helpers';
 import { RESULT_POLL_MS } from './features/pools/useLiquidityRequest';
 import { createBalanceForTest, createPoolForTest, mockPoolBalances } from './test/client';
 import {
@@ -362,7 +362,16 @@ it.each([
   },
 );
 
-it('asks the operator to confirm a pause and lets them resume directly', async () => {
+/** Opens the operator's pool from the catalogue and returns its page header, where its pause is. */
+async function openOperatorPool(name: string) {
+  await clickButton('Pools');
+  await clickButton(`View pool ${name}`);
+  const header = (await screen.findByRole('heading', { level: 1, name })).closest('header');
+  if (!header) throw new Error(`Expected the page header of ${name}`);
+  return within(header);
+}
+
+it('asks the operator to confirm a pause on the pool page and lets them resume directly', async () => {
   const { client, show } = operatorSetup();
   const { poolId, name } = bitcoinPool;
   client.pools.listPools.mockResolvedValue([bitcoinPool]);
@@ -375,19 +384,18 @@ it('asks the operator to confirm a pause and lets them resume directly', async (
     return Promise.resolve({ poolId, paused: false });
   });
   show();
-  await clickButton('Pools');
-  const card = within(await screen.findByRole('group', { name }));
-  expect(card.getByText(poolRunningLabel)).toBeDefined();
+  const header = await openOperatorPool(name);
+  expect(header.getByText(poolRunningLabel)).toBeDefined();
 
-  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  fireEvent.click(header.getByRole('button', { name: `Pause pool ${name}` }));
   const dialog = within(screen.getByRole('dialog', { name: `Pause ${name}?` }));
   fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
   expect(client.admin.pausePool).not.toHaveBeenCalled();
-  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  fireEvent.click(header.getByRole('button', { name: `Pause pool ${name}` }));
   await clickButton('Confirm pause');
-  await card.findByText(operatorPoolPausedLabel);
-  fireEvent.click(card.getByRole('button', { name: `Resume pool ${name}` }));
-  await card.findByText(poolRunningLabel);
+  await header.findByText(poolPausedBadgeLabel);
+  fireEvent.click(header.getByRole('button', { name: `Resume pool ${name}` }));
+  await header.findByText(poolRunningLabel);
   expect(client.admin.pausePool).toHaveBeenCalledExactlyOnceWith(poolId);
   expect(client.admin.resumePool).toHaveBeenCalledExactlyOnceWith(poolId);
 });
@@ -401,18 +409,17 @@ it('drops a pending pause confirmation once the pool is paused elsewhere, so a r
     return Promise.resolve({ poolId: bitcoinPool.poolId, paused: false });
   });
   show();
-  await clickButton('Pools');
-  const card = within(await screen.findByRole('group', { name }));
+  const header = await openOperatorPool(name);
 
-  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  fireEvent.click(header.getByRole('button', { name: `Pause pool ${name}` }));
   expect(screen.getByRole('dialog', { name: `Pause ${name}?` })).toBeDefined();
   client.pools.listPools.mockResolvedValue([{ ...bitcoinPool, paused: true }]);
   fireEvent(document, new Event('visibilitychange'));
-  await card.findByText(operatorPoolPausedLabel);
+  await header.findByText(poolPausedBadgeLabel);
   expect(screen.queryByRole('dialog')).toBeNull();
 
-  fireEvent.click(card.getByRole('button', { name: `Resume pool ${name}` }));
-  await card.findByText(poolRunningLabel);
+  fireEvent.click(header.getByRole('button', { name: `Resume pool ${name}` }));
+  await header.findByText(poolRunningLabel);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(client.admin.pausePool).not.toHaveBeenCalled();
 });
@@ -420,20 +427,21 @@ it('drops a pending pause confirmation once the pool is paused elsewhere, so a r
 it('shows no pause and offers no action while the operator’s pool list fails to reload', async () => {
   const { client, show } = operatorSetup();
   const { name } = bitcoinPool;
-  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  client.pools.listPools.mockResolvedValue([{ ...bitcoinPool, spotPrice: '100000' }]);
   client.admin.pausePool.mockImplementation(() => {
     client.pools.listPools.mockRejectedValue(new Error('Venue unavailable'));
     return Promise.resolve({ poolId: bitcoinPool.poolId, paused: true });
   });
   show();
-  await clickButton('Pools');
-  const card = within(await screen.findByRole('group', { name }));
+  const header = await openOperatorPool(name);
+  const overview = within(screen.getByRole('tabpanel', { name: 'Overview' }));
+  expect(overview.getByText('100,000')).toBeDefined();
 
-  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  fireEvent.click(header.getByRole('button', { name: `Pause pool ${name}` }));
   await clickButton('Confirm pause');
-  await card.findByText('Status unavailable');
-  expect(card.getByText('Spot price unavailable')).toBeDefined();
-  expect(card.getByRole<HTMLButtonElement>('button', { name: `Pause pool ${name}` }).disabled).toBe(true);
+  await header.findByText(poolStatusUnavailableLabel);
+  expect(overview.queryByText('100,000')).toBeNull();
+  expect(header.getByRole<HTMLButtonElement>('button', { name: `Pause pool ${name}` }).disabled).toBe(true);
 });
 
 it('abbreviates IDs in the operator list and shows them in full in the details', async () => {

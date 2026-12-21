@@ -3,6 +3,21 @@
 @import './workspace.css';
 
 @layer base {
+  /* The page keeps the scrollbar's space, so its width stays the same when a tab makes it longer or shorter. */
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  /*
+   * A Radix select or dialog adds the scrollbar's width as a margin while it locks the scroll. Where the gutter keeps
+   * that space, the margin goes. Other browsers keep the margin.
+   */
+  @supports (scrollbar-gutter: stable) {
+    html body[data-scroll-locked] {
+      margin-right: 0 !important;
+    }
+  }
+
   body {
     font-family: var(--font-sans);
     font-size: 0.9375rem;
@@ -110,3 +125,31 @@
 
 .wallet-picker { position: relative; }
 .wallet-options { position: absolute; z-index: 20; top: 100%; right: 0; display: grid; width: max-content; padding: 0.5rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--card, white); box-shadow: var(--shadow-popover); }
+
+/*
+ * A tab change fades only the panel that useTabFade marks: out, then in once the exit ends. The rest of the page, its
+ * tabs and headers included, is not captured, so it changes at once and stays usable. These rules apply only during
+ * such a fade.
+ */
+html.tab-panel-fade {
+  --tab-fade-out: 80ms;
+  --tab-fade-in: 90ms;
+  view-transition-name: none;
+}
+/* Clicks reach the tabs during the fade, but not the controls of a panel that is not visible yet. */
+html.tab-panel-fade::view-transition { pointer-events: none; }
+html.tab-panel-fade .tab-panel-fading { view-transition-name: tab-panel; pointer-events: none; }
+html.tab-panel-fade::view-transition-group(tab-panel) { animation: none; }
+html.tab-panel-fade::view-transition-old(tab-panel) {
+  animation: tab-panel-fade-out var(--tab-fade-out) ease-in both;
+}
+html.tab-panel-fade::view-transition-new(tab-panel) {
+  animation: tab-panel-fade-in var(--tab-fade-in) ease-out var(--tab-fade-out) both;
+}
+@keyframes tab-panel-fade-out { to { opacity: 0; } }
+@keyframes tab-panel-fade-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html.tab-panel-fade::view-transition-old(tab-panel),
+  html.tab-panel-fade::view-transition-new(tab-panel) { animation: none; }
+}

@@ -4,13 +4,21 @@ import {
   type CancelReason,
   type LiquidityRequestState,
   type LiquidityRequestSummary,
+  type PoolReserves,
   type PoolSummary,
   type Position,
   type SwapRecovery,
   type SwapRequest,
   type SwapSettlement,
 } from '@canton-dex/client';
-import { DAML_DECIMAL_PLACES, decimalToUnits, MAX_SETTLEMENT_DEFERRALS, unitsToDecimal } from '@canton-dex/shared';
+import {
+  DAML_DECIMAL_PLACES,
+  decimalToUnits,
+  isPositiveDecimal,
+  isQuantized,
+  MAX_SETTLEMENT_DEFERRALS,
+  unitsToDecimal,
+} from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
 export const poolsLoadingMessage = 'Loading pools…';
@@ -21,6 +29,8 @@ export const swapReservesConflictMessage =
 export const poolPausedLabel = 'Paused by the operator: new requests open once it resumes';
 export const operatorPoolPausedLabel = 'Paused: requests queue, nothing settles';
 export const poolRunningLabel = 'Running';
+export const poolPausedBadgeLabel = 'Paused';
+export const poolStatusUnavailableLabel = 'Status unavailable';
 export const deadlineRangeUnavailableMessage = 'The deadline range appears once you can swap in this pool.';
 export const poolPausedMessage = 'The operator paused this pool, so it settles nothing until the pool resumes.';
 /** The tolerances a trader picks from, in basis points. */
@@ -342,4 +352,155 @@ export function toImpliedQuoteAmount(baseAmount: string, { numerator, denominato
   const step = 10n ** BigInt(DAML_DECIMAL_PLACES - decimals);
   const units = ((decimalToUnits(baseAmount) * numerator) / denominator / step) * step;
   return units > 0n ? unitsToDecimal(units) : undefined;
+}
+
+/** A summary shows an amount of one or more with two decimal places. */
+const SUMMARY_FRACTION_DIGITS = 2;
+/** A summary shows an amount below one with its first four significant digits. */
+const SUMMARY_SIGNIFICANT_DIGITS = 4;
+
+const groupThousands = (whole: bigint) => String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/** Nonnegative decimal text with any number of decimal places, such as a spot price, as units and decimal places. */
+function parseDecimalText(amount: string) {
+  const [whole = '0', fraction = ''] = amount.split('.');
+  return { units: BigInt(whole + fraction), decimals: fraction.length };
+}
+
+/** An amount in full, with its whole part in groups of three digits, such as `1,250,000.125`. */
+export function formatGroupedAmount(amount: string) {
+  const [whole = '0', fraction = ''] = amount.split('.');
+  const shownFraction = fraction.replace(/0+$/, '');
+  return `${groupThousands(BigInt(whole))}${shownFraction ? `.${shownFraction}` : ''}`;
+}
+
+/**
+ * An amount for a summary, with its whole part in groups of three digits. A whole amount has no decimal places, such as
+ * `1,250,000`. Another amount of one or more has two, such as `12.50`. An amount below one keeps its first four
+ * significant digits, such as `0.001235`, so a positive amount never reads as zero.
+ */
+export function formatSummaryAmount(amount: string) {
+  const { units, decimals } = parseDecimalText(amount);
+  const unit = 10n ** BigInt(decimals);
+  if (units % unit === 0n) return groupThousands(units / unit);
+  const places =
+    units >= unit
+      ? SUMMARY_FRACTION_DIGITS
+      : Math.min(decimals, decimals - String(units).length + SUMMARY_SIGNIFICANT_DIGITS);
+  const rounded =
+    places >= decimals
+      ? units * 10n ** BigInt(places - decimals)
+      : (units + 10n ** BigInt(decimals - places) / 2n) / 10n ** BigInt(decimals - places);
+  const scale = 10n ** BigInt(places);
+  const digits = String(rounded % scale)
+    .padStart(places, '0')
+    .padEnd(SUMMARY_FRACTION_DIGITS, '0');
+  const fraction = digits.slice(0, SUMMARY_FRACTION_DIGITS) + digits.slice(SUMMARY_FRACTION_DIGITS).replace(/0+$/, '');
+  return `${groupThousands(rounded / scale)}.${fraction}`;
+}
+
+/** The most decimal places a quotient takes to show its first significant digits. */
+const MAX_QUOTIENT_DECIMALS = 60;
+
+/**
+ * `numerator / denominator` as decimal text, rounded down, with ten decimal places or more: enough for its first four
+ * significant digits, so a small positive quotient keeps its digits. Both operands are units of the same scale.
+ */
+function toSignificantQuotient(numerator: bigint, denominator: bigint) {
+  let decimals = DAML_DECIMAL_PLACES;
+  const shift = () => (numerator * 10n ** BigInt(decimals)) / denominator;
+  let quotient = shift();
+  while (quotient < 10n ** BigInt(SUMMARY_SIGNIFICANT_DIGITS - 1) && decimals < MAX_QUOTIENT_DECIMALS) {
+    decimals += 1;
+    quotient = shift();
+  }
+  return unitsToDecimal(quotient, decimals);
+}
+
+/** What a pool holds, valued in its quote token at its own spot price, and what one LP token is worth. */
+export interface PoolValue {
+  /** What each reserve is worth: the base reserve at the spot price is worth the quote reserve. */
+  reserveValue: string;
+  /** Both reserves together: twice the quote reserve. */
+  totalValue: string;
+  /** The total value over the whole LP supply, the locked supply included, or undefined without LP supply. */
+  lpTokenValue: string | undefined;
+}
+
+/** The value of the pool's reserves, or undefined while the pool state is unavailable or a reserve is not positive. */
+export function findPoolValue(reserves: PoolReserves | null): PoolValue | undefined {
+  if (!reserves || !isPositiveDecimal(reserves.baseReserve) || !isPositiveDecimal(reserves.quoteReserve)) return;
+  // The spot price is quoteReserve / baseReserve, so the base reserve at that price is worth the quote reserve.
+  const reserveUnits = decimalToUnits(reserves.quoteReserve);
+  const totalUnits = 2n * reserveUnits;
+  return {
+    reserveValue: unitsToDecimal(reserveUnits),
+    totalValue: unitsToDecimal(totalUnits),
+    lpTokenValue: isPositiveDecimal(reserves.lpTokenSupply)
+      ? toSignificantQuotient(totalUnits, decimalToUnits(reserves.lpTokenSupply))
+      : undefined,
+  };
+}
+
+/** The part as a whole percentage of the total, such as `50%`. */
+export function formatValueShare(part: string, total: string) {
+  const totalUnits = decimalToUnits(total);
+  return `${String((decimalToUnits(part) * 100n + totalUnits / 2n) / totalUnits)}%`;
+}
+
+/** The LP supply that holders can redeem: the total less the seed's locked supply, if the supplies are valid. */
+export function findCirculatingSupply({ lpTokenSupply, lockedSupply }: PoolReserves) {
+  if (![lpTokenSupply, lockedSupply].every((supply) => isQuantized(supply, DAML_DECIMAL_PLACES))) return;
+  const circulating = decimalToUnits(lpTokenSupply) - decimalToUnits(lockedSupply);
+  return circulating < 0n ? undefined : unitsToDecimal(circulating);
+}
+
+/** A party hint longer than this shows its first characters only. */
+const SHORT_PARTY_HINT_LENGTH = 12;
+
+/**
+ * A Canton party ID shortened for a table cell: its hint, cut after twelve characters, and the ends of its namespace,
+ * such as `demo-dvv::1220…7fa1` or `dex_patagon…::1220…199b`.
+ */
+export function formatShortPartyId(partyId: string) {
+  const separator = partyId.lastIndexOf('::');
+  if (separator < 0) return formatShortId(partyId);
+  const hint = partyId.slice(0, separator);
+  const shownHint =
+    hint.length > SHORT_PARTY_HINT_LENGTH ? `${hint.slice(0, SHORT_PARTY_HINT_LENGTH - 1)}…` : hint;
+  const namespace = truncateMiddle(partyId.slice(separator + 2), { headLength: 4, tailLength: 4 });
+  return `${shownHint}::${namespace}`;
+}
+
+/** Up to two capital letters from the first words of a name, such as `AC` for Andes Capital. */
+export function getInitials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? `${words[0]?.[0] ?? ''}${words[1]?.[0] ?? ''}` : (words[0]?.slice(0, 2) ?? '');
+  return letters.toUpperCase() || '?';
+}
+
+/** The browser's calendar day of a moment, such as `2026-12-21`. */
+export function getLocalDayKey(time: Date) {
+  const month = String(time.getMonth() + 1).padStart(2, '0');
+  const day = String(time.getDate()).padStart(2, '0');
+  return `${String(time.getFullYear())}-${month}-${day}`;
+}
+
+/** The last `count` calendar days in the browser's time zone, oldest first, ending with the day of `now`. */
+export function listLocalDays(count: number, now: Date) {
+  return Array.from({ length: count }, (_, index) => {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (count - 1 - index));
+    return { key: getLocalDayKey(day), date: day };
+  });
+}
+
+/** How many of the moments fall on each of the days, in the days' order. Moments on other days are left out. */
+export function countByLocalDay(times: readonly string[], days: readonly { key: string }[]) {
+  const counts = new Map(days.map(({ key }) => [key, 0]));
+  for (const time of times) {
+    const key = getLocalDayKey(new Date(time));
+    const count = counts.get(key);
+    if (count !== undefined) counts.set(key, count + 1);
+  }
+  return days.map(({ key }) => counts.get(key) ?? 0);
 }

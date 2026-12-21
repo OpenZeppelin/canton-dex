@@ -1,46 +1,56 @@
-import type { DexClient, PoolSummary } from '@canton-dex/client';
-import {
-  Button,
-  Card,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@openzeppelin/ui-components';
-import { useState } from 'react';
-import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import type { DexClient, Onboarding } from '@canton-dex/client';
+import { Button, Card } from '@openzeppelin/ui-components';
+import { useEffect, useRef, useState } from 'react';
+import { ErrorBanner, useAsync, type AsyncRead } from '../../app/async';
 import {
   formatPoolSpotPrice,
   operatorPoolPausedLabel,
   poolLoadErrorMessage,
   poolRunningLabel,
   poolsLoadingMessage,
+  poolStatusUnavailableLabel,
 } from './helpers';
+import { OperatorPoolCard } from './OperatorPoolCard';
+import { OperatorPoolPage } from './OperatorPoolPage';
 import { PoolProposalReviews, PoolProposals } from './PoolProposals';
+import { usePermittedRead } from './usePermittedRead';
 import './pools.css';
 
 const createdPoolElementId = 'created-pool';
 
 /**
- * The venue's pools and pool proposals. The operator sees its delegated pools, each with its pause, and proposes new
- * pools; the DVV sees its pools and accepts proposals. The backend records a paused pool's requests but settles none.
- * After a failed read the pause is unknown, so the card shows no status and offers no action until a read succeeds.
+ * The venue's pools and pool proposals. The operator sees its delegated pools and opens one for its details and its
+ * pause, and proposes new pools; the DVV sees its pools and accepts proposals. The backend records a paused pool's
+ * requests but settles none. After a failed read the pause is unknown, so no status shows and no pause is offered until
+ * a read succeeds.
  */
-export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATOR' | 'DVV' }) {
-  const pools = useAsync((signal) => client.pools.listPools({ signal }), { pollWhile: () => true });
+export function VenuePools({
+  client,
+  role,
+  onboardings,
+}: {
+  client: DexClient;
+  role: 'OPERATOR' | 'DVV';
+  /** The operator workspace's read of the onboardings, for the access of each pool. */
+  onboardings?: AsyncRead<Onboarding[]> | undefined;
+}) {
+  const read = useAsync((signal) => client.pools.listPools({ signal }), { pollWhile: () => true });
+  const operator = role === 'OPERATOR';
+  // The operator sees no pool of a read that the venue refused, also after a later failure of another kind.
+  const permitted = usePermittedRead(read);
+  const pools = operator ? permitted : read;
   const [createdId, setCreatedId] = useState<string>();
   const [highlighted, setHighlighted] = useState(false);
   const created = !pools.error && pools.data?.find((pool) => pool.poolId === createdId);
-  const operator = role === 'OPERATOR';
-  const [pauseId, setPauseId] = useState<string>();
-  const poolToPause = pools.data?.find((pool) => pool.poolId === pauseId && !pool.paused);
-  // A pool paused elsewhere ends the selection, so a later resume does not reopen the confirmation.
-  if (pauseId && !pools.error && pools.data && !poolToPause) setPauseId(undefined);
-  function cancelPause() {
-    setPauseId(undefined);
-  }
+  const [openPoolId, setOpenPoolId] = useState<string>();
+  const catalogueHeading = useRef<HTMLHeadingElement>(null);
+  const returnedFromPool = useRef(false);
+
+  useEffect(() => {
+    if (openPoolId || !returnedFromPool.current) return;
+    returnedFromPool.current = false;
+    catalogueHeading.current?.focus();
+  }, [openPoolId]);
 
   function onCreated(poolId: string) {
     setCreatedId(poolId);
@@ -57,27 +67,49 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
     setHighlighted(true);
   }
 
-  const changePause = useAction(async ({ poolId, paused }: PoolSummary) => {
-    try {
-      await (paused ? client.admin.resumePool(poolId) : client.admin.pausePool(poolId));
-    } finally {
-      // A pause that answers 503 is saved all the same.
-      pools.reload();
-    }
-  });
-
   return (
-    <section className="flex flex-col gap-6">
-      <h1>Pools</h1>
-      <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />
-      <ErrorBanner error={changePause.error} title="Could not change the pause" />
-      {!pools.data && !pools.error && <p role="status">{poolsLoadingMessage}</p>}
-      {!pools.error && pools.data?.length === 0 && <p>{operator ? 'No delegated pools.' : 'No pools for this DVV.'}</p>}
-      {pools.data && pools.data.length > 0 && (
-        <div className="pool-catalogue-grid">
-          {pools.data.map((pool) => {
-            const action = pool.paused ? 'Resume' : 'Pause';
-            return (
+    <section className={operator ? 'venue-workspace operator-pools' : undefined}>
+      {operator && openPoolId && (
+        <OperatorPoolPage
+          key={openPoolId}
+          client={client}
+          // A pool that a successful read no longer lists is gone; a failed read keeps the last one shown.
+          pool={pools.data?.find(({ poolId }) => poolId === openPoolId)}
+          pools={pools}
+          onboardings={onboardings}
+          onBack={() => {
+            returnedFromPool.current = true;
+            setOpenPoolId(undefined);
+          }}
+        />
+      )}
+      {/* The catalogue stays mounted under an open pool, so a pool proposal in progress keeps its state. */}
+      <div className="flex flex-col gap-6" hidden={operator && openPoolId !== undefined}>
+        <h1 ref={catalogueHeading} tabIndex={-1}>
+          Pools
+        </h1>
+        <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />
+        {!pools.data && !pools.error && <p role="status">{poolsLoadingMessage}</p>}
+        {!pools.error && pools.data?.length === 0 && (
+          <p>{operator ? 'No delegated pools.' : 'No pools for this DVV.'}</p>
+        )}
+        {operator && pools.data && pools.data.length > 0 && (
+          <div className="operator-pool-grid">
+            {pools.data.map((pool) => (
+              <OperatorPoolCard
+                key={pool.poolId}
+                pool={pool}
+                unavailable={pools.error !== undefined}
+                onOpen={() => {
+                  setOpenPoolId(pool.poolId);
+                }}
+              />
+            ))}
+          </div>
+        )}
+        {!operator && pools.data && pools.data.length > 0 && (
+          <div className="pool-catalogue-grid">
+            {pools.data.map((pool) => (
               <Card
                 role="group"
                 aria-label={pool.name}
@@ -96,68 +128,26 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
                 <h2>{pool.name}</h2>
                 <p className="break-words text-sm text-muted-foreground">{formatPoolSpotPrice(pool, pools.error)}</p>
                 <p className="text-sm text-muted-foreground">
-                  {pools.error ? 'Status unavailable' : pool.paused ? operatorPoolPausedLabel : poolRunningLabel}
+                  {pools.error ? poolStatusUnavailableLabel : pool.paused ? operatorPoolPausedLabel : poolRunningLabel}
                 </p>
-                {operator && (
-                  <div className="pool-card-actions">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={changePause.pending || pools.error !== undefined}
-                      onClick={() => {
-                        if (pool.paused) void changePause.perform(pool);
-                        else setPauseId(pool.poolId);
-                      }}
-                      aria-label={`${action} pool ${pool.name}`}
-                    >
-                      {action}
-                    </Button>
-                  </div>
-                )}
               </Card>
-            );
-          })}
-        </div>
-      )}
-      {operator && poolToPause && (
-        <Dialog open onOpenChange={cancelPause}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Pause {poolToPause.name}?</DialogTitle>
-              <DialogDescription>
-                New quotes, settlements and fund returns stop until you resume this pool. Existing requests stay queued.
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="ghost" onClick={cancelPause}>
-                Cancel
-              </Button>
-              <Button
-                disabled={changePause.pending || !!pools.error}
-                onClick={() => {
-                  setPauseId(undefined);
-                  void changePause.perform(poolToPause);
-                }}
-              >
-                Confirm pause
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-      {created && (
-        <p role="status">
-          Pool created.{' '}
-          <Button variant="link" type="button" className="h-auto p-0" onClick={onViewCreated}>
-            View {created.name}
-          </Button>
-        </p>
-      )}
-      {operator ? (
-        <PoolProposals admin={client.admin} pools={pools.data ?? []} />
-      ) : (
-        <PoolProposalReviews governance={client.governance} onCreated={onCreated} />
-      )}
+            ))}
+          </div>
+        )}
+        {created && (
+          <p role="status">
+            Pool created.{' '}
+            <Button variant="link" type="button" className="h-auto p-0" onClick={onViewCreated}>
+              View {created.name}
+            </Button>
+          </p>
+        )}
+        {operator ? (
+          <PoolProposals admin={client.admin} pools={pools.data ?? []} />
+        ) : (
+          <PoolProposalReviews governance={client.governance} onCreated={onCreated} />
+        )}
+      </div>
     </section>
   );
 }

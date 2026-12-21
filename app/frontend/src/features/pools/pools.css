@@ -121,3 +121,687 @@
   min-width: 0;
   gap: 18px;
 }
+
+/*
+ * A taller operation that fades out stays inside the ticket: the fade clips it 20px out from the new operation, within
+ * the ticket's padding, so shadows near the edge stay whole. Other tab fades do not clip.
+ */
+html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-panel) {
+  overflow: clip;
+  overflow-clip-margin: 20px;
+}
+
+/* The operator's pools: a catalogue of two columns and a page per pool, as wide as the operator tabs. */
+.operator-pools {
+  --pool-deposit-color: #0ea5b7;
+  --pool-withdrawal-color: #f26d6d;
+  --pool-swap-color: var(--workspace-accent);
+}
+
+.operator-pools .pool-panel,
+.operator-pools .pool-metric,
+.pool-overview-card {
+  min-width: 0;
+  border: 1px solid var(--workspace-border);
+  border-radius: 1.25rem;
+  background: var(--card);
+  box-shadow: var(--workspace-shadow);
+}
+
+.pool-muted,
+.operator-pools dt {
+  color: var(--workspace-muted);
+}
+
+.pool-unit {
+  color: var(--workspace-muted);
+  font-size: 0.6em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.pool-status-badge {
+  padding: 0.3rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.pool-status-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.pool-copyable-id {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pool-copyable-id code {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pool-copy-button {
+  flex: none;
+  width: 1.9rem;
+  height: 1.9rem;
+  color: var(--workspace-muted);
+}
+
+.pool-copy-button svg {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+
+/* Catalogue */
+.operator-pool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+.pool-overview-card {
+  display: grid;
+  gap: 1.5rem;
+  padding: 1.75rem;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.pool-overview-card:hover {
+  border-color: var(--workspace-border-strong);
+}
+
+.pool-overview-card:has(.pool-view-button:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.pool-overview-card-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+}
+
+.pool-overview-card-heading .pool-token-logo {
+  width: 2.75rem;
+  height: 2.75rem;
+  font-size: 0.85rem;
+}
+
+.pool-overview-card-heading h2 {
+  font-size: 1.45rem;
+  overflow-wrap: anywhere;
+}
+
+.pool-overview-card-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.4rem 0;
+}
+
+.pool-overview-card-figures dt {
+  font-size: 0.9375rem;
+}
+
+.pool-overview-card-total {
+  grid-column: 1 / -1;
+}
+
+.pool-overview-card-total dd {
+  font-size: 2.25rem;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+
+.pool-overview-card-reserve dd {
+  font-size: 1.6rem;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.pool-overview-card-reserve + .pool-overview-card-reserve {
+  padding-left: 1.4rem;
+  border-left: 1px solid var(--workspace-border);
+}
+
+.pool-overview-card-footer {
+  padding-top: 1rem;
+  border-top: 1px solid var(--workspace-border);
+}
+
+.pool-view-button {
+  width: 100%;
+  height: auto;
+  justify-content: space-between;
+  padding: 0;
+  color: var(--workspace-accent);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+/* Pool page */
+.operator-pool-page,
+.pool-tab-panel,
+.pool-overview,
+.pool-activity,
+.pool-access,
+.pool-technical {
+  display: grid;
+  min-width: 0;
+  gap: 1.5rem;
+}
+
+.pool-back-link {
+  justify-self: start;
+  height: auto;
+  gap: 0.5rem;
+  padding: 0;
+  color: var(--workspace-accent);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.pool-detail-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.pool-detail-pair .pool-token-logo {
+  width: 3.6rem;
+  height: 3.6rem;
+  font-size: 1.15rem;
+}
+
+.pool-detail-pair .pool-token-logo + .pool-token-logo {
+  margin-left: -0.9rem;
+}
+
+.pool-detail-title {
+  display: grid;
+  min-width: 0;
+  gap: 0.4rem;
+}
+
+.pool-detail-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.pool-detail-contract {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 1rem;
+  color: var(--workspace-muted);
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+}
+
+.pool-pause-button {
+  height: 3rem;
+  gap: 0.6rem;
+  padding-inline: 1.4rem;
+  border-radius: 0.8rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.pool-detail-tabs {
+  gap: 1.5rem;
+  overflow: visible;
+}
+
+.pool-subtabs {
+  height: auto;
+  justify-content: flex-start;
+  gap: 2.5rem;
+  padding: 0;
+  overflow: visible;
+  border-bottom: 1px solid var(--workspace-border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.pool-subtab {
+  flex: none;
+  margin-bottom: -1px;
+  padding: 0.7rem 0.4rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--workspace-muted);
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.pool-subtab[data-state='active'] {
+  border-bottom-color: var(--workspace-accent);
+  background: transparent;
+  box-shadow: none;
+  color: var(--workspace-accent);
+}
+
+.pool-panel {
+  display: grid;
+  gap: 1.25rem;
+  padding: 1.6rem 1.75rem;
+}
+
+.pool-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.pool-panel-title svg {
+  width: 2rem;
+  height: 2rem;
+  stroke-width: 1.5;
+}
+
+.pool-gone-heading {
+  font-size: 1.5rem;
+}
+
+.pool-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.pool-table {
+  border: 0;
+}
+
+/* Abbreviated IDs and amounts wrap inside the 60rem workspace instead of widening the table. */
+.pool-table th,
+.pool-table td {
+  padding-inline: 0.75rem;
+}
+
+.pool-table code {
+  font-size: 0.85rem;
+}
+
+.pool-token-label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.75rem;
+  font-weight: 600;
+}
+
+/* Overview */
+.pool-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.pool-metric {
+  padding: 1.4rem 1.6rem;
+}
+
+.pool-metric-label {
+  font-size: 0.95rem;
+}
+
+.pool-metric-value {
+  margin-top: 0.35rem;
+  font-size: 2.1rem;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+
+.pool-metric-note {
+  color: var(--workspace-muted);
+}
+
+.pool-overview-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 1.25rem;
+}
+
+/* Both panels take the row's height: their first figures align at the top and their last ones at the bottom. */
+.pool-overview-columns > .pool-panel {
+  align-content: space-between;
+}
+
+.pool-figure-list {
+  display: grid;
+}
+
+.pool-figure-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.8rem;
+  border-bottom: 1px solid var(--workspace-border);
+}
+
+.pool-figure-list:not(.pool-figure-list-ruled) .pool-figure-row dd {
+  font-size: 1.3rem;
+  font-weight: 650;
+}
+
+.pool-figure-row dt {
+  min-width: 0;
+}
+
+.pool-figure-row dd {
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.pool-figure-list-ruled {
+  border-top: 1px solid var(--workspace-border);
+}
+
+.pool-figure-list-ruled .pool-figure-row:last-child {
+  border-bottom: 0;
+}
+
+.pool-figure-row .pool-token-label {
+  color: var(--workspace-text);
+  font-size: 1.1rem;
+}
+
+.pool-composition {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.pool-composition h3 {
+  color: var(--workspace-muted);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.pool-composition-bar {
+  display: flex;
+  height: 0.85rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--workspace-panel);
+}
+
+.pool-composition-bar span {
+  background: oklch(0.68 0.15 var(--token-hue));
+}
+
+.pool-composition-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  color: var(--workspace-muted);
+}
+
+.pool-lp-supply {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.pool-lp-total {
+  font-size: 2.2rem;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+
+.pool-lp-symbol {
+  color: var(--workspace-muted);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* Activity */
+.pool-range-picker {
+  display: inline-flex;
+  padding: 0.2rem;
+  border: 1px solid var(--workspace-border);
+  border-radius: 0.7rem;
+  background: var(--card);
+}
+
+.pool-range-picker button {
+  min-width: 3.5rem;
+  border-radius: 0.5rem;
+}
+
+.pool-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.pool-chart-card {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem 1.4rem 1rem;
+  border-color: var(--workspace-border);
+  border-radius: 1.1rem;
+  box-shadow: var(--workspace-shadow);
+}
+
+.pool-chart-title {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 1.1rem;
+}
+
+.pool-chart-title svg {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.pool-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 8rem auto;
+  gap: 0.45rem 0.6rem;
+}
+
+/* The scale keeps one digit of width while the requests load, so the plot barely moves when they arrive. */
+.pool-chart-scale {
+  min-width: 1ch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-block: -0.5em;
+  color: var(--workspace-muted);
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+
+.pool-chart-plot {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: flex-end;
+  gap: var(--pool-chart-gap, 0.5rem);
+  padding-inline: 0.35rem;
+  border-left: 1px solid var(--workspace-border-strong);
+  border-bottom: 1px solid var(--workspace-border-strong);
+}
+
+.pool-chart-plot::before,
+.pool-chart-plot::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px dashed var(--workspace-border);
+}
+
+.pool-chart-plot::before {
+  top: 0;
+}
+
+.pool-chart-plot::after {
+  top: 50%;
+}
+
+.pool-chart-bar {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 1px;
+  max-width: 2.6rem;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: var(--pool-chart-color);
+}
+
+.pool-chart-days {
+  position: relative;
+  grid-column: 2;
+  height: 1.1rem;
+  margin-inline: 0.35rem;
+  color: var(--workspace-muted);
+  font-size: var(--text-xs);
+}
+
+.pool-chart-day {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+
+.pool-chart-day-center {
+  transform: translateX(-50%);
+}
+
+.pool-type-filter {
+  width: 12rem;
+}
+
+.pool-activity-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.pool-activity-kind svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.pool-activity-deposit svg {
+  color: var(--pool-deposit-color);
+}
+
+.pool-activity-withdrawal svg {
+  color: var(--pool-withdrawal-color);
+}
+
+.pool-activity-swap svg {
+  color: var(--pool-swap-color);
+}
+
+/* Access */
+.pool-access-metric {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.pool-access-icon {
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  stroke-width: 1.5;
+}
+
+.pool-access-metric dl {
+  padding-left: 1.25rem;
+  border-left: 1px solid var(--workspace-border);
+}
+
+.pool-access-icon-neutral {
+  color: var(--workspace-text);
+}
+
+.pool-access-icon-success {
+  color: var(--workspace-success);
+}
+
+.pool-access-icon-warning {
+  color: var(--warning);
+}
+
+.pool-access-count {
+  font-size: 2.1rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.pool-search {
+  position: relative;
+  width: min(100%, 23rem);
+}
+
+.pool-search svg {
+  position: absolute;
+  top: 50%;
+  left: 0.85rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  color: var(--workspace-muted);
+  transform: translateY(-50%);
+}
+
+.pool-search input {
+  height: 2.75rem;
+  padding-left: 2.6rem;
+  border-radius: 0.65rem;
+}
+
+.pool-trader {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.pool-trader-initials {
+  display: inline-grid;
+  flex: none;
+  width: 2.3rem;
+  height: 2.3rem;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--workspace-accent-soft);
+  color: var(--workspace-accent-text);
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.pool-trader-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

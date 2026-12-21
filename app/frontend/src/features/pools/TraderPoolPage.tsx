@@ -12,6 +12,7 @@ import {
 } from '@openzeppelin/ui-components';
 import { useCallback, useEffect, useId, useRef } from 'react';
 import { ErrorBanner, useAsync } from '../../app/async';
+import { useTabFade } from '../../app/tabFade';
 import { useWalletConnection } from '../../app/walletConnection';
 import { DepositTicket } from './DepositTicket';
 import { getPositionRead, type PoolBalances } from './helpers';
@@ -41,6 +42,7 @@ export function TraderPoolPage({
   onOperationChange: (operation: string) => void;
   onBack: () => void;
 }) {
+  const { panel, selectTab: selectOperation } = useTabFade(operation, onOperationChange);
   // The page is mounted only while its pool is open, so a reopened pool reads its position afresh.
   const positions = useAsync((signal) => client.positions.listPositions({ signal }), { pollWhile: () => true });
   const positionRead = getPositionRead(positions, pool.poolId);
@@ -152,7 +154,7 @@ export function TraderPoolPage({
           {wallet && canRequest && (
             <ErrorBanner error={holdings.error} title="Could not check balances" onRetry={holdings.reload} />
           )}
-          <Tabs value={operation} onValueChange={onOperationChange} className="gap-[18px]">
+          <Tabs value={operation} onValueChange={selectOperation} className="gap-[18px]">
             <TabsList aria-label="Pool operations">
               {operations.map((name) => (
                 <TabsTrigger key={name} value={name}>
@@ -160,18 +162,20 @@ export function TraderPoolPage({
                 </TabsTrigger>
               ))}
             </TabsList>
-            {operations.map((name) => (
-              // Every panel stays mounted, so a hidden panel keeps its review, signature and pending request.
-              <TabsContent
-                key={name}
-                value={name}
-                forceMount
-                hidden={operation !== name}
-                className="liquidity-operation"
-              >
-                {panels[name]}
-              </TabsContent>
-            ))}
+            <div ref={panel}>
+              {operations.map((name) => (
+                // Every panel stays mounted, so a hidden panel keeps its review, signature and pending request.
+                <TabsContent
+                  key={name}
+                  value={name}
+                  forceMount
+                  hidden={operation !== name}
+                  className="liquidity-operation"
+                >
+                  {panels[name]}
+                </TabsContent>
+              ))}
+            </div>
           </Tabs>
         </Card>
       </div>

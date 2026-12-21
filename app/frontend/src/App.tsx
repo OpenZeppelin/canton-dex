@@ -1,8 +1,9 @@
 import type { DexClient } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { ArrowLeftRight, Download, Layers, Upload, UserCheck } from 'lucide-react';
-import { useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { ErrorBanner, useAction, useAsync } from './app/async';
+import { useTabFade } from './app/tabFade';
 import { NavbarWallet, useWalletConnection, WalletConnectionProvider } from './app/walletConnection';
 import { Faucet } from './features/faucet/Faucet';
 import venueMark from './assets/venue-mark.svg';
@@ -10,11 +11,13 @@ import { AccountActivity } from './features/activity/AccountActivity';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
+import { useOnboardings } from './features/onboarding/useOnboardings';
 import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
 import { VenuePools } from './features/pools/VenuePools';
 import { OperatorSwapRequests } from './features/pools/OperatorSwapRequests';
 import { TraderPools } from './features/pools/TraderPools';
 import { OperatorWithdrawalRequests } from './features/pools/OperatorWithdrawalRequests';
+import { usePermittedRead } from './features/pools/usePermittedRead';
 
 interface AppProps {
   auth: AuthAdapter;
@@ -37,7 +40,16 @@ type AuthAction = 'login' | 'register' | 'logout';
 function AppContent({ auth, client, state, identity }: AppProps & { state: AuthState; identity: string | null }) {
   const wallet = useWalletConnection();
   const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
-  const page = useSyncExternalStore(subscribeToPage, getCurrentPage);
+  const [page, setPage] = useState(getCurrentPage);
+  const { panel: pagePanel, selectTab: selectPage } = useTabFade(page, setPage);
+  useEffect(() => {
+    const showHashPage = () => {
+      selectPage(getCurrentPage());
+    };
+    // A hash change before the subscription shows as well.
+    showHashPage();
+    return subscribeToPage(showHashPage);
+  }, [selectPage]);
   const trader = profile.data?.role === 'TRADER';
   const authAction = useAction((name: AuthAction) => {
     if (name === 'logout') wallet.disconnect();
@@ -101,7 +113,11 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
             {!profile.data && !profile.error && <p role="status">Loading your account…</p>}
             {profile.data && (trader || !profile.error) && (
               <div className="grid gap-6" hidden={Boolean(profile.error)}>
-                {trader && <TraderWorkspace page={page} client={client} profileAvailable={!profile.error} />}
+                {trader && (
+                  <div ref={pagePanel} className="grid gap-6">
+                    <TraderWorkspace page={page} client={client} profileAvailable={!profile.error} />
+                  </div>
+                )}
                 {profile.data.role === 'OPERATOR' && <OperatorWorkspace client={client} identity={identity} />}
                 {profile.data.role === 'DVV' && <VenuePools key={profile.data.partyId} client={client} role="DVV" />}
               </div>
@@ -187,7 +203,12 @@ const operatorSections = [
 
 function OperatorWorkspace({ client, identity }: { client: DexClient; identity: string }) {
   const [section, setSection] = useState<(typeof operatorSections)[number]['label']>('Onboarding');
+  const { panel: sectionPanel, selectTab: selectSection } = useTabFade(section, setSection);
   const [unseenOnboardings, setUnseenOnboardings] = useState(0);
+  // One read of the onboardings serves the review queue and the access of each pool.
+  const onboardings = useOnboardings(client);
+  // The pool pages show no trader of a read that the venue refused, also after a later failure of another kind.
+  const permittedOnboardings = usePermittedRead(onboardings);
   const onboardingLabel = unseenOnboardings > 0 ? `Onboarding (${String(unseenOnboardings)})` : 'Onboarding';
   return (
     <>
@@ -200,7 +221,7 @@ function OperatorWorkspace({ client, identity }: { client: DexClient; identity: 
             className="operator-tab"
             aria-current={section === label ? 'page' : undefined}
             onClick={() => {
-              setSection(label);
+              selectSection(label);
             }}
           >
             <Icon size={18} strokeWidth={1.75} />
@@ -208,13 +229,20 @@ function OperatorWorkspace({ client, identity }: { client: DexClient; identity: 
           </Button>
         ))}
       </nav>
-      <div hidden={section !== 'Onboarding'}>
-        <OperatorOnboarding client={client} identity={identity} onUnseenCountChange={setUnseenOnboardings} />
+      <div ref={sectionPanel} className="grid gap-6">
+        <div hidden={section !== 'Onboarding'}>
+          <OperatorOnboarding
+            client={client}
+            identity={identity}
+            onboardings={onboardings}
+            onUnseenCountChange={setUnseenOnboardings}
+          />
+        </div>
+        {section === 'Pools' && <VenuePools client={client} role="OPERATOR" onboardings={permittedOnboardings} />}
+        {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
+        {section === 'Withdrawal requests' && <OperatorWithdrawalRequests client={client} />}
+        {section === 'Swap requests' && <OperatorSwapRequests client={client} />}
       </div>
-      {section === 'Pools' && <VenuePools client={client} role="OPERATOR" />}
-      {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
-      {section === 'Withdrawal requests' && <OperatorWithdrawalRequests client={client} />}
-      {section === 'Swap requests' && <OperatorSwapRequests client={client} />}
     </>
   );
 }
