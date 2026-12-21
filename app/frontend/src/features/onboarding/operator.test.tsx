@@ -96,6 +96,56 @@ describe('the list of applications', () => {
   });
 });
 
+describe('sorting the list of applications', () => {
+  const patagonia: Onboarding = { ...applied, createdAt: '2026-12-10T12:00:00Z' };
+  const andes: Onboarding = {
+    ...createOnboardingIn('REJECTED'),
+    id: 'application-2',
+    application: { ...applied.application, legalName: 'Andes Capital', countryCode: 'UY' },
+    createdAt: '2026-12-09T12:00:00Z',
+  };
+  const lago: Onboarding = {
+    ...createOnboardingIn('AWAITING_PARTY'),
+    id: 'application-3',
+    application: { ...applied.application, legalName: 'Lago Markets', countryCode: 'CL' },
+    createdAt: '2026-12-11T12:00:00Z',
+  };
+
+  function listApplicantNames() {
+    const [, ...rows] = within(screen.getByRole('table', { name: 'Onboardings' })).getAllByRole('row');
+    return rows.map((row) => within(row).getAllByRole('cell')[0]?.textContent);
+  }
+
+  it.each([
+    ['Applicant', ['Andes Capital', 'Lago Markets', 'Patagonia Markets']],
+    ['Country', ['Patagonia Markets', 'Lago Markets', 'Andes Capital']],
+    ['Submitted', ['Andes Capital', 'Patagonia Markets', 'Lago Markets']],
+    ['Review', ['Lago Markets', 'Patagonia Markets', 'Andes Capital']],
+  ])('sorts by %s ascending on the first click and descending on the second', async (column, ascending) => {
+    setup([patagonia, andes, lago]);
+    await screen.findByRole('button', { name: patagonia.application.legalName });
+    expect(listApplicantNames()).toEqual(['Patagonia Markets', 'Andes Capital', 'Lago Markets']);
+
+    fireEvent.click(screen.getByRole('button', { name: `Sort by ${column}` }));
+    expect(listApplicantNames()).toEqual(ascending);
+    const header = screen.getByRole('button', { name: `Sort by ${column}, ascending` }).closest('th');
+    expect(header?.getAttribute('aria-sort')).toBe('ascending');
+
+    fireEvent.click(screen.getByRole('button', { name: `Sort by ${column}, ascending` }));
+    expect(listApplicantNames()).toEqual(ascending.toReversed());
+    expect(header?.getAttribute('aria-sort')).toBe('descending');
+  });
+
+  it('keeps the chosen order after the operator returns from an application', async () => {
+    setup([patagonia, andes, lago]);
+    await clickButton('Sort by Applicant');
+    await openApplication(patagonia.application.legalName);
+    await clickButton('All onboardings');
+    expect(listApplicantNames()).toEqual(['Andes Capital', 'Lago Markets', 'Patagonia Markets']);
+    expect(screen.getByRole('button', { name: 'Sort by Applicant, ascending' })).toBeDefined();
+  });
+});
+
 describe('reviewing an application', () => {
   it('blocks approval of 21 pools and accepts the 20 remaining after one is removed', async () => {
     const { listPools, review } = setup();

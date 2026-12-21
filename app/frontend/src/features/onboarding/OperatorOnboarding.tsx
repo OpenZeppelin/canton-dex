@@ -16,6 +16,7 @@ import {
   DialogTrigger,
   Input,
   Label,
+  type DataTableSortState,
 } from '@openzeppelin/ui-components';
 import { Value } from '@sinclair/typebox/value';
 import { useEffect, useState } from 'react';
@@ -27,6 +28,11 @@ import { formatCount } from '../../app/helpers';
 import { listSeenOnboardingIds, markOnboardingSeen } from './seenOnboardings';
 
 const onboardingsHeading = 'Onboardings';
+
+const getSubmittedAt = ({ createdAt }: Onboarding) => new Date(createdAt);
+
+const getReviewLabel = ({ review }: Onboarding) =>
+  review?.decision === 'REJECTED' ? 'Rejected' : review ? 'Approved' : 'Pending review';
 
 export function OperatorOnboarding({
   client,
@@ -40,6 +46,7 @@ export function OperatorOnboarding({
   const onboardings = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
   const [openId, setOpenId] = useState<string | null>(null);
   const [seenIds, setSeenIds] = useState(() => new Set(listSeenOnboardingIds(identity)));
+  const [sort, setSort] = useState<DataTableSortState | null>(null);
   const open = onboardings.data?.find((onboarding) => onboarding.id === openId);
   const unseenCount = onboardings.data?.filter(({ id, review }) => !review && !seenIds.has(id)).length ?? 0;
   useEffect(() => {
@@ -73,11 +80,15 @@ export function OperatorOnboarding({
             caption={onboardingsHeading}
             rows={onboardings.data}
             getRowKey={(onboarding) => onboarding.id}
+            sort={sort}
+            onSortChange={setSort}
             emptyState={<p className="p-4">No applications yet.</p>}
             columns={[
               {
                 id: 'applicant',
                 header: 'Applicant',
+                sortable: true,
+                getSortValue: ({ application }) => application.legalName,
                 cell: ({ id, application, review }) => (
                   <Button
                     variant="link"
@@ -94,14 +105,21 @@ export function OperatorOnboarding({
                   </Button>
                 ),
               },
-              { id: 'country', header: 'Country', cell: ({ application }) => application.countryCode },
-              { id: 'submitted', header: 'Submitted', cell: ({ createdAt }) => new Date(createdAt).toLocaleString() },
               {
-                id: 'review',
-                header: 'Review',
-                cell: ({ review }) =>
-                  review?.decision === 'REJECTED' ? 'Rejected' : review ? 'Approved' : 'Pending review',
+                id: 'country',
+                header: 'Country',
+                sortable: true,
+                getSortValue: ({ application }) => application.countryCode,
+                cell: ({ application }) => application.countryCode,
               },
+              {
+                id: 'submitted',
+                header: 'Submitted',
+                sortable: true,
+                getSortValue: getSubmittedAt,
+                cell: (onboarding) => getSubmittedAt(onboarding).toLocaleString(),
+              },
+              { id: 'review', header: 'Review', sortable: true, getSortValue: getReviewLabel, cell: getReviewLabel },
             ]}
           />
         )
