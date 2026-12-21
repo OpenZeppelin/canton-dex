@@ -4,6 +4,13 @@ import type { Database, Db, PoolAcceptanceCommand, PoolCreation, PoolProposalCom
 import { HttpError } from '../platform/errors.js';
 import { toPoolPairKey } from './helpers.js';
 
+export async function releaseExpiredPair(db: Db, { dvv, base, quote }: PoolProposalTerms) {
+  await sql`
+    UPDATE pool_proposals SET publish_by = NULL
+    WHERE terms->>'dvv' = ${dvv} AND pair = ${toPoolPairKey(base, quote)}
+      AND status IS NULL AND proposal_command IS NULL AND publish_by <= clock_timestamp()`.execute(db);
+}
+
 export async function findProposalRow(db: Db, requestId: string) {
   return db.selectFrom('pool_proposals').selectAll().where('request_id', '=', requestId).executeTakeFirst();
 }
@@ -39,6 +46,11 @@ export async function saveProposalProgress(db: Db, requestId: string, changes: P
   const update = db.updateTable('pool_proposals').set(changes).where('request_id', '=', requestId);
   // Ignore a scan overtaken by a concurrent submission.
   if (revision) await update.where(sql<boolean>`xmin::text = ${revision}`).execute();
+  else if (changes.proposal_command)
+    await update
+      .where(sql<boolean>`proposal_command IS NULL AND publish_by > clock_timestamp() AND NOT command_rejected`)
+      .returning('request_id')
+      .executeTakeFirstOrThrow(() => new HttpError(409, 'The pair reservation expired. Review the pair again.'));
   // Reconciliation may already have observed the proposal and its closure before submit returned.
   else if (changes.proposal_cid) await update.where('proposal_cid', 'is', null).execute();
   else await update.returning('request_id').executeTakeFirstOrThrow();
@@ -73,7 +85,7 @@ export function findOperatorProposalRow(db: Db, accountId: string, operator: str
  */
 export async function listOperatorProposals(db: Db, accountId: string, operator: string) {
   const rows = await selectOperatorProposalRows(db, accountId, operator)
-    .where(sql<boolean>`(status IS NOT NULL OR open_seed OR NOT command_rejected)`)
+    .where(sql<boolean>`(status IS NOT NULL OR open_seed OR (NOT command_rejected AND publish_by > clock_timestamp()))`)
     .orderBy(sql`terms->>'settlementDeadline'`, 'desc')
     .execute();
   return rows.map((row) => {

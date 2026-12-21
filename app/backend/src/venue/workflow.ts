@@ -26,6 +26,7 @@ import {
   savePoolCreation,
   savePoolPause,
   saveProposalProgress,
+  releaseExpiredPair,
   reserveProposal,
 } from './store.js';
 
@@ -151,6 +152,7 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
   async function ensureProposalReservation() {
     const context = await requireProposalOperator(db, caller, 'submit', terms);
     const userId = operatorLedger.identity.userId;
+    await releaseExpiredPair(db, terms);
     let previous = await findProposalRow(db, id);
     if (!previous) {
       try {
@@ -168,7 +170,7 @@ export async function authorizePoolProposal(db: Db, caller: Caller, requestId: s
     if (previous.operator_account_id !== caller.account.id) throw new AccessDenied();
     if (previous.ledger_user_id !== userId || !isSameProposal(previous.terms, terms))
       throw new HttpError(409, 'The request ID belongs to another proposal');
-    if (previous.command_rejected) throw createRejection();
+    if (previous.command_rejected || !previous.publish_by) throw createRejection();
     if (!previous.proposal_cid) throw createPendingError();
     return { outcome: 'published' } as const;
   }

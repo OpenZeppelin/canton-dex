@@ -870,15 +870,35 @@ describe('pool proposals', () => {
       ['an invalid command', 'INVALID_ARGUMENT'],
       ['a failed Daml assertion', 'FAILED_PRECONDITION'],
       ['a spent holding', 'NOT_FOUND'],
-    ])('releases the pair after %s without retrying the same ID', async (_label, code) => {
+      ['participant backpressure', 'PARTICIPANT_BACKPRESSURE', 10],
+      ['locked contracts', 'LOCAL_VERDICT_LOCKED_CONTRACTS', 10],
+    ] as const)('releases the pair but retires the ID after %s', async (_label, code, grpc?: number) => {
       const requestId = randomUUID();
-      const submit = mockSeed().mockRejectedValue(createCantonError({ code }));
+      const submit = mockSeed().mockRejectedValue(createCantonError({ code, grpcCodeValue: grpc }));
       expect((await authorizeProposal(requestId)).statusCode).toBe(409);
       expect((await authorizeProposal(requestId)).statusCode).toBe(409);
       expect(submit).toHaveBeenCalledOnce();
       expect((await authorizeProposal(randomUUID())).statusCode).toBe(409);
       expect(submit).toHaveBeenCalledTimes(2);
       expect(await listProposals()).toEqual([]);
+    });
+
+    const expireReservation = () => app.db.updateTable('pool_proposals').set({ publish_by: 'epoch' }).execute();
+
+    it('keeps a late seed recoverable after a new request takes the pair', async () => {
+      const id = randomUUID();
+      const submit = mockSeed(async (attempt) => {
+        if (attempt !== 1) return;
+        await expireReservation();
+        expect(await listProposals()).toEqual([]);
+        expect((await authorizeProposal(randomUUID())).statusCode).toBe(200);
+      });
+      vi.spyOn(seed, 'findProposalCid').mockResolvedValueOnce('published');
+      expect((await authorizeProposal(id)).statusCode).toBe(409);
+      expect((await authorizeProposal(id)).statusCode).toBe(409);
+      expect(submit).toHaveBeenCalledTimes(3);
+      const late = (await listProposals()).find((proposal) => proposal.requestId === id);
+      expect(late).toMatchObject({ status: 'UNPUBLISHED', seed: { base: 'locked', quote: 'locked' } });
     });
 
     const partial = { ...pending, baseAllocation: 'base' };
@@ -978,6 +998,36 @@ describe('pool proposals', () => {
         },
       };
     }
+
+    it('releases an unpublished pair after recovery with pruned funding history', async () => {
+      const id = randomUUID();
+      const submit = mockSeed();
+      vi.mocked(seed.verifySeedAllocations).mockRejectedValueOnce(new HttpError(503, 'Failed verification read'));
+      expect((await authorizeProposal(id)).statusCode).toBe(503);
+      expect((await loadProposal()).proposal_command).toBeNull();
+      offsets.clear();
+      await app.restart();
+      await expireSeed();
+      await expireReservation();
+      pruneHistory();
+      await reconcile();
+      vi.spyOn(seed, 'prepareSeedRecovery').mockImplementation((_id, terms, _side, cid) =>
+        Promise.resolve(createAllocationWithdrawalExercise(interfaceId, cid, terms.operator)),
+      );
+      function recover(side: 'base' | 'quote') {
+        submit.mockImplementationOnce((_actors, _readers, _commands, options) =>
+          Promise.resolve(
+            mockSeedTransaction({ ...options, deduplicationOffset: side === 'base' ? 20 : 30 }, [seedReturn(side)]),
+          ),
+        );
+        return app.request('operator', 'POST', `${route}/${id}/recovery`, { side });
+      }
+      expect((await recover('base')).statusCode).toBe(200);
+      expect((await recover('quote')).statusCode).toBe(200);
+      expect((await reconcile()).open_seed).toBe(false);
+      vi.spyOn(seed, 'findProposalCid').mockResolvedValueOnce('new-proposal');
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(200);
+    });
 
     it('releases the pair when the DVV cancels the seed before publication', async () => {
       mockSeed((attempt) => {
@@ -1085,6 +1135,8 @@ describe('pool proposals', () => {
       expect((await authorizeProposal(randomUUID())).statusCode).toBe(503);
       const { seed_command, proposal_command: command } = await loadProposal();
       if (!command) throw new Error('Expected a recorded proposal command');
+      await expireReservation();
+      expect((await authorizeProposal(randomUUID())).statusCode).toBe(409);
       vi.spyOn(seed, 'findProposalCid').mockResolvedValue('published');
       mockSeedTransaction(
         { commandId: command.commandId, deduplicationOffset: command.beginOffset },

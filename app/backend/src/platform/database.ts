@@ -289,6 +289,7 @@ export interface Database {
     pair: string;
     ledger_user_id: string;
     seed_command: Json<PoolProposalCommand>;
+    publish_by: Nullable<string>;
     base_allocation_cid: Nullable<string>;
     quote_allocation_cid: Nullable<string>;
     proposal_command: NullableJson<PoolProposalCommand>;

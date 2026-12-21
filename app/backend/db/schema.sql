@@ -162,6 +162,7 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
     pair TEXT NOT NULL,
     ledger_user_id TEXT NOT NULL,
     seed_command JSONB NOT NULL,
+    publish_by TIMESTAMPTZ DEFAULT (clock_timestamp() + interval '5 minutes'),
     base_allocation_cid TEXT,
     quote_allocation_cid TEXT,
     proposal_command JSONB,
@@ -182,7 +183,7 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
 CREATE UNIQUE INDEX IF NOT EXISTS pool_proposals_open_pair
     ON pool_proposals ((terms->>'dvv'), pair)
     WHERE status IN ('PENDING', 'EXPIRED')
-       OR (status IS NULL AND (NOT command_rejected OR open_seed));
+       OR (status IS NULL AND publish_by IS NOT NULL AND (NOT command_rejected OR open_seed));
 
 -- The transaction the venue prepared for a Snap to sign, once per request ID.
 CREATE TABLE IF NOT EXISTS swap_snap_preparations (
