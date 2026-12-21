@@ -3,14 +3,20 @@ import { Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { describeDocument } from './documents';
 import { formatCount } from '../../app/helpers';
 import { LocalTime } from '../../app/LocalTime';
+import { DateLines } from '../pools/RequestTable';
 
-/** `showParty` adds the party the trader verified. The operator approves before the trader creates or links it. */
+/**
+ * `showParty` adds the party the trader verified. The operator approves before the trader creates or links it.
+ * `dateLines` shows the submission date above its time, as the operator's tables show it.
+ */
 export function ApplicationDetails({
   onboarding: { application, createdAt, verifiedPartyId },
   showParty = false,
+  dateLines = false,
 }: {
   onboarding: Onboarding;
   showParty?: boolean;
+  dateLines?: boolean;
 }) {
   return (
     <Card className="workspace-card application-details">
@@ -24,9 +30,7 @@ export function ApplicationDetails({
           <dt>Country</dt>
           <dd>{application.countryCode}</dd>
           <dt>Submitted</dt>
-          <dd>
-            <LocalTime time={createdAt} />
-          </dd>
+          <dd>{dateLines ? <DateLines time={createdAt} /> : <LocalTime time={createdAt} />}</dd>
           <dt>Documents</dt>
           <dd>
             <ul className="flex flex-col gap-2 break-all text-xs">

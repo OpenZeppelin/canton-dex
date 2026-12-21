@@ -1,15 +1,32 @@
 import type { PoolSummary } from '@canton-dex/client';
 import { Card } from '@openzeppelin/ui-components';
 import type { CSSProperties, ReactNode } from 'react';
-import { findCirculatingSupply, findPoolValue, formatSummaryAmount, formatValueShare } from './helpers';
-import { getTokenHue, TokenLogo } from './TokenPair';
+import {
+  findCirculatingSupply,
+  findPoolValue,
+  formatPoolReserve,
+  formatSummaryAmount,
+  formatValueShare,
+  unavailableLabel,
+} from './helpers';
 
-const unavailableValue = 'Unavailable';
+/** The hue of a token's part of the composition bar, the same for the token in every pool. */
+function getTokenHue(symbol: string) {
+  let hash = 2166136261;
+  for (let index = 0; index < symbol.length; index += 1) {
+    hash ^= symbol.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % 360;
+}
 
-/** A summary amount, with the exact amount on hover, or `Unavailable` without one. */
-function SummaryAmount({ amount }: { amount: string | null | undefined }) {
-  if (amount === null || amount === undefined) return <>{unavailableValue}</>;
-  return <span title={amount}>{formatSummaryAmount(amount)}</span>;
+/**
+ * A summary amount, with the exact amount on hover, or `Unavailable` without one. `padWhole` gives a whole amount two
+ * decimal places, as the trader's figures have.
+ */
+function SummaryAmount({ amount, padWhole = false }: { amount: string | null | undefined; padWhole?: boolean }) {
+  if (amount === null || amount === undefined) return <>{unavailableLabel}</>;
+  return <span title={amount}>{formatSummaryAmount(amount, { padWhole })}</span>;
 }
 
 function PoolMetric({
@@ -29,7 +46,7 @@ function PoolMetric({
       <dl>
         <dt className="pool-metric-label">{label}</dt>
         <dd className="pool-metric-value">
-          <SummaryAmount amount={amount} />
+          <SummaryAmount amount={amount} padWhole />
           {known && <span className="pool-unit"> {unit}</span>}
         </dd>
         {known && note && <dd className="pool-metric-note">{note}</dd>}
@@ -38,7 +55,7 @@ function PoolMetric({
   );
 }
 
-function PoolFigureRow({ label, children }: { label: ReactNode; children: ReactNode }) {
+function PoolFigureRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="pool-figure-row">
       <dt>{label}</dt>
@@ -49,8 +66,9 @@ function PoolFigureRow({ label, children }: { label: ReactNode; children: ReactN
 
 /**
  * The pool's value, spot price and LP token value, its reserves and their share of the value, and its LP supply. The
- * value is in the quote token at the pool's own spot price. After a failed read of the pools, or while the pool state is
- * unavailable, nothing from the pool state shows.
+ * value is in the quote token at the pool's own spot price. The value and the prices have two decimal places, as the
+ * trader sees them, and each reserve has every decimal place the venue reports. After a failed read of the pools, or
+ * while the pool state is unavailable, nothing from the pool state shows.
  */
 export function PoolOverviewTab({ pool, unavailable }: { pool: PoolSummary; unavailable: boolean }) {
   const { baseSymbol, quoteSymbol, lpSymbol } = pool;
@@ -79,16 +97,8 @@ export function PoolOverviewTab({ pool, unavailable }: { pool: PoolSummary; unav
           <h2>Reserves</h2>
           <dl className="pool-figure-list">
             {sides.map(({ side, symbol, reserve }) => (
-              <PoolFigureRow
-                key={side}
-                label={
-                  <span className="pool-token-label">
-                    <TokenLogo symbol={symbol} />
-                    <span>{symbol}</span>
-                  </span>
-                }
-              >
-                <SummaryAmount amount={reserve} />
+              <PoolFigureRow key={side} label={`${symbol} reserve`}>
+                <span className="pool-reserve">{formatPoolReserve(reserve, symbol)}</span>
               </PoolFigureRow>
             ))}
           </dl>
@@ -114,7 +124,7 @@ export function PoolOverviewTab({ pool, unavailable }: { pool: PoolSummary; unav
                 </p>
               </>
             ) : (
-              <p className="pool-muted">{unavailableValue}</p>
+              <p className="pool-muted">{unavailableLabel}</p>
             )}
           </div>
         </Card>

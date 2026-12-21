@@ -5,7 +5,6 @@ import { useId } from 'react';
 import { CopyableId } from './CopyableId';
 import { DefinitionList } from './DefinitionList';
 import { formatShortPartyId, truncateMiddle } from './helpers';
-import { TokenLogo } from './TokenPair';
 
 /** One token of the pool as the pool contract names it. */
 interface PoolInstrumentRow {
@@ -63,12 +62,8 @@ export function PoolTechnicalDetailsTab({ pool }: { pool: PoolSummary }) {
             {
               id: 'instrument',
               header: 'Instrument ID',
-              cell: ({ symbol }) => (
-                <span className="pool-token-label">
-                  <TokenLogo symbol={symbol} />
-                  <span className="wrap-anywhere">{symbol}</span>
-                </span>
-              ),
+              cellClassName: 'font-semibold wrap-anywhere',
+              cell: ({ symbol }) => symbol,
             },
             {
               id: 'admin',

@@ -97,12 +97,55 @@ describe('operator pool page', () => {
     fireEvent.click(await screen.findByRole('group', { name: pool.name }));
     expect(document.activeElement).toBe(await screen.findByRole('heading', { level: 1, name: pool.name }));
     const overview = within(screen.getByRole('tabpanel', { name: 'Overview' }));
-    expect(overview.getByText('2,500,000')).toBeDefined();
-    expect(overview.getByText('50,000')).toBeDefined();
-    expect(overview.getByText('625')).toBeDefined();
+    expect(overview.getByText('2,500,000.00')).toBeDefined();
+    expect(overview.getByText('50,000.00')).toBeDefined();
+    expect(overview.getByText('625.00')).toBeDefined();
     expect(overview.getByText('3,999')).toBeDefined();
     await clickButton('All pools');
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Pools' }));
+  });
+
+  it('shows every decimal place of each reserve, two of the value and spot price, and no token initials', async () => {
+    const client = createOperatorClient();
+    const bitcoinPool: PoolSummary = {
+      ...createPoolForTest('p1', 'dCBTC', '98030.770848'),
+      reserves: { baseReserve: '10.101237', quoteReserve: '990232.04886', lpTokenSupply: '3162', lockedSupply: '1' },
+    };
+    const goldPool: PoolSummary = {
+      ...createPoolForTest('p2', 'deXAU', '4000.0638795'),
+      reserves: {
+        baseReserve: '250.023691',
+        quoteReserve: '1000110.735143',
+        lpTokenSupply: '15811',
+        lockedSupply: '1',
+      },
+    };
+    client.pools.listPools.mockResolvedValue([bitcoinPool, goldPool]);
+    render(<VenuePools client={client} role="OPERATOR" />);
+    const card = within(await screen.findByRole('group', { name: goldPool.name }));
+    expect(card.getByText('1 deXAU = 4,000.06 cUSDC')).toBeDefined();
+    expect(card.getAllByRole('term').map(({ textContent }) => textContent)).toEqual([
+      'TVL',
+      'deXAU reserve',
+      'cUSDC reserve',
+    ]);
+    expect(card.getAllByRole('definition').map(({ textContent }) => textContent)).toEqual([
+      '2,000,221.47 cUSDC',
+      '250.023691 deXAU',
+      '1,000,110.735143 cUSDC',
+    ]);
+    expect(['DC', 'DE', 'CU'].filter((initials) => screen.queryByText(initials) !== null)).toEqual([]);
+
+    fireEvent.click(screen.getByRole('group', { name: bitcoinPool.name }));
+    const overview = within(await screen.findByRole('tabpanel', { name: 'Overview' }));
+    expect(overview.getByText('1,980,464.10')).toBeDefined();
+    expect(overview.getByText('98,030.77')).toBeDefined();
+    const reserves = within(overview.getByRole('heading', { name: 'Reserves' }).parentElement as HTMLElement);
+    expect(reserves.getAllByRole('definition').map(({ textContent }) => textContent)).toEqual([
+      '10.101237 dCBTC',
+      '990,232.04886 cUSDC',
+    ]);
+    expect(['DC', 'CU'].filter((initials) => screen.queryByText(initials) !== null)).toEqual([]);
   });
 
   it('hides the approved traders after a refused read, also after a later failure of another kind', async () => {

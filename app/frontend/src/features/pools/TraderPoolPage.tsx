@@ -9,7 +9,7 @@ import { useWalletConnection } from '../../app/walletConnection';
 import { DepositTicket } from './DepositTicket';
 import {
   findPoolValue,
-  formatGroupedAmount,
+  formatPoolReserve,
   getPoolAccessStatus,
   getPositionRead,
   unavailableLabel,
@@ -146,7 +146,7 @@ export function TraderPoolPage({
               {reserveRows.map(([side, symbol, reserve]) => (
                 <div key={side}>
                   <dt>{symbol} reserve</dt>
-                  <dd>{reserve === undefined ? unavailableLabel : `${formatGroupedAmount(reserve)} ${symbol}`}</dd>
+                  <dd>{formatPoolReserve(reserve, symbol)}</dd>
                 </div>
               ))}
             </dl>

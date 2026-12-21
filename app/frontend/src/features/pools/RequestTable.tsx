@@ -11,6 +11,7 @@ import {
   DialogTrigger,
   type DataTableColumn,
   type DataTableName,
+  type DataTableSortState,
 } from '@openzeppelin/ui-components';
 import { ChevronRight } from 'lucide-react';
 import { useState, type MouseEvent, type ReactNode, type Ref } from 'react';
@@ -157,7 +158,8 @@ const detailsColumn: DataTableColumn<unknown> = {
 
 /**
  * The rows of a request list with a chevron at the end of each. The first column holds the `RequestDetailsDialog` of
- * the row, which a click on the row outside its controls also opens.
+ * the row, or another control marked `data-request-details`, which a click on the row outside its controls also opens.
+ * `sort` and `onSortChange` order the rows by a sortable column.
  */
 export function RequestDataTable<T>({
   name,
@@ -165,6 +167,7 @@ export function RequestDataTable<T>({
   getRowKey,
   empty,
   columns,
+  ...sorting
 }: {
   name: DataTableName;
   rows: readonly T[];
@@ -172,11 +175,14 @@ export function RequestDataTable<T>({
   /** Replaces the rows when there are none. */
   empty: string;
   columns: readonly DataTableColumn<T>[];
+  sort?: DataTableSortState | null;
+  onSortChange?: (sort: DataTableSortState | null) => void;
 }) {
   return (
     <div onClick={openClickedRowDetails}>
       <DataTable<T>
         {...name}
+        {...sorting}
         rows={rows}
         getRowKey={getRowKey}
         getRowClassName={() => 'request-table-row'}

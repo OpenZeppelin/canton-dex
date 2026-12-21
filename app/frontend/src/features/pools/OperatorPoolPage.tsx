@@ -25,7 +25,6 @@ import { PoolActivityTab } from './PoolActivityTab';
 import { PoolOverviewTab } from './PoolOverviewTab';
 import { PoolStatusBadge } from './PoolStatusBadge';
 import { PoolTechnicalDetailsTab } from './PoolTechnicalDetailsTab';
-import { TokenPair } from './TokenPair';
 import { usePermittedRead } from './usePermittedRead';
 
 const poolTabs = ['Overview', 'Activity', 'Access', 'Technical details'] as const;
@@ -156,9 +155,6 @@ function PoolHeader({
     <>
       <ErrorBanner error={changePause.error} title="Could not change the pause" />
       <header className="pool-detail-header">
-        <span className="pool-detail-pair">
-          <TokenPair baseSymbol={pool.baseSymbol} quoteSymbol={pool.quoteSymbol} />
-        </span>
         <div className="pool-detail-title">
           <div className="pool-detail-name">
             <h1 ref={headingRef} tabIndex={-1}>

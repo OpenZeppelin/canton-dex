@@ -14,6 +14,15 @@ function setup(applications: Onboarding[] = [applied]) {
   return { client, list, listPools, review };
 }
 
+/** A time as the tables and the operator's application details show it: the date, then the time below it. */
+function formatDateLines(time: string) {
+  const date = new Date(time);
+  return (
+    date.toLocaleDateString(undefined, { dateStyle: 'medium' }) +
+    date.toLocaleTimeString(undefined, { timeStyle: 'short' })
+  );
+}
+
 async function openApplication(name = applied.application.legalName) {
   await clickButton(name);
   await screen.findByRole('heading', { name: 'Review this application' });
@@ -42,19 +51,25 @@ describe('the list of applications', () => {
   });
 
   it.each([
-    ['AWAITING_REVIEW_AND_PARTY', 'Pending review'],
-    ['AWAITING_PARTY', 'Approved'],
-    ['COMPLETED', 'Approved'],
-    ['REJECTED', 'Rejected'],
-  ] as const)('labels an application in %s as %s', async (status, label) => {
+    ['AWAITING_REVIEW_AND_PARTY', 'Pending review', 'warning'],
+    ['AWAITING_PARTY', 'Approved', 'success'],
+    ['COMPLETED', 'Approved', 'success'],
+    ['REJECTED', 'Rejected', 'danger'],
+  ] as const)('labels an application in %s as %s with a %s badge', async (status, label, tone) => {
     setup([createOnboardingIn(status)]);
     const row = (await screen.findByRole('button', { name: applied.application.legalName })).closest('tr');
     expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText(label)).toBeDefined();
-    expect(within(row as HTMLElement).getByText('AR')).toBeDefined();
+    expect(within(row as HTMLElement).getAllByRole('cell').map(({ textContent }) => textContent)).toEqual([
+      applied.application.legalName,
+      'AR',
+      formatDateLines(applied.createdAt),
+      label,
+      '',
+    ]);
+    expect(within(row as HTMLElement).getByText(label).className).toContain(`request-table-badge-${tone}`);
   });
 
-  it('opens an application and returns to the list', async () => {
+  it('opens an application below the way back to the list and returns to the list', async () => {
     const other = {
       ...applied,
       id: 'application-2',
@@ -62,18 +77,36 @@ describe('the list of applications', () => {
     };
     setup([applied, other]);
     await openApplication('Andes Capital');
-    expect(screen.getByRole('heading', { name: 'Andes Capital' })).toBeDefined();
+    const back = screen.getByRole('button', { name: 'All onboardings' });
+    const title = screen.getByRole('heading', { level: 1 });
+    expect(screen.getAllByRole('heading', { level: 1 })).toEqual([title]);
+    expect(title.textContent).toBe('Andes Capital');
+    expect(back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(title.parentElement as HTMLElement).getByText('Pending review')).toBeDefined();
+    const submitted = screen.getByText('Submitted').nextElementSibling;
+    expect(submitted?.textContent).toBe(formatDateLines(applied.createdAt));
+    expect(submitted?.querySelector('time')?.dateTime).toBe(new Date(applied.createdAt).toISOString());
     expect(screen.queryByRole('button', { name: applied.application.legalName })).toBeNull();
     expect(screen.getByText('passport.pdf')).toBeDefined();
     await clickButton('All onboardings');
     expect(screen.getByRole('heading', { name: 'Onboardings' })).toBeDefined();
     expect(screen.getByRole('button', { name: applied.application.legalName })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'All onboardings' })).toBeNull();
+  });
+
+  it('opens an application from a click on its row, as a request table does', async () => {
+    setup();
+    const row = (await screen.findByRole('button', { name: applied.application.legalName })).closest('tr');
+    fireEvent.click(within(row as HTMLElement).getByText('AR'));
+    await screen.findByRole('heading', { name: 'Review this application' });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(applied.application.legalName);
   });
 
   it('shows the saved decision instead of the review controls', async () => {
     const { listPools } = setup([createOnboardingIn('AWAITING_PARTY')]);
     await clickButton(applied.application.legalName);
     await screen.findByRole('heading', { name: 'Venue decision' });
+    expect(screen.getByText('Approved').className).toContain('request-table-badge-success');
     expect(screen.getByText('Application approved.')).toBeDefined();
     expect(screen.getByText('2 pools approved.')).toBeDefined();
     expect(screen.queryByRole('button', { name: /Accept with/ })).toBeNull();

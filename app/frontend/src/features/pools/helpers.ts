@@ -462,6 +462,11 @@ export function formatGroupedAmount(amount: string) {
   return `${groupThousands(BigInt(whole))}${shownFraction ? `.${shownFraction}` : ''}`;
 }
 
+/** A pool reserve with every decimal place the venue reports and its token, or `Unavailable` while it is unknown. */
+export function formatPoolReserve(reserve: string | undefined, symbol: string) {
+  return reserve === undefined ? unavailableLabel : `${formatGroupedAmount(reserve)} ${symbol}`;
+}
+
 /**
  * An amount for a summary, with its whole part in groups of three digits. A whole amount has no decimal places, such as
  * `1,250,000`, or two with `padWhole`, such as `4,000.00`. Another amount of one or more has two, such as `12.50`. An

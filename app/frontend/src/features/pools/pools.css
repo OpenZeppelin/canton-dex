@@ -40,14 +40,6 @@
   gap: 32px;
 }
 
-.pool-token-logo {
-  background-image: linear-gradient(
-    145deg,
-    oklch(0.68 0.15 var(--token-hue)),
-    oklch(0.52 0.17 calc(var(--token-hue) + 32))
-  );
-}
-
 .pool-caption {
   color: var(--muted-foreground);
   font-size: var(--text-xs);
@@ -232,29 +224,13 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   gap: 0.9rem;
 }
 
-.pool-overview-card-heading .pool-token-logo {
-  width: 2.75rem;
-  height: 2.75rem;
-  font-size: 0.85rem;
-}
-
 .pool-overview-card-heading h2 {
   font-size: 1.45rem;
   overflow-wrap: anywhere;
 }
 
-.pool-overview-card-figures {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.4rem 0;
-}
-
-.pool-overview-card-figures dt {
+.pool-overview-card-total dt {
   font-size: 0.9375rem;
-}
-
-.pool-overview-card-total {
-  grid-column: 1 / -1;
 }
 
 .pool-overview-card-total dd {
@@ -262,18 +238,6 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   font-weight: 700;
   letter-spacing: -0.045em;
   overflow-wrap: anywhere;
-}
-
-.pool-overview-card-reserve dd {
-  font-size: 1.6rem;
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  overflow-wrap: anywhere;
-}
-
-.pool-overview-card-reserve + .pool-overview-card-reserve {
-  padding-left: 1.4rem;
-  border-left: 1px solid var(--workspace-border);
 }
 
 .pool-overview-card-footer {
@@ -315,19 +279,9 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
 
 .pool-detail-header {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 1.5rem;
-}
-
-.pool-detail-pair .pool-token-logo {
-  width: 3.6rem;
-  height: 3.6rem;
-  font-size: 1.15rem;
-}
-
-.pool-detail-pair .pool-token-logo + .pool-token-logo {
-  margin-left: -0.9rem;
 }
 
 .pool-detail-title {
@@ -441,14 +395,6 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   font-size: 0.85rem;
 }
 
-.pool-token-label {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.75rem;
-  font-weight: 600;
-}
-
 /* Overview */
 .pool-metric-grid {
   display: grid;
@@ -517,17 +463,17 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   overflow-wrap: anywhere;
 }
 
+/* A reserve keeps all its digits on one line: only its token symbol can move to the next line. */
+.pool-figure-row .pool-reserve {
+  overflow-wrap: normal;
+}
+
 .pool-figure-list-ruled {
   border-top: 1px solid var(--workspace-border);
 }
 
 .pool-figure-list-ruled .pool-figure-row:last-child {
   border-bottom: 0;
-}
-
-.pool-figure-row .pool-token-label {
-  color: var(--workspace-text);
-  font-size: 1.1rem;
 }
 
 .pool-composition {

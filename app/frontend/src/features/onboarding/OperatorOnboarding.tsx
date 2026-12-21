@@ -1,12 +1,12 @@
 import type { Decision, DexClient, Onboarding } from '@canton-dex/client';
 import { ApprovedPoolIds, PartyHint } from '@canton-dex/shared';
 import {
+  Badge,
   Button,
   Card,
   CardContent,
   CardHeader,
   Checkbox,
-  DataTable,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -16,12 +16,15 @@ import {
   DialogTrigger,
   Input,
   Label,
+  type BadgeTone,
   type DataTableSortState,
 } from '@openzeppelin/ui-components';
 import { Value } from '@sinclair/typebox/value';
-import { useEffect, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { ErrorBanner, useAction, useAsync, type AsyncRead } from '../../app/async';
 import { poolLoadErrorMessage, poolsLoadingMessage } from '../pools/helpers';
+import { createDateColumn, createLinesColumn, RequestDataTable } from '../pools/RequestTable';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
 import { formatCount } from '../../app/helpers';
@@ -35,6 +38,30 @@ const getSubmittedAt = ({ createdAt }: Onboarding) => new Date(createdAt);
 const getReviewLabel = ({ review }: Onboarding) =>
   review?.decision === 'REJECTED' ? 'Rejected' : review ? 'Approved' : 'Pending review';
 
+const reviewTones = {
+  'Pending review': 'warning',
+  Approved: 'success',
+  Rejected: 'danger',
+} as const satisfies Record<ReturnType<typeof getReviewLabel>, BadgeTone>;
+
+/** Where the review of an onboarding stands, as a badge with a dot in the style of the request tables. */
+function ReviewBadge({ onboarding }: { onboarding: Onboarding }) {
+  const label = getReviewLabel(onboarding);
+  const tone = reviewTones[label];
+  return (
+    <Badge
+      tone={tone}
+      label={label}
+      icon={<span className="pool-status-dot" />}
+      className={`request-table-badge request-table-badge-${tone}`}
+    />
+  );
+}
+
+/**
+ * The onboardings in a table like the request tables, which the operator can sort by each column. A click on a row or
+ * its applicant opens the application with its review below the way back to all onboardings.
+ */
 export function OperatorOnboarding({
   client,
   identity = null,
@@ -48,6 +75,7 @@ export function OperatorOnboarding({
   onUnseenCountChange?: (count: number) => void;
 }) {
   const onboardings = useOnboardings(client, sharedOnboardings);
+  const headingId = useId();
   const [openId, setOpenId] = useState<string | null>(null);
   const [seenIds, setSeenIds] = useState(() => new Set(listSeenOnboardingIds(identity)));
   const [sort, setSort] = useState<DataTableSortState | null>(null);
@@ -58,74 +86,93 @@ export function OperatorOnboarding({
   }, [onUnseenCountChange, unseenCount]);
   return (
     <section className="venue-workspace operator-page">
-      <header className={openId ? 'flex flex-wrap items-center justify-between gap-3' : 'sr-only'}>
-        <h1>{open ? open.application.legalName : onboardingsHeading}</h1>
-        {openId && (
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setOpenId(null);
-            }}
-          >
-            All onboardings
-          </Button>
-        )}
-      </header>
+      {openId && (
+        <Button
+          type="button"
+          variant="link"
+          className="pool-back-link"
+          onClick={() => {
+            setOpenId(null);
+          }}
+        >
+          <ArrowLeft aria-hidden="true" />
+          All onboardings
+        </Button>
+      )}
+      {open ? (
+        <header className="pool-detail-name">
+          <h1>{open.application.legalName}</h1>
+          <ReviewBadge onboarding={open} />
+        </header>
+      ) : (
+        <h1 id={headingId} className="sr-only">
+          {onboardingsHeading}
+        </h1>
+      )}
       <ErrorBanner error={onboardings.error} onRetry={onboardings.reload} />
       {!onboardings.data && !onboardings.error && <p role="status">Loading onboardings…</p>}
       {open ? (
         <div className="onboarding-review-layout">
-          <ApplicationDetails onboarding={open} showParty />
+          <ApplicationDetails onboarding={open} showParty dateLines />
           <ReviewPanel key={open.id} client={client} onboarding={open} onReviewed={onboardings.reload} />
         </div>
       ) : (
         onboardings.data && (
-          <DataTable
-            caption={onboardingsHeading}
-            rows={onboardings.data}
-            getRowKey={(onboarding) => onboarding.id}
-            sort={sort}
-            onSortChange={setSort}
-            emptyState={<p className="p-4">No applications yet.</p>}
-            columns={[
-              {
-                id: 'applicant',
-                header: 'Applicant',
-                sortable: true,
-                getSortValue: ({ application }) => application.legalName,
-                cell: ({ id, application, review }) => (
-                  <Button
-                    variant="link"
-                    size="sm"
-                    className="h-auto p-0"
-                    onClick={() => {
-                      setOpenId(id);
-                      if (review) return;
-                      markOnboardingSeen(identity, id);
-                      setSeenIds((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
-                    }}
-                  >
-                    {application.legalName}
-                  </Button>
-                ),
-              },
-              {
-                id: 'country',
-                header: 'Country',
-                sortable: true,
-                getSortValue: ({ application }) => application.countryCode,
-                cell: ({ application }) => application.countryCode,
-              },
-              {
-                id: 'submitted',
-                header: 'Submitted',
-                sortable: true,
-                getSortValue: getSubmittedAt,
-                cell: (onboarding) => getSubmittedAt(onboarding).toLocaleString(),
-              },
-              { id: 'review', header: 'Review', sortable: true, getSortValue: getReviewLabel, cell: getReviewLabel },
-            ]}
-          />
+          <Card className="workspace-card request-table-card">
+            <RequestDataTable<Onboarding>
+              name={{ 'aria-labelledby': headingId }}
+              rows={onboardings.data}
+              getRowKey={(onboarding) => onboarding.id}
+              empty="No applications yet."
+              sort={sort}
+              onSortChange={setSort}
+              columns={[
+                {
+                  id: 'applicant',
+                  header: 'Applicant',
+                  headerClassName: 'request-table-col-applicant',
+                  sortable: true,
+                  getSortValue: ({ application }) => application.legalName,
+                  cell: ({ id, application, review }) => (
+                    <Button
+                      type="button"
+                      variant="link"
+                      className="onboarding-table-applicant"
+                      data-request-details=""
+                      onClick={() => {
+                        setOpenId(id);
+                        if (review) return;
+                        markOnboardingSeen(identity, id);
+                        setSeenIds((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
+                      }}
+                    >
+                      {application.legalName}
+                    </Button>
+                  ),
+                },
+                {
+                  ...createLinesColumn<Onboarding>('country', 'Country', ({ application }) => [
+                    application.countryCode,
+                  ]),
+                  sortable: true,
+                  getSortValue: ({ application }) => application.countryCode,
+                },
+                {
+                  ...createDateColumn<Onboarding>('submitted', 'Submitted', ({ createdAt }) => createdAt),
+                  sortable: true,
+                  getSortValue: getSubmittedAt,
+                },
+                {
+                  id: 'review',
+                  header: 'Review',
+                  headerClassName: 'request-table-col-review',
+                  sortable: true,
+                  getSortValue: getReviewLabel,
+                  cell: (onboarding) => <ReviewBadge onboarding={onboarding} />,
+                },
+              ]}
+            />
+          </Card>
         )
       )}
     </section>
