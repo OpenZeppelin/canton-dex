@@ -2049,10 +2049,10 @@ describe('pool proposals', () => {
     listPoolProposals.mockResolvedValue([{ ...terms, requestId: 'review', status: 'UNPUBLISHED', seed: null }]);
     await clickButton('Fund and propose');
     await screen.findByText('dCBTC/deXAU · Not published yet');
-    expect(screen.getByText(/recover the seed after the deadline/)).toBeDefined();
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Fund and propose' })).toBeNull();
     });
+    expect(screen.getByText(/recover the seed after the deadline/)).toBeDefined();
     expect(authorizePoolProposal).toHaveBeenCalledOnce();
   });
 
