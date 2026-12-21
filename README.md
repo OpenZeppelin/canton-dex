@@ -1,7 +1,6 @@
 # Canton DEX
 
-A permissioned DEX on Canton for local development and testing with synthetic assets.
-It is based on the reference implementation (RI) described in [Privacy-preserving DEX reference architecture](https://github.com/OpenZeppelin/canton-specs/blob/main/docs/reference-architectures/dex.md).
+A permissioned DEX on Canton, based on the reference implementation (RI) described in [Privacy-preserving DEX reference architecture](https://github.com/OpenZeppelin/canton-specs/blob/main/docs/reference-architectures/dex.md).
 The design as implemented is in [docs/dex.md](docs/dex.md), and the components, signing paths and
 integration points for custody, compliance and risk systems are in
 [docs/architecture.md](docs/architecture.md).
