@@ -1,6 +1,6 @@
 import type { DexClient } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
-import { ArrowLeftRight, Download, Layers, Upload, UserCheck } from 'lucide-react';
+import { ArrowLeftRight, Download, Droplets, Layers, Upload, UserCheck, UserRound } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { ErrorBanner, useAction, useAsync } from './app/async';
 import { useTabFade } from './app/tabFade';
@@ -76,13 +76,17 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
           <span className="font-semibold">Canton DEX</span>
           {trader && !profile.error && (
             <nav aria-label="Trader navigation">
-              {pages.map((name) => (
-                <Button key={name} asChild variant="ghost" size="sm">
-                  <a href={'#' + name.toLowerCase()} aria-current={page === name ? 'page' : undefined}>
-                    {name}
-                  </a>
-                </Button>
-              ))}
+              {pages.map((name) => {
+                const Icon = pageIcons[name];
+                return (
+                  <Button key={name} asChild variant="ghost" className="operator-tab">
+                    <a href={'#' + name.toLowerCase()} aria-current={page === name ? 'page' : undefined}>
+                      <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                      {name}
+                    </a>
+                  </Button>
+                );
+              })}
               <NavbarWallet />
             </nav>
           )}
@@ -152,6 +156,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
 }
 
 const pages = ['Account', 'Faucet', 'Pools'] as const;
+const pageIcons = { Account: UserRound, Faucet: Droplets, Pools: Layers };
 
 // Any other fragment opens Account, such as #account-activity for its activity.
 function getCurrentPage() {

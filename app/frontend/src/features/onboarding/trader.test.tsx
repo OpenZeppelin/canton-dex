@@ -1,6 +1,7 @@
 import type { OnboardingStatus } from '@canton-dex/client';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { createBalanceForTest } from '../../test/client';
 import { applied, clickButton, clientForTest, createOnboardingIn, renderTrader } from '../../test/onboarding';
 
 interface StatusView {
@@ -96,11 +97,23 @@ describe('the trader screen for each onboarding status', () => {
   it('COMPLETED', async () => {
     const client = clientForTest();
     vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(createOnboardingIn('COMPLETED'));
+    const balance = { ...createBalanceForTest('LP-dCBTC-cUSDC', '12450.5'), locked: '500' };
+    client.faucet.listBalances.mockResolvedValue([balance]);
     renderTrader(client);
-    await screen.findByRole('heading', { name: 'Trader home' });
-    expect(screen.getByText('Your venue access is ready.')).toBeDefined();
-    expect(screen.queryByRole('button')).toBeNull();
+    await screen.findByRole('heading', { level: 3, name: 'LP-dCBTC-cUSDC' });
+    expect(screen.getByRole('heading', { level: 2, name: 'Balances' })).toBeDefined();
+    expect(screen.getByText('12,450.5')).toBeDefined();
+    expect(screen.getByText('500')).toBeDefined();
+    expect(screen.getAllByRole('button').map(({ textContent }) => textContent)).toEqual(['Refresh balances']);
     expect(screen.queryByRole('heading', { name: 'Trader onboarding' })).toBeNull();
+    expect(client.faucet.listBalances).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
+
+    client.faucet.listBalances.mockRejectedValueOnce(new Error('Balances unavailable'));
+    await clickButton('Refresh balances');
+    await screen.findByText(/Balances unavailable/);
+    expect(screen.queryByText('12,450.5')).toBeNull();
+    await clickButton('Try again');
+    await screen.findByText('12,450.5');
   });
 
   it('offers another party after a conflict and can show a reopened venue review', async () => {
@@ -227,7 +240,7 @@ describe('loading and retrying', () => {
     });
     loadOwnOnboarding.mockResolvedValue(createOnboardingIn('COMPLETED'));
     await clickButton('Retry pool access');
-    await screen.findByRole('heading', { name: 'Trader home' });
+    await screen.findByRole('heading', { name: 'Balances' });
     expect(retryIssuance).toHaveBeenCalledTimes(2);
   });
 

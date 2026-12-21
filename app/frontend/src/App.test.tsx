@@ -949,7 +949,7 @@ it('checks the original deposit as soon as the trader returns after navigating a
   await clickButton('Sign deposit request');
   await screen.findByRole('button', { name: 'Check status' });
   fireEvent.click(screen.getByRole('link', { name: 'Account' }));
-  await screen.findByRole('heading', { name: 'Trader home' });
+  await screen.findByRole('heading', { name: 'Balances' });
   await resolveInAct(pending, undefined);
 
   await openBitcoinPool();
@@ -1032,7 +1032,7 @@ it('follows a deposit the dry run deferred until the pool settles it', async () 
 
 async function leaveAndReopenBitcoinPool() {
   fireEvent.click(screen.getByRole('link', { name: 'Account' }));
-  await screen.findByRole('heading', { name: 'Trader home' });
+  await screen.findByRole('heading', { name: 'Balances' });
   await openBitcoinPool();
 }
 

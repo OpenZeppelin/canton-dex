@@ -14,6 +14,7 @@ import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { parseSnapKeyIndex } from '../../app/helpers';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { balanceLabels } from './AccountBalances';
 import './faucet.css';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useWalletAttempt, useWalletRejection } from '../../app/walletAttempt';
@@ -292,9 +293,9 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
           <h2>Balances</h2>
           <ErrorBanner error={balances.error} onRetry={balances.reload} />
           {!partyId ? (
-            <p>Balances appear after party registration.</p>
+            <p>{balanceLabels.unregistered}</p>
           ) : !balances.data && !balances.error ? (
-            <p>Loading balances…</p>
+            <p>{balanceLabels.loading}</p>
           ) : balances.data?.length ? (
             <table>
               <thead>
@@ -315,11 +316,11 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               </tbody>
             </table>
           ) : (
-            !balances.error && <p>No token holdings.</p>
+            !balances.error && <p>{balanceLabels.empty}</p>
           )}
           {partyId && (
             <Button className="balance-refresh" variant="outline" onClick={balances.reload}>
-              Refresh balances
+              {balanceLabels.refresh}
             </Button>
           )}
         </Card>

@@ -104,15 +104,13 @@
   padding-block: 0.5rem;
   color: var(--workspace-accent-text);
 }
-.decision,
-.access-ready p {
+.decision {
   display: flex;
   align-items: center;
   gap: 0.55rem;
   font-weight: 600;
 }
-.decision::before,
-.access-ready p::before {
+.decision::before {
   content: '';
   width: 0.56rem;
   height: 0.56rem;
@@ -122,14 +120,6 @@
 }
 .decision.rejected::before {
   background: var(--destructive);
-}
-.access-ready {
-  padding: clamp(1.25rem, 3vw, 2rem);
-  display: flex;
-  flex-flow: row wrap;
-  gap: 1rem;
-  align-items: center;
-  justify-content: space-between;
 }
 .onboarding-review-layout {
   display: grid;
