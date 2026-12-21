@@ -1,5 +1,6 @@
 import type { DexClient } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
+import { ArrowLeftRight, Download, Layers, Upload, UserCheck } from 'lucide-react';
 import { useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { ErrorBanner, useAction, useAsync } from './app/async';
 import { NavbarWallet, useWalletConnection, WalletConnectionProvider } from './app/walletConnection';
@@ -100,9 +101,8 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
             {!profile.data && !profile.error && <p role="status">Loading your account…</p>}
             {profile.data && (trader || !profile.error) && (
               <div className="grid gap-6" hidden={Boolean(profile.error)}>
-                <p className="workspace-identity">{profile.data.displayName}</p>
                 {trader && <TraderWorkspace page={page} client={client} profileAvailable={!profile.error} />}
-                {profile.data.role === 'OPERATOR' && <OperatorWorkspace client={client} />}
+                {profile.data.role === 'OPERATOR' && <OperatorWorkspace client={client} identity={identity} />}
                 {profile.data.role === 'DVV' && <VenuePools key={profile.data.partyId} client={client} role="DVV" />}
               </div>
             )}
@@ -177,29 +177,39 @@ function TraderWorkspace({
   );
 }
 
-const operatorSections = ['Onboarding', 'Pools', 'Deposit requests', 'Withdrawal requests', 'Swap requests'] as const;
+const operatorSections = [
+  { label: 'Onboarding', Icon: UserCheck },
+  { label: 'Pools', Icon: Layers },
+  { label: 'Deposit requests', Icon: Download },
+  { label: 'Withdrawal requests', Icon: Upload },
+  { label: 'Swap requests', Icon: ArrowLeftRight },
+] as const;
 
-function OperatorWorkspace({ client }: { client: DexClient }) {
-  const [section, setSection] = useState<(typeof operatorSections)[number]>('Onboarding');
+function OperatorWorkspace({ client, identity }: { client: DexClient; identity: string }) {
+  const [section, setSection] = useState<(typeof operatorSections)[number]['label']>('Onboarding');
+  const [unseenOnboardings, setUnseenOnboardings] = useState(0);
+  const onboardingLabel = unseenOnboardings > 0 ? `Onboarding (${String(unseenOnboardings)})` : 'Onboarding';
   return (
     <>
-      <nav aria-label="Operator" className="flex flex-wrap gap-2">
-        {operatorSections.map((label) => (
+      <nav aria-label="Operator" className="operator-tabs">
+        {operatorSections.map(({ label, Icon }) => (
           <Button
             key={label}
             type="button"
-            variant={section === label ? 'secondary' : 'ghost'}
+            variant="ghost"
+            className="operator-tab"
             aria-current={section === label ? 'page' : undefined}
             onClick={() => {
               setSection(label);
             }}
           >
-            {label}
+            <Icon size={18} strokeWidth={1.75} />
+            {label === 'Onboarding' ? onboardingLabel : label}
           </Button>
         ))}
       </nav>
       <div hidden={section !== 'Onboarding'}>
-        <OperatorOnboarding client={client} />
+        <OperatorOnboarding client={client} identity={identity} onUnseenCountChange={setUnseenOnboardings} />
       </div>
       {section === 'Pools' && <VenuePools client={client} role="OPERATOR" />}
       {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}

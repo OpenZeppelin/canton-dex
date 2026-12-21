@@ -14,7 +14,15 @@ import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { operatorPoolPausedLabel, poolRunningLabel } from './features/pools/helpers';
 import { RESULT_POLL_MS } from './features/pools/useLiquidityRequest';
 import { createBalanceForTest, createPoolForTest, mockPoolBalances } from './test/client';
-import { clickButton, clientForTest, createOnboardingIn, createParty, selectTab, signer } from './test/onboarding';
+import {
+  applied,
+  clickButton,
+  clientForTest,
+  createOnboardingIn,
+  createParty,
+  selectTab,
+  signer,
+} from './test/onboarding';
 import { createSwapRecoveryForTest, createSwapRequestForTest } from './test/swaps';
 import {
   createCip103WalletForTest,
@@ -211,6 +219,60 @@ it('uses the backend operator role to open the review queue and can sign out', a
   expect(screen.queryByRole('button', { name: 'Connect wallet' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(auth.logout).toHaveBeenCalledOnce();
+});
+
+const andesCapital = {
+  ...applied,
+  id: 'application-2',
+  application: { ...applied.application, legalName: 'Andes Capital' },
+};
+
+it('counts on the Onboarding tab only the onboardings awaiting review that the operator did not open', async () => {
+  const { client, show } = operatorSetup();
+  const reviewed = {
+    ...createOnboardingIn('AWAITING_PARTY'),
+    id: 'application-3',
+    application: { ...applied.application, legalName: 'Lago Markets' },
+  };
+  client.admin.listOnboardings.mockResolvedValue([applied, andesCapital, reviewed]);
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  show();
+  const navigation = within(await screen.findByRole('navigation', { name: 'Operator' }));
+  await navigation.findByRole('button', { name: 'Onboarding (2)' });
+  expect(navigation.getAllByRole('button').map((tab) => tab.textContent)).toEqual([
+    'Onboarding (2)',
+    'Pools',
+    'Deposit requests',
+    'Withdrawal requests',
+    'Swap requests',
+  ]);
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Onboardings');
+  expect(client.admin.listOnboardings).toHaveBeenCalledOnce();
+
+  await clickButton(andesCapital.application.legalName);
+  await navigation.findByRole('button', { name: 'Onboarding (1)' });
+  await clickButton('All onboardings');
+  await clickButton(applied.application.legalName);
+  await navigation.findByRole('button', { name: 'Onboarding' });
+  expect(navigation.queryByText(/\(\d+\)/)).toBeNull();
+});
+
+it('remembers the onboardings each operator opened after a reload', async () => {
+  const { client, show, emit } = operatorSetup();
+  client.admin.listOnboardings.mockResolvedValue([applied, andesCapital]);
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  const page = show();
+  await clickButton(andesCapital.application.legalName);
+  await screen.findByRole('button', { name: 'Onboarding (1)' });
+
+  page.unmount();
+  show();
+  await screen.findByRole('button', { name: 'Onboarding (1)' });
+
+  act(() => {
+    emit(createSignedInState('another-operator'));
+  });
+  await screen.findByRole('button', { name: 'Onboarding (2)' });
 });
 
 it('gives the DVV a read-only catalogue and closes the review queue on sign-out', async () => {
@@ -797,7 +859,7 @@ it('uses a new request ID when another trader submits the same deposit after a l
   act(() => {
     emit(createSignedInState('subject-b'));
   });
-  await screen.findByText(secondTrader.displayName);
+  await screen.findByRole('navigation', { name: 'Trader navigation' });
   await clickButton('View pool dCBTC/cUSDC');
   await reviewBitcoinAmounts();
   await clickButton('Sign deposit request');
@@ -1153,7 +1215,7 @@ it.each([
     act(() => {
       emit(createSignedInState('subject-b'));
     });
-    await screen.findByText('Trader B');
+    await screen.findByRole('navigation', { name: 'Trader navigation' });
     await selectTab(activityTab);
     expect(await screen.findByText(`No ${activityTab.toLowerCase()} recorded in this browser.`)).toBeDefined();
 
@@ -1161,7 +1223,7 @@ it.each([
     act(() => {
       emit(createSignedInState('trader-subject'));
     });
-    await screen.findByText(trader.displayName);
+    await screen.findByRole('navigation', { name: 'Trader navigation' });
     await selectTab(activityTab);
     expect(await screen.findByRole('group', { name: `${label} ${requestId}` })).toBeDefined();
   },
@@ -1246,13 +1308,13 @@ it('removes the previous account screen immediately when the login subject chang
   act(() => {
     emit(createSignedInState('subject-b'));
   });
-  expect(screen.queryByText('Trader A')).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Trader navigation', hidden: true })).toBeNull();
   expect(screen.queryByDisplayValue('Private application draft')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
   act(() => {
     resolveNext({ ...trader, accountId: 'account-b', displayName: 'Trader B' });
   });
-  await screen.findByText('Trader B');
+  await screen.findByRole('navigation', { name: 'Trader navigation' });
   const legalName = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' });
   expect(legalName.value).toBe('');
 });
@@ -1293,7 +1355,7 @@ it('moves from starting to the sign-in panel and then to the account when the pr
   act(() => {
     emit(createSignedInState('trader-subject'));
   });
-  await screen.findByText('Trader A');
+  await screen.findByRole('navigation', { name: 'Trader navigation' });
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeDefined();
   expect(screen.queryByRole('heading', { name: 'Sign in to continue' })).toBeNull();
 });
@@ -1303,11 +1365,11 @@ it('returns to the sign-in panel and drops the account screen on sign-out', asyn
   vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
   vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
   show();
-  await screen.findByText('Trader A');
+  await screen.findByRole('navigation', { name: 'Trader navigation' });
   act(() => {
     emit({ status: 'anonymous' });
   });
-  expect(screen.queryByText('Trader A')).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Trader navigation', hidden: true })).toBeNull();
   expect(screen.getByRole('button', { name: 'Sign in' })).toBeDefined();
 });
 

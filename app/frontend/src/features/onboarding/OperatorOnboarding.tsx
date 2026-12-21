@@ -18,19 +18,33 @@ import {
   Label,
 } from '@openzeppelin/ui-components';
 import { Value } from '@sinclair/typebox/value';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { poolLoadErrorMessage, poolsLoadingMessage } from '../pools/helpers';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
 import { formatCount } from '../../app/helpers';
+import { listSeenOnboardingIds, markOnboardingSeen } from './seenOnboardings';
 
 const onboardingsHeading = 'Onboardings';
 
-export function OperatorOnboarding({ client }: { client: DexClient }) {
+export function OperatorOnboarding({
+  client,
+  identity = null,
+  onUnseenCountChange,
+}: {
+  client: DexClient;
+  identity?: string | null;
+  onUnseenCountChange?: (count: number) => void;
+}) {
   const onboardings = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
   const [openId, setOpenId] = useState<string | null>(null);
+  const [seenIds, setSeenIds] = useState(() => new Set(listSeenOnboardingIds(identity)));
   const open = onboardings.data?.find((onboarding) => onboarding.id === openId);
+  const unseenCount = onboardings.data?.filter(({ id, review }) => !review && !seenIds.has(id)).length ?? 0;
+  useEffect(() => {
+    onUnseenCountChange?.(unseenCount);
+  }, [onUnseenCountChange, unseenCount]);
   return (
     <section className="venue-workspace operator-page">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -64,13 +78,16 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
               {
                 id: 'applicant',
                 header: 'Applicant',
-                cell: ({ id, application }) => (
+                cell: ({ id, application, review }) => (
                   <Button
                     variant="link"
                     size="sm"
                     className="h-auto p-0"
                     onClick={() => {
                       setOpenId(id);
+                      if (review) return;
+                      markOnboardingSeen(identity, id);
+                      setSeenIds((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
                     }}
                   >
                     {application.legalName}
