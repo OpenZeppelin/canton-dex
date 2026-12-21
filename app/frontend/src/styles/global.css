@@ -43,9 +43,60 @@
 .venue-header button { margin-inline-start: auto; }
 .venue-main { padding-block: clamp(1.5rem, 5vw, 3.5rem); }
 
+.venue-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-height: 100dvh;
+  padding: 3rem 1.25rem;
+}
+
+.venue-welcome > * { width: min(100%, 27rem); }
+
 .sign-in-panel {
-  max-width: 30rem;
-  margin: 8vh auto;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+
+.sign-in-mark {
+  display: grid;
+  place-items: center;
+  width: 7rem;
+  height: 7rem;
+  margin-bottom: 1.5rem;
+  border: 1px solid var(--primary-border);
+  border-radius: 2rem;
+  background: linear-gradient(145deg, var(--card), var(--primary-soft));
+  box-shadow: 0 12px 44px color-mix(in oklab, var(--primary) 14%, transparent);
+}
+
+.sign-in-panel h1 {
+  margin-bottom: 2rem;
+  font-size: 2.75rem;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+}
+
+.sign-in-card {
+  width: 100%;
+  border-radius: 1.5rem;
+  box-shadow: var(--workspace-shadow);
+}
+
+.sign-in-card-header { padding: 2.25rem 2.25rem 0; }
+.sign-in-card-header h2 { font-size: 1.25rem; }
+
+.sign-in-actions { display: grid; gap: 0.75rem; padding: 1.75rem 2.25rem 2.25rem; }
+.sign-in-actions button { width: 100%; gap: 0.5rem; }
+
+.sign-in-footnote {
+  margin-top: 1.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  letter-spacing: 0.025em;
 }
 
 .venue-header > div { flex-wrap: wrap; }

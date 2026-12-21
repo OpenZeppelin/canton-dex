@@ -1,6 +1,6 @@
 import type { DexClient } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
-import { useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { ErrorBanner, useAction, useAsync } from './app/async';
 import { NavbarWallet, useWalletConnection, WalletConnectionProvider } from './app/walletConnection';
 import { Faucet } from './features/faucet/Faucet';
@@ -42,7 +42,8 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
     if (name === 'logout') wallet.disconnect();
     return auth[name]();
   });
-  const renderAuthButton = (name: AuthAction, label: string, props?: ComponentProps<typeof Button>) => (
+  const signedOut = state.status === 'anonymous';
+  const renderAuthButton = (name: AuthAction, label: ReactNode, props?: ComponentProps<typeof Button>) => (
     <Button
       disabled={authAction.pending}
       onClick={() => {
@@ -56,7 +57,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
 
   return (
     <div className="min-h-screen">
-      <header className="venue-header">
+      <header className="venue-header" hidden={signedOut}>
         <div>
           <img src={venueMark} alt="OpenZeppelin" width={38} height={43} />
           <span className="font-semibold">Canton DEX</span>
@@ -80,7 +81,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
           {identity && renderAuthButton('logout', 'Sign out', { variant: 'secondary', size: 'sm' })}
         </div>
       </header>
-      <main className="venue-main">
+      <main className={signedOut ? 'venue-welcome' : 'venue-main'}>
         <ErrorBanner error={authAction.error} />
         {trader && <ErrorBanner error={wallet.error} />}
         {state.status === 'starting' ? (
@@ -107,15 +108,27 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
             )}
           </>
         ) : (
-          <Card className="sign-in-panel">
-            <CardHeader>
-              <h1>Sign in to Canton DEX</h1>
-            </CardHeader>
-            <CardContent className="grid gap-3">
-              {renderAuthButton('login', 'Sign in')}
-              {renderAuthButton('register', 'Create an account', { variant: 'secondary' })}
-            </CardContent>
-          </Card>
+          <section className="sign-in-panel" aria-labelledby="welcome-title">
+            <div className="sign-in-mark">
+              <img className="h-15" src={venueMark} alt="OpenZeppelin" />
+            </div>
+            <h1 id="welcome-title">Canton DEX</h1>
+            <Card className="sign-in-card">
+              <CardHeader className="sign-in-card-header">
+                <h2>Sign in to continue</h2>
+              </CardHeader>
+              <CardContent className="sign-in-actions">
+                {renderAuthButton(
+                  'login',
+                  <>
+                    Sign in <span aria-hidden="true">→</span>
+                  </>,
+                )}
+                {renderAuthButton('register', 'Create an account', { variant: 'secondary' })}
+              </CardContent>
+            </Card>
+            <p className="sign-in-footnote">Built on Canton Network</p>
+          </section>
         )}
       </main>
     </div>

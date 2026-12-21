@@ -1288,14 +1288,14 @@ it('moves from starting to the sign-in panel and then to the account when the pr
   act(() => {
     emit({ status: 'anonymous' });
   });
-  expect(screen.getByRole('heading', { name: 'Sign in to Canton DEX' })).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Sign in to continue' })).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
   act(() => {
     emit(createSignedInState('trader-subject'));
   });
   await screen.findByText('Trader A');
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeDefined();
-  expect(screen.queryByRole('heading', { name: 'Sign in to Canton DEX' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Sign in to continue' })).toBeNull();
 });
 
 it('returns to the sign-in panel and drops the account screen on sign-out', async () => {
