@@ -6,14 +6,19 @@ export function TolerancePicker({
   toleranceBps,
   disabled,
   onChange,
+  label = 'Tolerance',
+  className = 'grid gap-2',
 }: {
   toleranceBps: number;
   disabled: boolean;
   onChange: (toleranceBps: number) => void;
+  label?: string;
+  /** Replaces the layout of the legend above the presets. */
+  className?: string;
 }) {
   return (
-    <fieldset className="grid gap-2">
-      <legend className="pool-caption">Tolerance</legend>
+    <fieldset className={className}>
+      <legend className="pool-caption">{label}</legend>
       <div className="flex gap-2">
         {TOLERANCE_PRESETS_BPS.map((preset) => (
           <Button

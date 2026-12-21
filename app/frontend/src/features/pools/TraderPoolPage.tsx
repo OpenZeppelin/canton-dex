@@ -1,51 +1,60 @@
 import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { listCip103Balances } from '@canton-dex/client/wallets';
-import {
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from '@openzeppelin/ui-components';
+import { Button, Card, Tabs, TabsContent, TabsList, TabsTrigger } from '@openzeppelin/ui-components';
+import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef } from 'react';
 import { ErrorBanner, useAsync } from '../../app/async';
 import { useTabFade } from '../../app/tabFade';
 import { useWalletConnection } from '../../app/walletConnection';
 import { DepositTicket } from './DepositTicket';
-import { getPositionRead, type PoolBalances } from './helpers';
+import {
+  findPoolValue,
+  formatGroupedAmount,
+  getPoolAccessStatus,
+  getPositionRead,
+  unavailableLabel,
+  type PoolBalances,
+} from './helpers';
+import { PoolAccessBadge } from './PoolAccessBadge';
+import { PoolSpotPrice } from './PoolSpotPrice';
 import { PositionCard } from './PositionCard';
+import { SummaryFigure } from './SummaryFigure';
 import { SwapTicket } from './SwapTicket';
-import { TokenPair } from './TokenPair';
 import { WithdrawTicket } from './WithdrawTicket';
 
 export const operations = ['Swap', 'Deposit', 'Withdraw'] as const;
 
+/**
+ * One pool for the trader: its pair and access above its summary, the trader's position and the Swap, Deposit and
+ * Withdraw tickets. After a failed read of the pools, the page shows no access and no figure from the pool state, and
+ * takes no new request until a read succeeds.
+ */
 export function TraderPoolPage({
   client,
   pool,
-  spotPrice,
-  canRequest,
-  statusLabel,
+  unavailable,
   operation,
   onOperationChange,
   onBack,
 }: {
   client: DexClient;
   pool: PoolSummary;
-  spotPrice: string | null;
-  canRequest: boolean;
-  statusLabel: string;
+  /** True after a failed read of the pools: the access, the pause and the pool state are unknown. */
+  unavailable: boolean;
   operation: string;
   onOperationChange: (operation: string) => void;
   onBack: () => void;
 }) {
   const { panel, selectTab: selectOperation } = useTabFade(operation, onOperationChange);
+  const { baseSymbol, quoteSymbol } = pool;
+  const accessStatus = getPoolAccessStatus(pool, unavailable);
+  const canRequest = accessStatus === 'approved';
+  const spotPrice = unavailable ? null : pool.spotPrice;
+  const reserves = unavailable ? null : pool.reserves;
+  const value = findPoolValue(reserves);
   // The page is mounted only while its pool is open, so a reopened pool reads its position afresh.
   const positions = useAsync((signal) => client.positions.listPositions({ signal }), { pollWhile: () => true });
-  const positionRead = getPositionRead(positions, pool.poolId);
+  const positionRead = getPositionRead(positions, pool, unavailable);
   const { cip103Wallet, snapSession } = useWalletConnection();
   const wallet = cip103Wallet ?? snapSession;
   const holdings = useAsync(
@@ -68,11 +77,15 @@ export function TraderPoolPage({
   }, [positions.reload, holdings.reload]);
   const heading = useRef<HTMLHeadingElement>(null);
   const statusId = useId();
-  const poolNameId = useId();
 
   useEffect(() => {
     heading.current?.focus();
   }, []);
+
+  const reserveRows = [
+    ['base', baseSymbol, reserves?.baseReserve],
+    ['quote', quoteSymbol, reserves?.quoteReserve],
+  ] as const;
 
   const panels = {
     Swap: (
@@ -110,54 +123,52 @@ export function TraderPoolPage({
   };
 
   return (
-    <section className="flex flex-col gap-6">
-      <h1 ref={heading} tabIndex={-1} aria-describedby={poolNameId}>
-        Set your position
-      </h1>
-      <div className="liquidity-create-grid">
-        <div className="grid gap-6">
-          <Card className="min-w-0">
-            <CardHeader className="flex-row items-center justify-between gap-3 border-b border-border py-5">
-              <h2>Selected pool</h2>
-              <Button type="button" variant="ghost" size="sm" onClick={onBack}>
-                Change pool
-              </Button>
-            </CardHeader>
-            <CardContent className="grid gap-5">
-              <div className="flex items-center gap-3">
-                <TokenPair baseSymbol={pool.baseSymbol} quoteSymbol={pool.quoteSymbol} />
-                <div className="grid gap-1">
-                  <h3 id={poolNameId} className="wrap-anywhere text-[1.1rem]">
-                    {pool.name}
-                  </h3>
-                  <span id={statusId} className="pool-caption">
-                    {statusLabel}
-                  </span>
+    <div className="trader-pool-page">
+      <Button type="button" variant="link" className="pool-back-link" onClick={onBack}>
+        <ArrowLeft aria-hidden="true" />
+        All pools
+      </Button>
+      <header className="trader-pool-header">
+        <h1 ref={heading} tabIndex={-1}>
+          {pool.name}
+        </h1>
+        <PoolAccessBadge status={accessStatus} id={statusId} />
+      </header>
+      <div className="trader-pool-columns">
+        <div className="trader-pool-summary">
+          <Card role="group" aria-label="Pool summary" className="trader-pool-panel">
+            <PoolSpotPrice spotPrice={spotPrice} baseSymbol={baseSymbol} quoteSymbol={quoteSymbol} />
+            <dl className="trader-pool-rows trader-pool-rows-ruled">
+              <div>
+                <dt>TVL</dt>
+                <dd>{value ? <SummaryFigure amount={value.totalValue} unit={quoteSymbol} /> : unavailableLabel}</dd>
+              </div>
+              {reserveRows.map(([side, symbol, reserve]) => (
+                <div key={side}>
+                  <dt>{symbol} reserve</dt>
+                  <dd>{reserve === undefined ? unavailableLabel : `${formatGroupedAmount(reserve)} ${symbol}`}</dd>
                 </div>
-              </div>
-              <div className="grid gap-[0.35rem]">
-                <span className="pool-caption">Spot price</span>
-                <strong className="flex flex-wrap items-baseline gap-2 wrap-anywhere text-[1.5rem] tabular-nums">
-                  {spotPrice ?? 'Unavailable'}
-                  {spotPrice !== null && (
-                    <small className="pool-caption font-normal">
-                      {pool.quoteSymbol} / {pool.baseSymbol}
-                    </small>
-                  )}
-                </strong>
-              </div>
-            </CardContent>
+              ))}
+            </dl>
           </Card>
-          <PositionCard pool={pool} positionRead={positionRead} onRetry={positions.reload} />
+          <PositionCard
+            pool={pool}
+            spotPrice={spotPrice}
+            reserves={reserves}
+            positionRead={positionRead}
+            balances={balances}
+            canWithdraw={canRequest}
+            onRetry={positions.reload}
+          />
         </div>
-        <Card className="liquidity-create-ticket">
+        <Card className="liquidity-create-ticket trader-pool-panel">
           {wallet && canRequest && (
             <ErrorBanner error={holdings.error} title="Could not check balances" onRetry={holdings.reload} />
           )}
           <Tabs value={operation} onValueChange={selectOperation} className="gap-[18px]">
-            <TabsList aria-label="Pool operations">
+            <TabsList aria-label="Pool operations" className="pool-subtabs trader-pool-tabs">
               {operations.map((name) => (
-                <TabsTrigger key={name} value={name}>
+                <TabsTrigger key={name} value={name} className="pool-subtab">
                   {name}
                 </TabsTrigger>
               ))}
@@ -179,6 +190,6 @@ export function TraderPoolPage({
           </Tabs>
         </Card>
       </div>
-    </section>
+    </div>
   );
 }

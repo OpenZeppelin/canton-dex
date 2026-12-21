@@ -57,12 +57,34 @@ export function getBalanceError(balance: ReturnType<typeof getBalance>, amount: 
     return `Use at most ${balance.largestUnlocked} ${symbol} from one unlocked holding.`;
 }
 
-/** The trader's status line for the pool: their access, then the operator's pause. */
-export function getPoolStatusLabel({ hasPoolAccess, paused }: PoolSummary, catalogueError?: Error) {
-  if (catalogueError) return 'Access unavailable';
-  if (!hasPoolAccess) return 'Access required';
-  return paused ? poolPausedLabel : 'Access approved';
+/**
+ * The most LP that Max offers for one withdrawal: the available LP, or less when no single unlocked LP holding covers
+ * it. Without a known LP balance it is the available LP.
+ */
+export function getWithdrawalMaximum(balance: ReturnType<typeof getBalance>, lpAvailable: string | undefined) {
+  if (typeof balance === 'string' || !lpAvailable) return lpAvailable;
+  return decimalToUnits(balance.largestUnlocked) < decimalToUnits(lpAvailable) ? balance.largestUnlocked : lpAvailable;
 }
+
+/** The trader's status for a pool: their access, then the operator's pause, both unknown after a failed read. */
+export type PoolAccessStatus = 'unavailable' | 'required' | 'paused' | 'approved';
+
+export function getPoolAccessStatus({ hasPoolAccess, paused }: PoolSummary, unavailable: boolean): PoolAccessStatus {
+  if (unavailable) return 'unavailable';
+  if (!hasPoolAccess) return 'required';
+  return paused ? 'paused' : 'approved';
+}
+
+/** The trader's status line for each status of a pool. */
+export const poolAccessLabels: Record<PoolAccessStatus, string> = {
+  unavailable: 'Access unavailable',
+  required: 'Access required',
+  paused: poolPausedLabel,
+  approved: 'Access approved',
+};
+
+/** What a summary shows for a figure that the venue did not report or that a failed read made stale. */
+export const unavailableLabel = 'Unavailable';
 
 export function formatPoolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: PoolSummary, catalogueError?: Error) {
   return spotPrice === null || catalogueError
@@ -73,41 +95,58 @@ export function formatPoolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: Pool
 /**
  * The trader's position in one pool as the last read of the positions shows it. Only a read that succeeded last is
  * current; after a failed read the position is unknown. A current `position` is undefined when the trader holds no LP.
+ * The position is `unavailable` when the venue cannot report it and no failure occurred: the pool state is unknown, or
+ * the trader has no access yet and no verified, approved party.
  */
 export type PositionRead =
   | { outcome: 'loading' }
   | { outcome: 'failed'; error: Error }
+  | { outcome: 'unavailable' }
   | { outcome: 'current'; position: Position | undefined };
 
 /** What the positions read says about this pool. Data that a later failed read made stale is dropped. */
 export function getPositionRead(
   { data, error }: { data: Position[] | undefined; error: Error | undefined },
-  poolId: string,
+  { poolId, hasPoolAccess, reserves }: PoolSummary,
+  poolsUnavailable: boolean,
 ): PositionRead {
+  if (error && !hasPoolAccess && isOnboardingPending(error)) return { outcome: 'unavailable' };
   if (error) return { outcome: 'failed', error };
   if (!data) return { outcome: 'loading' };
-  return { outcome: 'current', position: data.find((candidate) => candidate.poolId === poolId) };
+  const position = data.find((candidate) => candidate.poolId === poolId);
+  // The venue omits a pool whose reserves it cannot read, so a missing position there is unknown, not empty.
+  if (!position && (poolsUnavailable || reserves === null)) return { outcome: 'unavailable' };
+  return { outcome: 'current', position };
 }
 
 const SHARE_PERCENT_DECIMALS = 4;
 
 /**
- * A holder's share of the pool as a percentage with up to four decimal places, such as `4.1533%`. A holder's share
- * is never shown as zero: below the shown precision, including a share the backend rounded down to `0`, it reads
- * `<0.0001%`.
+ * A holder's share of the pool as a percentage with up to four decimal places, such as `25%`. A share with more
+ * decimal places is rounded down and marked as approximate, such as `≈ 4.1533%`. A holder's share is never shown as
+ * zero: below the shown precision, including a share the backend rounded down to `0`, it reads `<0.0001%`.
  */
 export function formatPoolShare(share: string) {
-  const percentUnits = (decimalToUnits(share) * 100n) / 10n ** BigInt(DAML_DECIMAL_PLACES - SHARE_PERCENT_DECIMALS);
+  const step = 10n ** BigInt(DAML_DECIMAL_PLACES - SHARE_PERCENT_DECIMALS);
+  const exactUnits = decimalToUnits(share) * 100n;
+  const percentUnits = exactUnits / step;
   if (percentUnits === 0n) return `<${unitsToDecimal(1n, SHARE_PERCENT_DECIMALS)}%`;
-  return `${unitsToDecimal(percentUnits, SHARE_PERCENT_DECIMALS)}%`;
+  const percent = `${unitsToDecimal(percentUnits, SHARE_PERCENT_DECIMALS)}%`;
+  return exactUnits % step === 0n ? percent : `≈ ${percent}`;
 }
 
 /** A basis point is a hundredth of a percent. */
 const PERCENT_DECIMALS_IN_BASIS_POINTS = 2;
 
-/** Basis points as a percentage, such as `0.5%` for a tolerance or `0.3%` for a swap fee. */
-export function formatBasisPoints(bps: number) {
-  return `${unitsToDecimal(BigInt(bps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
+/**
+ * Basis points as a percentage, such as `0.5%` for a tolerance or `0.3%` for a swap fee. With `padFraction`, the
+ * percentage always has two decimal places, such as `0.30%`.
+ */
+export function formatBasisPoints(bps: number, { padFraction = false }: { padFraction?: boolean } = {}) {
+  const percent = unitsToDecimal(BigInt(bps), PERCENT_DECIMALS_IN_BASIS_POINTS);
+  if (!padFraction) return `${percent}%`;
+  const [whole = '0', fraction = ''] = percent.split('.');
+  return `${whole}.${fraction.padEnd(PERCENT_DECIMALS_IN_BASIS_POINTS, '0')}%`;
 }
 
 /** A swap fee as its amount and its rate, such as `0.03 dCBTC (30 bps)`. */
@@ -258,6 +297,15 @@ export function getSwapSettlement({ settlement, inputReturned, outputReleased }:
  */
 export const isRejectedSignature = (cause: unknown) =>
   cause instanceof DexClientError && cause.hasCode('INVALID_PREPARATION_SIGNATURE');
+
+/**
+ * Whether the venue refused a read because the trader has no verified party or no approved application yet. A trader
+ * who browses the pools before the onboarding ends gets this answer, and it does not show a fault.
+ */
+export const isOnboardingPending = (cause: unknown) =>
+  cause instanceof DexClientError &&
+  cause.status === 409 &&
+  (cause.hasCode('PARTY_REQUIRED') || cause.problem?.code === undefined);
 
 /** Whether the venue refused the trader's session or access, so asking again cannot succeed. */
 export const isAccessRefused = (cause: unknown) =>
@@ -413,13 +461,17 @@ export function formatGroupedAmount(amount: string) {
 
 /**
  * An amount for a summary, with its whole part in groups of three digits. A whole amount has no decimal places, such as
- * `1,250,000`. Another amount of one or more has two, such as `12.50`. An amount below one keeps its first four
- * significant digits, such as `0.001235`, so a positive amount never reads as zero.
+ * `1,250,000`, or two with `padWhole`, such as `4,000.00`. Another amount of one or more has two, such as `12.50`. An
+ * amount below one keeps its first four significant digits, such as `0.001235`, so a positive amount never reads as
+ * zero.
  */
-export function formatSummaryAmount(amount: string) {
+export function formatSummaryAmount(amount: string, { padWhole = false }: { padWhole?: boolean } = {}) {
   const { units, decimals } = parseDecimalText(amount);
   const unit = 10n ** BigInt(decimals);
-  if (units % unit === 0n) return groupThousands(units / unit);
+  if (units % unit === 0n) {
+    const whole = groupThousands(units / unit);
+    return padWhole ? `${whole}.${'0'.repeat(SUMMARY_FRACTION_DIGITS)}` : whole;
+  }
   const places =
     units >= unit
       ? SUMMARY_FRACTION_DIGITS
@@ -434,6 +486,16 @@ export function formatSummaryAmount(amount: string) {
     .padEnd(SUMMARY_FRACTION_DIGITS, '0');
   const fraction = digits.slice(0, SUMMARY_FRACTION_DIGITS) + digits.slice(SUMMARY_FRACTION_DIGITS).replace(/0+$/, '');
   return `${groupThousands(rounded / scale)}.${fraction}`;
+}
+
+/**
+ * What a base and a quote amount are worth together in the quote token at the spot price, as exact decimal text: the
+ * quote amount plus the base amount times the price. A spot price can have more decimal places than a Daml `Decimal`.
+ */
+export function toQuoteValue({ baseAmount, quoteAmount }: Position['redemption'], spotPrice: string) {
+  const price = parseDecimalText(spotPrice);
+  const units = decimalToUnits(quoteAmount) * 10n ** BigInt(price.decimals) + decimalToUnits(baseAmount) * price.units;
+  return unitsToDecimal(units, DAML_DECIMAL_PLACES + price.decimals);
 }
 
 /** The most decimal places a quotient takes to show its first significant digits. */

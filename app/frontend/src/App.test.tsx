@@ -89,6 +89,8 @@ function traderSetup() {
   session.client.loadProfile.mockResolvedValue(trader);
   session.client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
   session.client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  // The catalogue reads the positions for its cards.
+  session.client.positions.listPositions.mockResolvedValue([]);
   return session;
 }
 
@@ -697,13 +699,26 @@ it('opens the pools from the navbar and keeps the application draft behind them'
   const { client, show } = setup(createSignedInState('trader-subject'));
   client.loadProfile.mockResolvedValue(trader);
   client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
-  client.pools.listPools.mockResolvedValue([createPoolForTest('btc-pool', 'dCBTC')]);
+  // Before the onboarding ends, the venue lists the pools without access and refuses to read the positions.
+  client.pools.listPools.mockResolvedValue([{ ...createPoolForTest('btc-pool', 'dCBTC'), hasPoolAccess: false }]);
+  const partyRequired = new DexClientError('http', 'Verify your party before you continue', {
+    status: 409,
+    problem: { code: 'PARTY_REQUIRED' },
+  });
+  client.positions.listPositions.mockRejectedValue(partyRequired);
   show();
   fireEvent.change(await screen.findByRole('textbox', { name: 'Legal name' }), {
     target: { value: 'Trader draft' },
   });
   fireEvent.click(screen.getByRole('link', { name: 'Pools' }));
-  await screen.findByRole('heading', { name: 'dCBTC/cUSDC' });
+  const card = within(await screen.findByRole('group', { name: 'dCBTC/cUSDC' }));
+  await waitFor(() => {
+    expect(card.queryByText('Loading…')).toBeNull();
+  });
+  expect(client.positions.listPositions).toHaveBeenCalledOnce();
+  expect(card.getByText('Access required')).toBeDefined();
+  expect(screen.queryByText('Could not load your position')).toBeNull();
+  expect(screen.queryByText(partyRequired.message)).toBeNull();
 
   fireEvent.click(screen.getByRole('link', { name: 'Account' }));
   expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' })).value).toBe('Trader draft');

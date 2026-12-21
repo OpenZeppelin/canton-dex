@@ -1072,3 +1072,327 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   color: var(--workspace-muted);
   font-size: var(--text-xs);
 }
+
+/* The trader's pools: a catalogue of two columns and a page per pool, as wide as the trader workspace. */
+.trader-pool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+.trader-pool-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.trader-pool-card-heading h2 {
+  min-width: 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+
+.pool-access-badge {
+  flex: 0 1 auto;
+  font-weight: 600;
+  white-space: normal;
+}
+
+.trader-pool-card-heading .pool-access-badge {
+  max-width: 55%;
+}
+
+.trader-pool-price {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.trader-pool-price dt,
+.trader-pool-rows dt {
+  color: var(--workspace-muted);
+  font-weight: 500;
+}
+
+.trader-pool-price dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.6rem;
+  font-size: 2.4rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+
+.trader-pool-price .trader-pool-unit {
+  color: var(--workspace-muted);
+  font-size: 1.05rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.trader-pool-rows {
+  display: grid;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--workspace-border);
+}
+
+.trader-pool-rows > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1.5rem;
+  padding-block: 0.6rem;
+}
+
+.trader-pool-rows dd {
+  min-width: 0;
+  font-weight: 650;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.trader-pool-card .trader-pool-rows {
+  font-size: 1.05rem;
+}
+
+.trader-pool-rows-ruled {
+  padding-top: 0;
+}
+
+.trader-pool-rows-ruled > div {
+  padding-block: 0.85rem;
+}
+
+.trader-pool-rows-ruled > div + div {
+  border-top: 1px solid var(--workspace-border);
+}
+
+/* Pool page */
+.trader-pool-page,
+.trader-pool-summary {
+  display: grid;
+  min-width: 0;
+  gap: 1.5rem;
+}
+
+.trader-pool-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.trader-pool-header h1 {
+  min-width: 0;
+}
+
+.trader-pool-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1.5rem;
+}
+
+.trader-pool-panel {
+  min-width: 0;
+  gap: 1.25rem;
+  padding: 1.6rem 1.75rem;
+  border: 1px solid var(--workspace-border);
+  border-radius: 1.25rem;
+  background: var(--card);
+  box-shadow: var(--workspace-shadow);
+}
+
+.trader-position-value {
+  font-size: 2.1rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.trader-position-value .pool-muted {
+  font-size: 1rem;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.trader-pool-tabs {
+  gap: 0;
+}
+
+.trader-pool-tabs .pool-subtab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-block: 0.8rem;
+  border-bottom-width: 3px;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+/* Swap ticket */
+.swap-amount-fields {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.liquidity-amount-panel.swap-amount-panel {
+  gap: 0.35rem;
+  padding: 0.85rem 1.25rem;
+  border-radius: 0.9rem;
+}
+
+.swap-amount-panel > label {
+  color: var(--workspace-muted);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+.swap-amount-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.swap-amount-row .liquidity-amount-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.swap-amount-symbol {
+  flex: none;
+  max-width: 50%;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.swap-direction {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.swap-direction::before,
+.swap-direction::after {
+  flex: 1;
+  border-top: 1px solid var(--workspace-border);
+  content: '';
+}
+
+.swap-direction-button {
+  width: 2.75rem;
+  height: 2.4rem;
+  border-radius: 0.65rem;
+}
+
+.swap-options {
+  display: grid;
+}
+
+.swap-options > * + * {
+  border-top: 1px solid var(--workspace-border);
+}
+
+.swap-option-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding-block: 0.8rem;
+}
+
+.swap-option-row > legend,
+.swap-option-row > label,
+.swap-option-row > dt {
+  padding: 0;
+  color: var(--workspace-muted);
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+
+/* A floated legend joins the flex layout of its fieldset, so it sits beside the presets. */
+.swap-option-row > legend {
+  float: left;
+  white-space: nowrap;
+}
+
+.swap-option-row > dd {
+  font-weight: 650;
+}
+
+.swap-tolerance > div {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--workspace-border);
+  border-radius: 0.7rem;
+}
+
+.swap-tolerance button {
+  min-width: 4.25rem;
+  height: 2.6rem;
+  border-radius: 0;
+  color: var(--workspace-text);
+  font-size: 0.95rem;
+}
+
+.swap-tolerance button + button {
+  border-left: 1px solid var(--workspace-border);
+}
+
+.swap-tolerance button[aria-pressed='true'] {
+  background: var(--workspace-accent-soft);
+  color: var(--workspace-accent);
+}
+
+.swap-deadline {
+  display: grid;
+  gap: 0.35rem;
+  padding-block: 0.8rem;
+}
+
+.swap-deadline > .swap-option-row {
+  padding-block: 0;
+}
+
+.swap-deadline-field {
+  position: relative;
+  width: 8rem;
+  max-width: 100%;
+}
+
+.swap-deadline-input {
+  height: 2.6rem;
+  padding-right: 1.9rem;
+  border-radius: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.swap-deadline-input[aria-invalid='true'] {
+  border-color: var(--destructive);
+}
+
+.swap-deadline-unit {
+  position: absolute;
+  top: 50%;
+  right: 0.9rem;
+  color: var(--workspace-text);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.swap-review-button {
+  width: 100%;
+  height: 3rem;
+  border-radius: 0.8rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
