@@ -4,6 +4,7 @@ import { RotateCw } from 'lucide-react';
 import { useId } from 'react';
 import { ErrorBanner } from '../../app/async';
 import { formatGroupedAmount } from '../pools/helpers';
+import { BalanceName } from './BalanceName';
 import './faucet.css';
 import { useNamedBalances } from './namedBalances';
 
@@ -45,7 +46,9 @@ export function AccountBalances({ client, partyId }: { client: DexClient; partyI
               key={JSON.stringify([balance.admin, balance.instrumentId])}
               className="workspace-card account-balance"
             >
-              <h3 title={balance.identity}>{balance.name}</h3>
+              <h3 title={balance.identity}>
+                <BalanceName balance={balance} />
+              </h3>
               <dl>
                 <div>
                   <dt>Available</dt>

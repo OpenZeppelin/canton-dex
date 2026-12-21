@@ -5,11 +5,13 @@ import { formatPoolPair } from '../pools/helpers';
 
 /** A balance with the name that the trader reads. */
 export interface NamedBalance extends Balance {
-  /** The pool's pair for its LP token, such as `dCBTC/cUSDC LP`, or the instrument ID of any other token. */
+  /** The pool's pair for its LP token, such as `dCBTC/cUSDC`, or the instrument ID of any other token. */
   name: string;
   /** The instrument ID and its admin, which tell apart two tokens of one name. */
   identity: string;
   isLp: boolean;
+  /** True when `name` is the pair of the one pool whose LP token this is. `BalanceName` then adds an LP badge. */
+  isNamedByPool: boolean;
 }
 
 const compareText = (left: string, right: string) => left.localeCompare(right);
@@ -17,7 +19,8 @@ const compareText = (left: string, right: string) => left.localeCompare(right);
 /**
  * Names each balance and orders them: other tokens first, then LP tokens, each by name, admin and instrument ID. An LP
  * token is the LP instrument of a known pool, by its admin and its ID, so a token of another admin keeps its own row
- * and name. Only one pool can name it: a token of no known pool, or of more than one, keeps its instrument ID.
+ * and name. Only one pool can name it, by its pair: a token of no known pool, or of more than one, keeps its instrument
+ * ID.
  */
 export function listNamedBalances(
   balances: readonly Balance[],
@@ -28,11 +31,13 @@ export function listNamedBalances(
       const { admin, instrumentId } = balance;
       const matches = pools?.filter(({ lpAdmin, lpSymbol }) => lpAdmin === admin && lpSymbol === instrumentId) ?? [];
       const [pool] = matches;
+      const isNamedByPool = pool !== undefined && matches.length === 1;
       return {
         ...balance,
-        name: pool && matches.length === 1 ? `${formatPoolPair(pool)} LP` : instrumentId,
+        name: isNamedByPool ? formatPoolPair(pool) : instrumentId,
         identity: `${instrumentId} · ${admin}`,
         isLp: pool !== undefined,
+        isNamedByPool,
       };
     })
     .toSorted(
@@ -57,5 +62,9 @@ export function useNamedBalances(client: DexClient, enabled: boolean) {
     reloadBalances();
     reloadPools();
   }, [reloadBalances, reloadPools]);
-  return { data: balances.data && listNamedBalances(balances.data, pools.data), error: balances.error, reload };
+  return {
+    data: balances.data && listNamedBalances(balances.data, pools.error ? undefined : pools.data),
+    error: balances.error,
+    reload,
+  };
 }

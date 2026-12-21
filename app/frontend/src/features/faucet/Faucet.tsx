@@ -17,6 +17,7 @@ import { parseSnapKeyIndex } from '../../app/helpers';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { formatGroupedAmount } from '../pools/helpers';
 import { balanceLabels } from './AccountBalances';
+import { BalanceName } from './BalanceName';
 import './faucet.css';
 import { useNamedBalances } from './namedBalances';
 import { useWalletConnection } from '../../app/walletConnection';
@@ -322,7 +323,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
                 {balances.data.map((balance) => (
                   <tr key={JSON.stringify([balance.admin, balance.instrumentId])}>
                     <th scope="row" title={balance.identity}>
-                      {balance.name}
+                      <BalanceName balance={balance} />
                     </th>
                     <td>{formatGroupedAmount(balance.available)}</td>
                     <td>{formatGroupedAmount(balance.locked)}</td>

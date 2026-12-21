@@ -67,6 +67,12 @@ const views: Record<Exclude<OnboardingStatus, 'COMPLETED'>, StatusView> = {
     retry: 'Retry pool access',
   },
 };
+/** Each balance card's name, the identity on hover and whether the name shows the LP badge. */
+const listBalanceNames = () =>
+  within(screen.getByRole('region', { name: 'Balances' }))
+    .getAllByRole('heading', { level: 3 })
+    .map((heading) => [heading.textContent, heading.title, within(heading).queryByText('LP') !== null]);
+
 const allMessages = Object.values(views).flatMap((view) => (view.message ? [view.message] : []));
 const retryLabels = ['Retry signed registration', 'Retry pool access'];
 
@@ -119,7 +125,7 @@ describe('the trader screen for each onboarding status', () => {
     await screen.findByText('12,450.5');
   });
 
-  it('names an LP token by its pool after the other tokens, apart from a token of another admin', async () => {
+  it('names an LP token by its pool with an LP badge, apart from tokens of another admin or name', async () => {
     const client = clientForTest();
     vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(createOnboardingIn('COMPLETED'));
     const pool = createPoolForTest('dex-local-1:dCBTC-cUSDC', 'dCBTC');
@@ -128,18 +134,17 @@ describe('the trader screen for each onboarding status', () => {
       createBalanceForTest(pool.lpSymbol, '3'),
       createBalanceForTest('dCBTC', '1'),
       { ...createBalanceForTest(pool.lpSymbol, '2'), admin: 'other' },
+      { ...createBalanceForTest('dCBTC/cUSDC LP', '4'), admin: 'other' },
       createBalanceForTest('cUSDC', '5'),
     ]);
     renderTrader(client);
-    await screen.findByRole('heading', { level: 3, name: 'dCBTC/cUSDC LP' });
-    const names = within(screen.getByRole('region', { name: 'Balances' }))
-      .getAllByRole('heading', { level: 3 })
-      .map(({ textContent, title }) => [textContent, title]);
-    expect(names).toEqual([
-      ['cUSDC', 'cUSDC · dvv'],
-      ['dCBTC', 'dCBTC · dvv'],
-      ['lp:dex-local-1:dCBTC-cUSDC', 'lp:dex-local-1:dCBTC-cUSDC · other'],
-      ['dCBTC/cUSDC LP', 'lp:dex-local-1:dCBTC-cUSDC · dvv'],
+    await screen.findByRole('heading', { level: 3, name: 'dCBTC/cUSDC LP token' });
+    expect(listBalanceNames()).toEqual([
+      ['cUSDC', 'cUSDC · dvv', false],
+      ['dCBTC', 'dCBTC · dvv', false],
+      ['dCBTC/cUSDC LP', 'dCBTC/cUSDC LP · other', false],
+      ['lp:dex-local-1:dCBTC-cUSDC', 'lp:dex-local-1:dCBTC-cUSDC · other', false],
+      ['dCBTC/cUSDC LP token', 'lp:dex-local-1:dCBTC-cUSDC · dvv', true],
     ]);
   });
 
@@ -156,11 +161,12 @@ describe('the trader screen for each onboarding status', () => {
       createBalanceForTest('cUSDC', '5'),
     ]);
     renderTrader(client);
-    await screen.findByRole('heading', { level: 3, name: 'deXAU/cUSDC LP' });
-    const names = within(screen.getByRole('region', { name: 'Balances' }))
-      .getAllByRole('heading', { level: 3 })
-      .map(({ textContent }) => textContent);
-    expect(names).toEqual(['cUSDC', 'deXAU/cUSDC LP', 'lp:dex-local-1:dCBTC-cUSDC']);
+    await screen.findByRole('heading', { level: 3, name: 'deXAU/cUSDC LP token' });
+    expect(listBalanceNames()).toEqual([
+      ['cUSDC', 'cUSDC · dvv', false],
+      ['deXAU/cUSDC LP token', 'lp:dex-local-2:deXAU-cUSDC · dvv', true],
+      ['lp:dex-local-1:dCBTC-cUSDC', 'lp:dex-local-1:dCBTC-cUSDC · dvv', false],
+    ]);
   });
 
   it('offers another party after a conflict and can show a reopened venue review', async () => {
