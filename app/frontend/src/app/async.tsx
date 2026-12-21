@@ -74,6 +74,9 @@ export function useAsync<T>(
   };
 }
 
+/** What `useAsync` returns: the last data read, the error of the last read and a way to read again. */
+export type AsyncRead<T> = ReturnType<typeof useAsync<T>>;
+
 /** Runs one call at a time, so a double click cannot submit twice: a call made while another runs returns undefined. */
 export function useAction<A extends unknown[], T>(run: (...args: A) => Promise<T>) {
   const [pending, setPending] = useState(false);

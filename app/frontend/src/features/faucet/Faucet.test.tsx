@@ -1,8 +1,9 @@
 import type { SnapWallet } from '@canton-dex/client/wallets';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { listActivityIds } from '../../app/activityReferences';
 import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
+import { createBalanceForTest, createPoolForTest } from '../../test/client';
 import { clickButton, clientForTest, createOnboardingIn, signer } from '../../test/onboarding';
 import {
   createSnapWalletForTest,
@@ -149,4 +150,77 @@ it.each(claimOutcomes)('resolves a wallet claim %s after the approval returns', 
   await screen.findByText(/Claim confirmed.*10 BASE/);
   expect(findClaim).toHaveBeenCalledTimes(2);
   expect(approveTransaction).toHaveBeenCalledOnce();
+});
+
+/** Shows the Faucet of an onboarded trader and finds its balance table. */
+async function findBalanceTable(client: ReturnType<typeof clientForTest>) {
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(createOnboardingIn('COMPLETED'));
+  vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([]);
+  render(
+    <WalletConnectionProvider identity="trader" connection={createWalletConnectionForTest('trader')}>
+      <Faucet client={client} onClaimActive={vi.fn()} />
+    </WalletConnectionProvider>,
+  );
+  return within(await screen.findByRole('table', { name: 'Balances' }));
+}
+
+/** Each balance row's name, the identity on hover and whether the name shows the LP badge. */
+const listBalanceRows = (table: Awaited<ReturnType<typeof findBalanceTable>>) =>
+  table
+    .getAllByRole('rowheader')
+    .map((header) => [header.textContent, header.title, within(header).queryByText('LP') !== null]);
+
+it('lists balances beside the claim form with grouped figures, other tokens first and LP tokens by pool', async () => {
+  const client = clientForTest();
+  const pool = createPoolForTest('dex-local-1:dCBTC-cUSDC', 'dCBTC');
+  client.pools.listPools.mockResolvedValue([pool]);
+  client.faucet.listBalances.mockResolvedValue([
+    { ...createBalanceForTest(pool.lpSymbol, '1250.5'), locked: '2' },
+    { ...createBalanceForTest('dCBTC/cUSDC LP', '7'), admin: 'other' },
+    createBalanceForTest('cUSDC', '100000'),
+  ]);
+  const table = await findBalanceTable(client);
+  await table.findByRole('rowheader', { name: 'dCBTC/cUSDC LP token' });
+  expect(table.getAllByRole('row').map(({ textContent }) => textContent)).toEqual([
+    'TokenAvailableLocked',
+    'cUSDC100,0000',
+    'dCBTC/cUSDC LP70',
+    'dCBTC/cUSDC LP token1,250.52',
+  ]);
+  expect(listBalanceRows(table)).toEqual([
+    ['cUSDC', 'cUSDC · dvv', false],
+    ['dCBTC/cUSDC LP', 'dCBTC/cUSDC LP · other', false],
+    ['dCBTC/cUSDC LP token', 'lp:dex-local-1:dCBTC-cUSDC · dvv', true],
+  ]);
+  expect(screen.getByRole('heading', { level: 1, name: 'Faucet' }).className).toBe('sr-only');
+});
+
+it('keeps the instrument ID, with no LP badge, of an LP token that more than one pool lists', async () => {
+  const client = clientForTest();
+  const pool = createPoolForTest('dex-local-1:dCBTC-cUSDC', 'dCBTC');
+  const alias = { ...createPoolForTest('dex-local-9:dCBTC-cUSDC', 'dCBTC'), lpSymbol: pool.lpSymbol };
+  const gold = createPoolForTest('dex-local-2:deXAU-cUSDC', 'deXAU');
+  client.pools.listPools.mockResolvedValue([pool, alias, gold]);
+  client.faucet.listBalances.mockResolvedValue([
+    createBalanceForTest(pool.lpSymbol, '3'),
+    createBalanceForTest(gold.lpSymbol, '4'),
+  ]);
+  const table = await findBalanceTable(client);
+  await table.findByRole('rowheader', { name: 'deXAU/cUSDC LP token' });
+  expect(listBalanceRows(table)).toEqual([
+    ['deXAU/cUSDC LP token', 'lp:dex-local-2:deXAU-cUSDC · dvv', true],
+    ['lp:dex-local-1:dCBTC-cUSDC', 'lp:dex-local-1:dCBTC-cUSDC · dvv', false],
+  ]);
+});
+
+it('drops the pool name and LP badge of an LP token when a refresh of the pools fails', async () => {
+  const client = clientForTest();
+  const pool = createPoolForTest('dex-local-1:dCBTC-cUSDC', 'dCBTC');
+  client.pools.listPools.mockResolvedValueOnce([pool]).mockRejectedValue(new Error('Pools unavailable'));
+  client.faucet.listBalances.mockResolvedValue([createBalanceForTest(pool.lpSymbol, '3')]);
+  const table = await findBalanceTable(client);
+  await table.findByRole('rowheader', { name: 'dCBTC/cUSDC LP token' });
+  await clickButton('Refresh balances');
+  await table.findByRole('rowheader', { name: pool.lpSymbol });
+  expect(listBalanceRows(table)).toEqual([[pool.lpSymbol, `${pool.lpSymbol} · dvv`, false]]);
 });

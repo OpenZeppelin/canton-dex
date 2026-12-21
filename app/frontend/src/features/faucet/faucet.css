@@ -92,35 +92,104 @@
   background: var(--workspace-success-soft);
   color: var(--workspace-success-text);
 }
+/* The balances beside the claim form: the card, colours, dividers and figures of the Account balances, in a table. */
 .balance-card {
   display: grid;
-  gap: 1.15rem;
+  gap: 1rem;
+  padding: clamp(1.15rem, 2.5vw, 1.6rem);
 }
 .balance-card table {
   width: 100%;
-  table-layout: fixed;
+  border-collapse: collapse;
   font-size: 0.9rem;
 }
 .balance-card th,
 .balance-card td {
-  text-align: right;
   padding-block: 0.7rem;
-  border-bottom: 1px solid var(--aside-line);
+  border-bottom: 1px solid var(--workspace-border);
+  text-align: right;
 }
+.balance-card tbody tr:last-child > * {
+  border-bottom: 0;
+}
+/*
+ * The figures size their columns and keep one line, so Available gets the width of its longest amount and Locked
+ * stays narrow. The token names take the rest of the width and wrap when they need to.
+ */
 .balance-card th:first-child {
+  width: 100%;
   text-align: left;
+  overflow-wrap: anywhere;
+}
+.balance-card th:not(:first-child),
+.balance-card td {
+  padding-inline-start: 1rem;
+  white-space: nowrap;
 }
 .balance-card thead th {
-  color: var(--aside-muted);
+  padding-block-start: 0;
+  color: var(--workspace-muted);
   font-size: 0.78rem;
   font-weight: 500;
 }
-.balance-card .balance-refresh {
-  justify-self: start;
-  color: white;
-  border-color: var(--aside-outline);
-  background: transparent;
+.balance-card tbody th {
+  font-weight: 600;
 }
-.balance-card .balance-refresh:hover {
-  background: var(--aside-hover);
+.balance-card td {
+  color: var(--workspace-text);
+}
+.account-balances-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+.account-balances-refresh {
+  height: 2.5rem;
+  gap: 0.5rem;
+  padding-inline: 1.1rem;
+  border-radius: 0.65rem;
+}
+.account-balances-refresh svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.account-balances {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+/* The cards of a row share one height, and the balances sit at the foot, so they align under names of any length. */
+.account-balance {
+  display: grid;
+  align-content: space-between;
+  gap: 0.75rem;
+  padding: clamp(1.15rem, 2.5vw, 1.6rem);
+}
+.account-balance h3 {
+  font-size: 1.25rem;
+}
+.account-balance dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding-block: 0.7rem;
+}
+.account-balance dl > div + div {
+  border-top: 1px solid var(--workspace-border);
+}
+.account-balance dt {
+  color: var(--workspace-muted);
+}
+.account-balance dd {
+  margin-inline-start: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.account-balance .account-balance-available {
+  font-size: 1.2rem;
+  font-weight: 650;
 }

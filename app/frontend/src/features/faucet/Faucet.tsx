@@ -8,13 +8,18 @@ import {
 import { FAUCET_CLAIM_CHOICE, formatAmounts, isGrantable, isPreparationExpired } from '@canton-dex/shared';
 import { isUserRejection } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
-import { useEffect, useState } from 'react';
+import { RotateCw } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
 import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { parseSnapKeyIndex } from '../../app/helpers';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
+import { formatGroupedAmount } from '../pools/helpers';
+import { balanceLabels } from './AccountBalances';
+import { BalanceName } from './BalanceName';
 import './faucet.css';
+import { useNamedBalances } from './namedBalances';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useWalletAttempt, useWalletRejection } from '../../app/walletAttempt';
 
@@ -50,7 +55,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const party = account.data?.party?.status === 'CONFIRMED' ? account.data.party : undefined;
   const partyId = account.data?.verifiedPartyId;
   const tokens = useAsync((signal) => client.faucet.listInstruments({ signal }));
-  const balances = useAsync((signal) => client.faucet.listBalances({ signal }), { enabled: !!partyId });
+  const balances = useNamedBalances(client, !!partyId);
+  const balancesHeadingId = useId();
   const [values, setValues] = useState<Record<string, string>>({});
   const [prep, setPrep] = useState<FaucetPreparation>();
   const [grant, setGrant] = useState<WalletFaucetGrant>();
@@ -198,7 +204,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   }, [action.pending, review, onClaimActive]);
   return (
     <section className="venue-workspace faucet-page">
-      <h1>Faucet</h1>
+      {/* The header names the page, so its heading is for assistive technology only. */}
+      <h1 className="sr-only">Faucet</h1>
       <div className="workspace-columns">
         <Card className="workspace-card faucet-form">
           <h2>Request test tokens</h2>
@@ -288,39 +295,44 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
             </p>
           )}
         </Card>
-        <Card className="workspace-aside balance-card">
-          <h2>Balances</h2>
+        <Card className="workspace-card balance-card">
+          <div className="account-balances-header">
+            <h2 id={balancesHeadingId}>Balances</h2>
+            {partyId && (
+              <Button variant="outline" className="account-balances-refresh" onClick={balances.reload}>
+                <RotateCw aria-hidden="true" />
+                {balanceLabels.refresh}
+              </Button>
+            )}
+          </div>
           <ErrorBanner error={balances.error} onRetry={balances.reload} />
           {!partyId ? (
-            <p>Balances appear after party registration.</p>
+            <p>{balanceLabels.unregistered}</p>
           ) : !balances.data && !balances.error ? (
-            <p>Loading balances…</p>
+            <p>{balanceLabels.loading}</p>
           ) : balances.data?.length ? (
-            <table>
+            <table aria-labelledby={balancesHeadingId}>
               <thead>
                 <tr>
-                  <th>Token</th>
-                  <th>Available</th>
-                  <th>Locked</th>
+                  <th scope="col">Token</th>
+                  <th scope="col">Available</th>
+                  <th scope="col">Locked</th>
                 </tr>
               </thead>
               <tbody>
-                {balances.data.map((b) => (
-                  <tr key={JSON.stringify([b.admin, b.instrumentId])}>
-                    <th title={b.admin}>{b.instrumentId}</th>
-                    <td>{b.available}</td>
-                    <td>{b.locked}</td>
+                {balances.data.map((balance) => (
+                  <tr key={JSON.stringify([balance.admin, balance.instrumentId])}>
+                    <th scope="row" title={balance.identity}>
+                      <BalanceName balance={balance} />
+                    </th>
+                    <td>{formatGroupedAmount(balance.available)}</td>
+                    <td>{formatGroupedAmount(balance.locked)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : (
-            !balances.error && <p>No token holdings.</p>
-          )}
-          {partyId && (
-            <Button className="balance-refresh" variant="outline" onClick={balances.reload}>
-              Refresh balances
-            </Button>
+            !balances.error && <p>{balanceLabels.empty}</p>
           )}
         </Card>
       </div>

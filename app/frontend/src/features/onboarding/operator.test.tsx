@@ -14,6 +14,15 @@ function setup(applications: Onboarding[] = [applied]) {
   return { client, list, listPools, review };
 }
 
+/** A time as the tables and the operator's application details show it: the date, then the time below it. */
+function formatDateLines(time: string) {
+  const date = new Date(time);
+  return (
+    date.toLocaleDateString(undefined, { dateStyle: 'medium' }) +
+    date.toLocaleTimeString(undefined, { timeStyle: 'short' })
+  );
+}
+
 async function openApplication(name = applied.application.legalName) {
   await clickButton(name);
   await screen.findByRole('heading', { name: 'Review this application' });
@@ -42,19 +51,23 @@ describe('the list of applications', () => {
   });
 
   it.each([
-    ['AWAITING_REVIEW_AND_PARTY', 'Pending review'],
-    ['AWAITING_PARTY', 'Approved'],
-    ['COMPLETED', 'Approved'],
-    ['REJECTED', 'Rejected'],
-  ] as const)('labels an application in %s as %s', async (status, label) => {
+    ['AWAITING_REVIEW_AND_PARTY', 'Pending review', 'warning'],
+    ['AWAITING_PARTY', 'Approved', 'success'],
+    ['COMPLETED', 'Approved', 'success'],
+    ['REJECTED', 'Rejected', 'danger'],
+  ] as const)('labels an application in %s as %s with a %s badge', async (status, label, tone) => {
     setup([createOnboardingIn(status)]);
     const row = (await screen.findByRole('button', { name: applied.application.legalName })).closest('tr');
     expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText(label)).toBeDefined();
-    expect(within(row as HTMLElement).getByText('AR')).toBeDefined();
+    expect(
+      within(row as HTMLElement)
+        .getAllByRole('cell')
+        .map(({ textContent }) => textContent),
+    ).toEqual([applied.application.legalName, 'AR', formatDateLines(applied.createdAt), label, '']);
+    expect(within(row as HTMLElement).getByText(label).className).toContain(`request-table-badge-${tone}`);
   });
 
-  it('opens an application and returns to the list', async () => {
+  it('opens an application below the way back to the list and returns to the list', async () => {
     const other = {
       ...applied,
       id: 'application-2',
@@ -62,18 +75,36 @@ describe('the list of applications', () => {
     };
     setup([applied, other]);
     await openApplication('Andes Capital');
-    expect(screen.getByRole('heading', { name: 'Andes Capital' })).toBeDefined();
+    const back = screen.getByRole('button', { name: 'All onboardings' });
+    const title = screen.getByRole('heading', { level: 1 });
+    expect(screen.getAllByRole('heading', { level: 1 })).toEqual([title]);
+    expect(title.textContent).toBe('Andes Capital');
+    expect(back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(title.parentElement as HTMLElement).getByText('Pending review')).toBeDefined();
+    const submitted = screen.getByText('Submitted').nextElementSibling;
+    expect(submitted?.textContent).toBe(formatDateLines(applied.createdAt));
+    expect(submitted?.querySelector('time')?.dateTime).toBe(new Date(applied.createdAt).toISOString());
     expect(screen.queryByRole('button', { name: applied.application.legalName })).toBeNull();
     expect(screen.getByText('passport.pdf')).toBeDefined();
     await clickButton('All onboardings');
     expect(screen.getByRole('heading', { name: 'Onboardings' })).toBeDefined();
     expect(screen.getByRole('button', { name: applied.application.legalName })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'All onboardings' })).toBeNull();
+  });
+
+  it('opens an application from a click on its row, as a request table does', async () => {
+    setup();
+    const row = (await screen.findByRole('button', { name: applied.application.legalName })).closest('tr');
+    fireEvent.click(within(row as HTMLElement).getByText('AR'));
+    await screen.findByRole('heading', { name: 'Review this application' });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(applied.application.legalName);
   });
 
   it('shows the saved decision instead of the review controls', async () => {
     const { listPools } = setup([createOnboardingIn('AWAITING_PARTY')]);
     await clickButton(applied.application.legalName);
     await screen.findByRole('heading', { name: 'Venue decision' });
+    expect(screen.getByText('Approved').className).toContain('request-table-badge-success');
     expect(screen.getByText('Application approved.')).toBeDefined();
     expect(screen.getByText('2 pools approved.')).toBeDefined();
     expect(screen.queryByRole('button', { name: /Accept with/ })).toBeNull();
@@ -93,6 +124,56 @@ describe('the list of applications', () => {
     setup([onboarding]);
     await clickButton(applied.application.legalName);
     expect((await screen.findByText('Verified party')).nextElementSibling?.textContent).toBe(party);
+  });
+});
+
+describe('sorting the list of applications', () => {
+  const patagonia: Onboarding = { ...applied, createdAt: '2026-12-10T12:00:00Z' };
+  const andes: Onboarding = {
+    ...createOnboardingIn('REJECTED'),
+    id: 'application-2',
+    application: { ...applied.application, legalName: 'Andes Capital', countryCode: 'UY' },
+    createdAt: '2026-12-09T12:00:00Z',
+  };
+  const lago: Onboarding = {
+    ...createOnboardingIn('AWAITING_PARTY'),
+    id: 'application-3',
+    application: { ...applied.application, legalName: 'Lago Markets', countryCode: 'CL' },
+    createdAt: '2026-12-11T12:00:00Z',
+  };
+
+  function listApplicantNames() {
+    const [, ...rows] = within(screen.getByRole('table', { name: 'Onboardings' })).getAllByRole('row');
+    return rows.map((row) => within(row).getAllByRole('cell')[0]?.textContent);
+  }
+
+  it.each([
+    ['Applicant', ['Andes Capital', 'Lago Markets', 'Patagonia Markets']],
+    ['Country', ['Patagonia Markets', 'Lago Markets', 'Andes Capital']],
+    ['Submitted', ['Andes Capital', 'Patagonia Markets', 'Lago Markets']],
+    ['Review', ['Lago Markets', 'Patagonia Markets', 'Andes Capital']],
+  ])('sorts by %s ascending on the first click and descending on the second', async (column, ascending) => {
+    setup([patagonia, andes, lago]);
+    await screen.findByRole('button', { name: patagonia.application.legalName });
+    expect(listApplicantNames()).toEqual(['Patagonia Markets', 'Andes Capital', 'Lago Markets']);
+
+    fireEvent.click(screen.getByRole('button', { name: `Sort by ${column}` }));
+    expect(listApplicantNames()).toEqual(ascending);
+    const header = screen.getByRole('button', { name: `Sort by ${column}, ascending` }).closest('th');
+    expect(header?.getAttribute('aria-sort')).toBe('ascending');
+
+    fireEvent.click(screen.getByRole('button', { name: `Sort by ${column}, ascending` }));
+    expect(listApplicantNames()).toEqual(ascending.toReversed());
+    expect(header?.getAttribute('aria-sort')).toBe('descending');
+  });
+
+  it('keeps the chosen order after the operator returns from an application', async () => {
+    setup([patagonia, andes, lago]);
+    await clickButton('Sort by Applicant');
+    await openApplication(patagonia.application.legalName);
+    await clickButton('All onboardings');
+    expect(listApplicantNames()).toEqual(['Andes Capital', 'Lago Markets', 'Patagonia Markets']);
+    expect(screen.getByRole('button', { name: 'Sort by Applicant, ascending' })).toBeDefined();
   });
 });
 

@@ -28,6 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@openzeppelin/ui-components';
+import { Plus } from 'lucide-react';
 import { useEffect, useState, type SubmitEvent } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { LocalTime } from '../../app/LocalTime';
@@ -420,7 +421,12 @@ export function PoolProposals({ admin, pools }: { admin: Admin; pools: readonly 
     <section className="grid gap-4">
       <div className="flex items-center justify-between">
         <h2>Pool proposals</h2>
-        {!creating && <Button onClick={onNewPool}>New pool</Button>}
+        {!creating && (
+          <Button onClick={onNewPool}>
+            <Plus aria-hidden="true" />
+            New pool
+          </Button>
+        )}
       </div>
       {creating && (
         <NewPool admin={admin} pools={pools} onClose={onClose} onChange={proposals.reload} proposals={proposals.data} />
