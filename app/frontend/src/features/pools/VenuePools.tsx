@@ -85,7 +85,7 @@ export function VenuePools({
       )}
       {/* The catalogue stays mounted under an open pool, so a pool proposal in progress keeps its state. */}
       <div className="flex flex-col gap-6" hidden={operator && openPoolId !== undefined}>
-        <h1 ref={catalogueHeading} tabIndex={-1}>
+        <h1 ref={catalogueHeading} tabIndex={-1} className={operator ? 'sr-only' : undefined}>
           Pools
         </h1>
         <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />

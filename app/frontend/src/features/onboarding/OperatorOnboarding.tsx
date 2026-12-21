@@ -58,7 +58,7 @@ export function OperatorOnboarding({
   }, [onUnseenCountChange, unseenCount]);
   return (
     <section className="venue-workspace operator-page">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+      <header className={openId ? 'flex flex-wrap items-center justify-between gap-3' : 'sr-only'}>
         <h1>{open ? open.application.legalName : onboardingsHeading}</h1>
         {openId && (
           <Button
