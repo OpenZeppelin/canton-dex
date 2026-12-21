@@ -487,7 +487,9 @@ export function SwapTicket({
       >
         <div className="swap-amount-fields">
           <div className="liquidity-amount-panel swap-amount-panel">
-            <Label id={`${amountId}-label`} htmlFor={amountId}>You pay</Label>
+            <Label id={`${amountId}-label`} htmlFor={amountId}>
+              You pay
+            </Label>
             <div className="swap-amount-row">
               <Input
                 id={amountId}
@@ -505,7 +507,9 @@ export function SwapTicket({
                   });
                 }}
               />
-              <span id={`${amountId}-symbol`} className="swap-amount-symbol">{tokenIn.symbol}</span>
+              <span id={`${amountId}-symbol`} className="swap-amount-symbol">
+                {tokenIn.symbol}
+              </span>
             </div>
             {amountError && (
               <p className="text-xs text-destructive" id={`${amountId}-error`}>
@@ -532,7 +536,9 @@ export function SwapTicket({
             </Button>
           </div>
           <div className="liquidity-amount-panel swap-amount-panel">
-            <Label id={`${outputId}-label`} htmlFor={outputId}>You receive</Label>
+            <Label id={`${outputId}-label`} htmlFor={outputId}>
+              You receive
+            </Label>
             <div className="swap-amount-row">
               <Input
                 id={outputId}
@@ -543,7 +549,9 @@ export function SwapTicket({
                 aria-labelledby={`${outputId}-label ${outputId}-symbol`}
                 aria-describedby={quoted && live ? `${outputId}-note` : undefined}
               />
-              <span id={`${outputId}-symbol`} className="swap-amount-symbol">{tokenOut.symbol}</span>
+              <span id={`${outputId}-symbol`} className="swap-amount-symbol">
+                {tokenOut.symbol}
+              </span>
             </div>
           </div>
         </div>
@@ -568,7 +576,9 @@ export function SwapTicket({
           />
           <div className="swap-deadline">
             <div className="swap-option-row">
-              <Label htmlFor={deadlineId}>Settlement deadline<span className="sr-only"> (seconds)</span></Label>
+              <Label htmlFor={deadlineId}>
+                Settlement deadline <span className="sr-only">(seconds)</span>
+              </Label>
               <div className="swap-deadline-field">
                 <Input
                   id={deadlineId}
@@ -584,7 +594,9 @@ export function SwapTicket({
                     });
                   }}
                 />
-                <span aria-hidden="true" className="swap-deadline-unit">s</span>
+                <span aria-hidden="true" className="swap-deadline-unit">
+                  s
+                </span>
               </div>
             </div>
             <p id={`${deadlineId}-hint`} className={deadlineInvalid ? 'text-xs text-destructive' : 'pool-caption'}>

@@ -462,8 +462,8 @@ export function RecordedActivity({ client, kind }: { client: DexClient; kind: Ac
       )}
       <div className="request-table-footer activity-table-footer">
         <p className="request-table-note">
-          This browser records the {plural} that it sends for your account, newest record first. It cannot show{' '}
-          {plural} from another browser or device.
+          This browser records the {plural} that it sends for your account, newest record first. It cannot show {plural}{' '}
+          from another browser or device.
         </p>
         {lastPage > 0 && (
           <nav aria-label={`${tab} pages`} className="flex gap-2">

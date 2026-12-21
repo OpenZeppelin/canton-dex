@@ -1,10 +1,4 @@
-import type {
-  DexClient,
-  LiquidityRequestState,
-  Onboarding,
-  PoolSummary,
-  SwapRequest,
-} from '@canton-dex/client';
+import type { DexClient, LiquidityRequestState, Onboarding, PoolSummary, SwapRequest } from '@canton-dex/client';
 import {
   Badge,
   Button,

@@ -43,10 +43,7 @@ export function PoolTechnicalDetailsTab({ pool }: { pool: PoolSummary }) {
                 label="contract ID"
               />,
             ],
-            [
-              'DVV',
-              <CopyableId value={pool.lpAdmin} shown={formatShortPartyId(pool.lpAdmin)} label="DVV party ID" />,
-            ],
+            ['DVV', <CopyableId value={pool.lpAdmin} shown={formatShortPartyId(pool.lpAdmin)} label="DVV party ID" />],
           ]}
         />
       </Card>
@@ -69,7 +66,11 @@ export function PoolTechnicalDetailsTab({ pool }: { pool: PoolSummary }) {
               id: 'admin',
               header: 'Administrator',
               cell: ({ role, admin }) => (
-                <CopyableId value={admin} shown={formatShortPartyId(admin)} label={`${role.toLowerCase()} administrator`} />
+                <CopyableId
+                  value={admin}
+                  shown={formatShortPartyId(admin)}
+                  label={`${role.toLowerCase()} administrator`}
+                />
               ),
             },
           ]}

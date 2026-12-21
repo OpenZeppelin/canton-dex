@@ -460,12 +460,12 @@ it('shows no pause and offers no action while the operator’s pool list fails t
   show();
   const header = await openOperatorPool(name);
   const overview = within(screen.getByRole('tabpanel', { name: 'Overview' }));
-  expect(overview.getByText('100,000')).toBeDefined();
+  expect(overview.getByText('100,000.00')).toBeDefined();
 
   fireEvent.click(header.getByRole('button', { name: `Pause pool ${name}` }));
   await clickButton('Confirm pause');
   await header.findByText(poolStatusUnavailableLabel);
-  expect(overview.queryByText('100,000')).toBeNull();
+  expect(overview.queryByText('100,000.00')).toBeNull();
   expect(header.getByRole<HTMLButtonElement>('button', { name: `Pause pool ${name}` }).disabled).toBe(true);
 });
 

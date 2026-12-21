@@ -10,7 +10,16 @@ import {
   type WithdrawalQuoteInput,
 } from '@canton-dex/client';
 import { createWalletConnection, WalletError, type approveCip103Swap } from '@canton-dex/client/wallets';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+  type BoundFunctions,
+  type queries,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
 import { createBalanceForTest, createClientForTest, createPoolForTest, mockPoolBalances } from '../../test/client';
@@ -123,7 +132,7 @@ async function openPoolAfterCatalogue(poolName = 'dCBTC/cUSDC') {
   fireEvent.click(card.getByRole('button', { name: `View pool ${poolName}` }));
 }
 
-const listDefinitions = (scope: ReturnType<typeof within>) =>
+const listDefinitions = (scope: BoundFunctions<typeof queries>) =>
   scope.getAllByRole('definition').map(({ textContent }) => textContent);
 
 it('lists every pool with the trader’s access, spot price, value and position from one read of the positions', async () => {

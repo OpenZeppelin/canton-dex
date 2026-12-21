@@ -59,13 +59,11 @@ describe('the list of applications', () => {
     setup([createOnboardingIn(status)]);
     const row = (await screen.findByRole('button', { name: applied.application.legalName })).closest('tr');
     expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getAllByRole('cell').map(({ textContent }) => textContent)).toEqual([
-      applied.application.legalName,
-      'AR',
-      formatDateLines(applied.createdAt),
-      label,
-      '',
-    ]);
+    expect(
+      within(row as HTMLElement)
+        .getAllByRole('cell')
+        .map(({ textContent }) => textContent),
+    ).toEqual([applied.application.legalName, 'AR', formatDateLines(applied.createdAt), label, '']);
     expect(within(row as HTMLElement).getByText(label).className).toContain(`request-table-badge-${tone}`);
   });
 

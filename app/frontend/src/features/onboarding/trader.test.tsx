@@ -106,7 +106,10 @@ describe('the trader screen for each onboarding status', () => {
     expect(screen.getByText('500')).toBeDefined();
     expect(screen.getAllByRole('button').map(({ textContent }) => textContent)).toEqual(['Refresh balances']);
     expect(screen.queryByRole('heading', { name: 'Trader onboarding' })).toBeNull();
-    expect(client.faucet.listBalances).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
+    expect(client.faucet.listBalances).toHaveBeenCalledOnce();
+    const options = client.faucet.listBalances.mock.calls[0]?.[0];
+    expect(Object.keys(options ?? {})).toEqual(['signal']);
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
 
     client.faucet.listBalances.mockRejectedValueOnce(new Error('Balances unavailable'));
     await clickButton('Refresh balances');

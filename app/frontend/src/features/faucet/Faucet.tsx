@@ -321,7 +321,9 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               <tbody>
                 {balances.data.map((balance) => (
                   <tr key={JSON.stringify([balance.admin, balance.instrumentId])}>
-                    <th scope="row" title={balance.identity}>{balance.name}</th>
+                    <th scope="row" title={balance.identity}>
+                      {balance.name}
+                    </th>
                     <td>{formatGroupedAmount(balance.available)}</td>
                     <td>{formatGroupedAmount(balance.locked)}</td>
                   </tr>

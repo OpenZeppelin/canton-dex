@@ -68,7 +68,11 @@ describe('pool summary amounts', () => {
   });
 
   it('values the pool at twice its quote reserve and keeps a tiny LP token value above zero', () => {
-    expect(findPoolValue(pool.reserves)).toEqual({ reserveValue: '1250000', totalValue: '2500000', lpTokenValue: '625' });
+    expect(findPoolValue(pool.reserves)).toEqual({
+      reserveValue: '1250000',
+      totalValue: '2500000',
+      lpTokenValue: '625',
+    });
     const tinyValue = `0.${'0'.repeat(27)}2`;
     const tiny = findPoolValue({
       baseReserve: '1',
@@ -170,7 +174,10 @@ describe('operator pool page', () => {
     const client = createOperatorClient();
     const newest = createDeposit('newest', '2026-12-20T10:00:00Z', settled);
     const older = createDeposit('older', '2026-12-10T10:00:00Z');
-    const newestPage = createPage([newest, createDeposit('other', '2026-12-20T09:00:00Z', settled, 'p1-other')], 'older');
+    const newestPage = createPage(
+      [newest, createDeposit('other', '2026-12-20T09:00:00Z', settled, 'p1-other')],
+      'older',
+    );
     const list = client.depositRequests.listDepositRequests
       .mockResolvedValueOnce(newestPage)
       .mockResolvedValueOnce(createPage([older]))

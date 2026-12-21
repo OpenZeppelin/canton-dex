@@ -108,10 +108,7 @@ export function PoolOverviewTab({ pool, unavailable }: { pool: PoolSummary; unav
               <>
                 <div className="pool-composition-bar" aria-hidden="true">
                   {sides.map(({ side, symbol }) => (
-                    <span
-                      key={side}
-                      style={{ width: share, '--token-hue': getTokenHue(symbol) } as CSSProperties}
-                    />
+                    <span key={side} style={{ width: share, '--token-hue': getTokenHue(symbol) } as CSSProperties} />
                   ))}
                 </div>
                 <p className="pool-composition-labels">

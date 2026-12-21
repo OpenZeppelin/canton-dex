@@ -121,7 +121,8 @@ function renderActivity(
 }
 
 const swapReference = /^Details for request /;
-const settlementLabels = /^(Queued|Settlement in progress|Deferred|Withdrawn|Return in progress|Funds returned|Settled)$/;
+const settlementLabels =
+  /^(Queued|Settlement in progress|Deferred|Withdrawn|Return in progress|Funds returned|Settled)$/;
 
 /** Opens the details of the swap in row `index` from its reference, since pairs can share a request ID. */
 async function openSwapDetails(index = 0) {
@@ -130,7 +131,7 @@ async function openSwapDetails(index = 0) {
 }
 
 /** What `read` finds in the details of each swap, which open one at a time. */
-async function readEachSwap<T>(read: (details: ReturnType<typeof within>) => T) {
+async function readEachSwap<T>(read: (details: Awaited<ReturnType<typeof openSwapDetails>>) => T) {
   const results: T[] = [];
   const count = screen.getAllByRole('button', { name: swapReference }).length;
   for (let index = 0; index < count; index++) {

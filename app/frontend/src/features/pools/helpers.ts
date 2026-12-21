@@ -573,8 +573,7 @@ export function formatShortPartyId(partyId: string) {
   const separator = partyId.lastIndexOf('::');
   if (separator < 0) return formatShortId(partyId);
   const hint = partyId.slice(0, separator);
-  const shownHint =
-    hint.length > SHORT_PARTY_HINT_LENGTH ? `${hint.slice(0, SHORT_PARTY_HINT_LENGTH - 1)}…` : hint;
+  const shownHint = hint.length > SHORT_PARTY_HINT_LENGTH ? `${hint.slice(0, SHORT_PARTY_HINT_LENGTH - 1)}…` : hint;
   const namespace = truncateMiddle(partyId.slice(separator + 2), { headLength: 4, tailLength: 4 });
   return `${shownHint}::${namespace}`;
 }
