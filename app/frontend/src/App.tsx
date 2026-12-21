@@ -2,6 +2,7 @@ import type { DexClient } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { ArrowLeftRight, Download, Droplets, Layers, Upload, UserCheck, UserRound } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ErrorBanner, useAction, useAsync } from './app/async';
 import { useTabFade } from './app/tabFade';
 import { NavbarWallet, useWalletConnection, WalletConnectionProvider } from './app/walletConnection';
@@ -41,6 +42,8 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   const wallet = useWalletConnection();
   const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
   const [page, setPage] = useState(getCurrentPage);
+  // The operator's tabs render here from the workspace, which keeps their state.
+  const [operatorNavSlot, setOperatorNavSlot] = useState<HTMLDivElement | null>(null);
   const { panel: pagePanel, selectTab: selectPage } = useTabFade(page, setPage);
   useEffect(() => {
     const showHashPage = () => {
@@ -90,6 +93,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
               <NavbarWallet />
             </nav>
           )}
+          <div ref={setOperatorNavSlot} className="contents" />
           {state.status === 'authenticated' && state.username && (
             <span className="venue-username" title="Signed-in username">
               @{state.username}
@@ -122,7 +126,9 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
                     <TraderWorkspace page={page} client={client} profileAvailable={!profile.error} />
                   </div>
                 )}
-                {profile.data.role === 'OPERATOR' && <OperatorWorkspace client={client} identity={identity} />}
+                {profile.data.role === 'OPERATOR' && (
+                  <OperatorWorkspace client={client} identity={identity} navSlot={operatorNavSlot} />
+                )}
                 {profile.data.role === 'DVV' && <VenuePools key={profile.data.partyId} client={client} role="DVV" />}
               </div>
             )}
@@ -201,12 +207,20 @@ function TraderWorkspace({
 const operatorSections = [
   { label: 'Onboarding', Icon: UserCheck },
   { label: 'Pools', Icon: Layers },
-  { label: 'Deposit requests', Icon: Download },
-  { label: 'Withdrawal requests', Icon: Upload },
-  { label: 'Swap requests', Icon: ArrowLeftRight },
+  { label: 'Deposits', Icon: Download },
+  { label: 'Withdrawals', Icon: Upload },
+  { label: 'Swaps', Icon: ArrowLeftRight },
 ] as const;
 
-function OperatorWorkspace({ client, identity }: { client: DexClient; identity: string }) {
+function OperatorWorkspace({
+  client,
+  identity,
+  navSlot,
+}: {
+  client: DexClient;
+  identity: string;
+  navSlot: HTMLElement | null;
+}) {
   const [section, setSection] = useState<(typeof operatorSections)[number]['label']>('Onboarding');
   const { panel: sectionPanel, selectTab: selectSection } = useTabFade(section, setSection);
   const [unseenOnboardings, setUnseenOnboardings] = useState(0);
@@ -217,23 +231,27 @@ function OperatorWorkspace({ client, identity }: { client: DexClient; identity: 
   const onboardingLabel = unseenOnboardings > 0 ? `Onboarding (${String(unseenOnboardings)})` : 'Onboarding';
   return (
     <>
-      <nav aria-label="Operator" className="operator-tabs">
-        {operatorSections.map(({ label, Icon }) => (
-          <Button
-            key={label}
-            type="button"
-            variant="ghost"
-            className="operator-tab"
-            aria-current={section === label ? 'page' : undefined}
-            onClick={() => {
-              selectSection(label);
-            }}
-          >
-            <Icon size={18} strokeWidth={1.75} />
-            {label === 'Onboarding' ? onboardingLabel : label}
-          </Button>
-        ))}
-      </nav>
+      {navSlot &&
+        createPortal(
+          <nav aria-label="Operator">
+            {operatorSections.map(({ label, Icon }) => (
+              <Button
+                key={label}
+                type="button"
+                variant="ghost"
+                className="operator-tab"
+                aria-current={section === label ? 'page' : undefined}
+                onClick={() => {
+                  selectSection(label);
+                }}
+              >
+                <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                {label === 'Onboarding' ? onboardingLabel : label}
+              </Button>
+            ))}
+          </nav>,
+          navSlot,
+        )}
       <div ref={sectionPanel} className="grid gap-6">
         <div hidden={section !== 'Onboarding'}>
           <OperatorOnboarding
@@ -244,9 +262,9 @@ function OperatorWorkspace({ client, identity }: { client: DexClient; identity: 
           />
         </div>
         {section === 'Pools' && <VenuePools client={client} role="OPERATOR" onboardings={permittedOnboardings} />}
-        {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
-        {section === 'Withdrawal requests' && <OperatorWithdrawalRequests client={client} />}
-        {section === 'Swap requests' && <OperatorSwapRequests client={client} />}
+        {section === 'Deposits' && <OperatorDepositRequests client={client} />}
+        {section === 'Withdrawals' && <OperatorWithdrawalRequests client={client} />}
+        {section === 'Swaps' && <OperatorSwapRequests client={client} />}
       </div>
     </>
   );

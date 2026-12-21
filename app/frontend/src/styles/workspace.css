@@ -1,21 +1,13 @@
-.venue-workspace,
-.operator-tabs {
+.venue-workspace {
   width: 100%;
   max-width: 60rem;
   margin-inline: auto;
   min-width: 0;
-}
-.venue-workspace {
   display: grid;
   gap: 1.65rem;
   align-content: start;
   color: var(--workspace-text);
   font-variant-numeric: tabular-nums;
-}
-.operator-tabs {
-  display: flex;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--workspace-border);
 }
 .operator-tab {
   height: auto;

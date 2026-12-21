@@ -247,14 +247,14 @@ it('counts on the Onboarding tab only the onboardings awaiting review that the o
   client.admin.listOnboardings.mockResolvedValue([applied, andesCapital, reviewed]);
   client.pools.listPools.mockResolvedValue([bitcoinPool]);
   show();
-  const navigation = within(await screen.findByRole('navigation', { name: 'Operator' }));
+  const navigation = within(await within(screen.getByRole('banner')).findByRole('navigation', { name: 'Operator' }));
   await navigation.findByRole('button', { name: 'Onboarding (2)' });
   expect(navigation.getAllByRole('button').map((tab) => tab.textContent)).toEqual([
     'Onboarding (2)',
     'Pools',
-    'Deposit requests',
-    'Withdrawal requests',
-    'Swap requests',
+    'Deposits',
+    'Withdrawals',
+    'Swaps',
   ]);
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Onboardings');
   expect(client.admin.listOnboardings).toHaveBeenCalledOnce();
@@ -358,7 +358,7 @@ it.each([
         items: [{ ...createDepositRequest('deposit-a'), ...state }],
       });
     show();
-    await clickButton('Deposit requests');
+    await clickButton('Deposits');
     await screen.findByText('Requests unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     const table = within(await screen.findByRole('table', { name: 'Deposit requests' }));
@@ -477,7 +477,7 @@ it('abbreviates IDs in the operator list and shows them in full in the details',
     items: [{ ...createDepositRequest(requestId), traderAccountId, partyId }],
   });
   show();
-  await clickButton('Deposit requests');
+  await clickButton('Deposits');
   const table = within(await screen.findByRole('table', { name: 'Deposit requests' }));
   expect(table.getAllByRole('columnheader').map(({ textContent }) => textContent)).toEqual([
     'Request',
@@ -505,7 +505,7 @@ it('sends explicit searches, appends a page, and refreshes the first page of the
     .mockResolvedValueOnce(createRequestPage('refreshed'))
     .mockResolvedValueOnce(createRequestPage('all-requests'));
   show();
-  await clickButton('Deposit requests');
+  await clickButton('Deposits');
   await screen.findByRole('button', requestDetails('initial'));
   const search = () => screen.getByRole('searchbox', { name: 'Search requests' });
   fireEvent.change(search(), { target: { value: 'cbtc' } });
@@ -550,7 +550,7 @@ it('retries a transient page failure with the same cursor and restarts after the
     .mockRejectedValueOnce(new DexClientError('http', 'Cursor expired', { status: 400 }))
     .mockResolvedValueOnce(createRequestPage('restarted'));
   show();
-  await clickButton('Deposit requests');
+  await clickButton('Deposits');
   await screen.findByRole('button', { name: 'Details for request previous' });
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   await screen.findByText('Next page unavailable');
@@ -578,7 +578,7 @@ it('drops requests for newly out-of-scope pools when appending and clears the li
     .mockRejectedValueOnce(new DexClientError('http', 'Access denied', { status: 403 }))
     .mockRejectedValueOnce(new Error('Service unavailable'));
   show();
-  await clickButton('Deposit requests');
+  await clickButton('Deposits');
   await screen.findByRole('button', requestDetails('gold-revoked'));
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   await screen.findByRole('button', requestDetails('btc-appended'));
@@ -604,7 +604,7 @@ it('keeps the operator list idle on focus, tab visibility changes, and elapsed t
     await act(async () => {});
     expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Deposit requests' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Deposits' }));
       await Promise.resolve();
     });
     expect(screen.getByRole('button', { name: 'Details for request deposit-a' })).toBeDefined();
@@ -634,7 +634,7 @@ it('aborts a request list read when the operator leaves the section', async () =
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce(createRequestPage('new-section'));
   show();
-  await clickButton('Deposit requests');
+  await clickButton('Deposits');
   await waitFor(() => {
     expect(list).toHaveBeenCalledOnce();
   });
@@ -645,7 +645,7 @@ it('aborts a request list read when the operator leaves the section', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Onboarding' }));
   expect(signal?.aborted).toBe(true);
 
-  await clickButton('Deposit requests');
+  await clickButton('Deposits');
   await screen.findByRole('button', requestDetails('new-section'));
   await resolveInAct(pending, createRequestPage('old-section'));
   expect(screen.queryByRole('button', requestDetails('old-section'))).toBeNull();
@@ -655,7 +655,7 @@ it('closes open request details when it can no longer verify the operator profil
   const { client, show } = operatorSetup();
   client.depositRequests.listDepositRequests.mockResolvedValue(createRequestPage('deposit-b'));
   show();
-  await clickButton('Deposit requests');
+  await clickButton('Deposits');
   fireEvent.click(await screen.findByRole('button', { name: 'Details for request deposit-b' }));
   expect(screen.getByRole('dialog')).toBeDefined();
 
@@ -664,7 +664,7 @@ it('closes open request details when it can no longer verify the operator profil
   await screen.findByText('Profile unavailable');
   expect(screen.queryByRole('dialog')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  await screen.findByRole('button', { name: 'Deposit requests' });
+  await screen.findByRole('button', { name: 'Deposits' });
 });
 
 it('waits for a successful account read before opening the trader application', async () => {
@@ -1607,10 +1607,10 @@ it('shows the swap requests of the delegated pools in the operator workspace', a
   const swap = createSwapRequestForTest('input-A', { poolId: bitcoinPool.poolId });
   client.swaps.listSwapRequests.mockResolvedValue({ items: [swap], nextCursor: null, pools: [bitcoinPool] });
   show();
-  await clickButton('Swap requests');
+  await clickButton('Swaps');
 
   const table = within(await screen.findByRole('table', { name: 'Swap requests' }));
-  expect(screen.getByRole('button', { name: 'Swap requests' }).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('button', { name: 'Swaps' }).getAttribute('aria-current')).toBe('page');
   expect(table.getByText('10 dCBTC')).toBeDefined();
   expect(table.getByText('Min. 20 cUSDC')).toBeDefined();
   expect(client.swaps.listSwapRequests).toHaveBeenCalledOnce();

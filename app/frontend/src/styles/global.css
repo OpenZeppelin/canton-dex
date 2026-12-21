@@ -50,12 +50,17 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding-block: 0.875rem;
+  min-height: 3.75rem;
 }
 
 .venue-header img { width: auto; height: 1.65rem; }
 .venue-username { color: var(--muted-foreground); font-size: .82rem; overflow-wrap: anywhere; }
-.venue-header button { margin-inline-start: auto; }
+/*
+ * The username and Sign out stay at the right end before the tabs show. Once they show, the nav takes the free space,
+ * so these margins come to zero. Sign out keeps the gap after the username, and goes to the right end without one.
+ */
+.venue-header > div > :is(.venue-username, button) { margin-inline-start: auto; }
+.venue-header > div > .venue-username + button { margin-inline-start: 0; }
 .venue-main { padding-block: clamp(1.5rem, 5vw, 3.5rem); }
 
 .venue-welcome {
@@ -115,10 +120,22 @@
 }
 
 .venue-header > div { flex-wrap: wrap; }
-/* The trader's links reuse .operator-tab. A rule on `.venue-header nav a` outranks it, so none sets their look here. */
-.venue-header nav { display:flex; flex:1; align-items:center; flex-wrap:wrap; gap:1.5rem; margin-inline-start:1rem; }
-.venue-header nav .operator-tab { margin-bottom:0; padding-block:.5rem; }
-.venue-header .wallet-picker { margin-inline-start:auto; }
+/*
+ * The tabs of both roles reuse .operator-tab and fill the height of the bar, so the line under the open tab meets the
+ * lower border. A rule on `.venue-header nav a` or `nav button` outranks .operator-tab, so none sets their look here.
+ * The margin makes the space from the brand to the first tab equal to the space between two tabs.
+ */
+.venue-header nav {
+  --venue-tab-gap: clamp(1rem, 2vw, 1.5rem);
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  flex-wrap: wrap;
+  gap: var(--venue-tab-gap);
+  margin-inline-start: calc(var(--venue-tab-gap) - 0.5rem);
+}
+.venue-header nav > :not(.operator-tab) { align-self:center; margin-inline-start:auto; }
+.venue-header .wallet-options button { margin-inline-start:auto; }
 @media (max-width:42rem) {
   .venue-header nav { order:1; flex-basis:100%; margin-inline-start:0; }
 }

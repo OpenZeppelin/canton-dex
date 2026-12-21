@@ -146,9 +146,10 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1.25rem;
 }
+/* The cards of a row share one height, and the balances sit at the foot, so they align under names of any length. */
 .account-balance {
   display: grid;
-  align-content: start;
+  align-content: space-between;
   gap: 0.75rem;
   padding: clamp(1.15rem, 2.5vw, 1.6rem);
 }
