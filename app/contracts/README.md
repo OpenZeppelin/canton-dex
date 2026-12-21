@@ -41,8 +41,8 @@ owes the contracts in the `OFF-n` list of `artifacts/03-invariants.md`.
   bind the allocations.
 - `SkipReason`, `CancelReason`, the metadata keys and `BatchResult` (`Lib.Tokens`, `Pool`): what
   the operator reads back from a batch and writes on a cancel.
-- `calculateSwapOutput`, `liquidityRatio`, `initialLpSupply` (`Lib.Math`): the swap reference
-  the operator attaches and the exact, directed rounding every amount uses.
+- `calculateSwapOutput`, `liquidityRatio`, `initialLpSupply` (`Lib.Math`): the swap output the
+  pool computes and pays, and the exact, directed rounding every amount uses.
 - `Errors`: the message constant of every `assertMsg`, for matching failures by text.
 
 ## Adopt it
@@ -115,17 +115,17 @@ The sequence is the lifecycle the test suite runs; every block mirrors
 
 6. The operator settles a batch through the delegation, alone, reading as the DVV, with the
    registries, the pool, the configuration and the two holdings of the cited state disclosed.
-   For a swap it attaches the reference output. The result carries the successor state and one
+   The pool computes each swap's output with `calculateSwapOutput` on the reserves the swaps
+   before it left, so the batch carries none. The result carries the successor state and one
    outcome per request, in order.
 
    ```daml
-   let amountOut = calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut terms.amountIn
    result <- submit (actAs venueOperator <> readAs dvv <> discloseMany disclosures) $
      exerciseCmd delegationCid VenueDelegation_SettleSwaps with
        poolCid = pool.poolCid
        batch = Pool_SettleSwaps with
          venueOperator; configCid = pool.configCid; stateCid = pool.stateCid
-         requests = [SwapBatchRequest with accessCid; request; amountOut; tokenArgs = swapArgs]
+         requests = [SwapBatchRequest with accessCid; request; tokenArgs = swapArgs]
          meta = emptyMetadata
    ```
 

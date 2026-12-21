@@ -93,6 +93,9 @@ export type PoolProposalDecision = Static<typeof PoolProposalDecision>;
 export const PoolAcceptance = Type.Object({ proposalCid: contractIdText, poolId: contractIdText });
 export type PoolAcceptance = Static<typeof PoolAcceptance>;
 
+export const PoolRejection = Type.Object({ proposalCid: contractIdText }, { additionalProperties: false });
+export type PoolRejection = Static<typeof PoolRejection>;
+
 export function getPoolProposalError(terms: PoolProposalTerms, options: PoolProposalOptions) {
   const { base, quote, feeBps } = terms;
   if (base.id === quote.id && base.admin === quote.admin) return 'Choose two different tokens.';

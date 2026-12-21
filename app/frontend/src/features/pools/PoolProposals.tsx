@@ -455,35 +455,37 @@ function ReviewCountdown({ untilMs }: { untilMs: number }) {
       clearInterval(timer);
     };
   }, []);
-  return <p className="text-sm">{formatTimeLeft(untilMs - now)} left to accept.</p>;
+  return <p className="text-sm">{formatTimeLeft(untilMs - now)} left to decide.</p>;
 }
+
+type Decision = 'accept' | 'reject';
 
 function ProposalReview({
   proposal,
   reviewing,
   onReview,
-  onAccept,
+  onDecide,
 }: {
   proposal: PoolProposalReview;
   reviewing: boolean;
   onReview: (decision?: PoolProposalDecision) => void;
-  onAccept: (decision: PoolProposalDecision) => Promise<void>;
+  onDecide: (decision: PoolProposalDecision, action: Decision) => Promise<void>;
 }) {
   const { proposalCid, reviewId, reviewUntilMs } = proposal;
   const decision = reviewId ? { proposalCid, reviewId } : undefined;
-  const [accepted, setAccepted] = useState(false);
+  const [decided, setDecided] = useState(false);
   const expired = useTimeReached(reviewUntilMs);
-  const accept = useAction(async () => {
+  const submit = useAction(async (action: Decision) => {
     if (!decision || Date.now() >= reviewUntilMs) return;
-    await onAccept(decision);
-    setAccepted(true);
+    await onDecide(decision, action);
+    setDecided(true);
   });
   function onToggleReview() {
-    accept.clearError();
+    submit.clearError();
     onReview(reviewing ? undefined : decision);
   }
 
-  if (accepted) return null;
+  if (decided) return null;
   return (
     <Card className="pool-catalogue-card">
       <h3>{`${proposal.base.id}/${proposal.quote.id}`}</h3>
@@ -491,24 +493,30 @@ function ProposalReview({
       {expired ? (
         <p role="status">{reviewClosed}</p>
       ) : !decision ? (
-        <p>Read only. Acceptance is unavailable for this proposal.</p>
+        <p>Read only. A decision is unavailable for this proposal.</p>
       ) : !reviewing ? (
         <Button onClick={onToggleReview}>Review proposal</Button>
       ) : (
         <>
-          <p className="text-sm">{seedLockNotice}</p>
+          <p className="text-sm">
+            {seedLockNotice} If rejected, the provider can recover both amounts after the deadline.
+          </p>
           <ReviewCountdown untilMs={reviewUntilMs} />
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={accept.pending} onClick={onToggleReview}>
+            <Button variant="ghost" disabled={submit.pending} onClick={onToggleReview}>
               Cancel
             </Button>
-            <LoadingButton loading={accept.pending} onClick={() => void accept.perform()}>
+            <Button variant="outline" disabled={submit.pending} onClick={() => void submit.perform('reject')}>
+              Reject proposal
+            </Button>
+            <Button disabled={submit.pending} onClick={() => void submit.perform('accept')}>
               Accept and create pool
-            </LoadingButton>
+            </Button>
           </div>
+          {submit.pending && <p role="status">Recording decision…</p>}
         </>
       )}
-      <ErrorBanner error={accept.error} title="Could not confirm pool creation" />
+      <ErrorBanner error={submit.error} title="Could not confirm the proposal decision" />
     </Card>
   );
 }
@@ -528,10 +536,13 @@ export function PoolProposalReviews({
     selected && rows?.find((row) => row.proposalCid === selected.proposalCid && row.reviewId === selected.reviewId);
   if (selected && rows && !current) setSelected(undefined);
 
-  async function onAccept(decision: PoolProposalDecision) {
+  async function onDecide(decision: PoolProposalDecision, action: Decision) {
     try {
-      const { poolId } = await governance.acceptPoolProposal(decision);
-      onCreated(poolId);
+      if (action === 'reject') await governance.rejectPoolProposal(decision);
+      else {
+        const { poolId } = await governance.acceptPoolProposal(decision);
+        onCreated(poolId);
+      }
     } finally {
       setSelected((active) => (active === selected ? undefined : active));
       reviews.reload();
@@ -549,7 +560,7 @@ export function PoolProposalReviews({
           proposal={proposal}
           reviewing={current === proposal}
           onReview={setSelected}
-          onAccept={onAccept}
+          onDecide={onDecide}
         />
       ))}
     </section>

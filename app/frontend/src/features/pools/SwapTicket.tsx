@@ -28,6 +28,9 @@ import {
   formatReserve,
   formatShortId,
   formatBasisPoints,
+  getBalance,
+  getBalanceError,
+  type PoolBalances,
   swapReservesConflictMessage,
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
@@ -72,8 +75,8 @@ interface DeadlineRange {
 }
 
 function getSwapTokens(pool: PoolSummary, direction: SwapDirection) {
-  const base = { symbol: pool.baseSymbol, decimals: pool.baseDecimals };
-  const quote = { symbol: pool.quoteSymbol, decimals: pool.quoteDecimals };
+  const base = { symbol: pool.baseSymbol, decimals: pool.baseDecimals, admin: pool.baseAdmin };
+  const quote = { symbol: pool.quoteSymbol, decimals: pool.quoteDecimals, admin: pool.quoteAdmin };
   return direction === 'BaseToQuote' ? { tokenIn: base, tokenOut: quote } : { tokenIn: quote, tokenOut: base };
 }
 
@@ -152,11 +155,15 @@ const activityLink = (
 /** For a quote, the browser sends only the pool ID to the venue and prices the swap locally from the response. */
 export function SwapTicket({
   client,
+  balances,
+  onFinished,
   pool,
   canSwap,
   statusId,
 }: {
   client: DexClient;
+  balances: PoolBalances;
+  onFinished: () => void;
   pool: PoolSummary;
   canSwap: boolean;
   statusId: string;
@@ -180,6 +187,9 @@ export function SwapTicket({
   const reviewRef = useRef<SwapReview>(undefined);
   const swapRequest = useSwapRequest(client, poolId);
   const request = swapRequest.status;
+  useEffect(() => {
+    if (request?.outcome === 'confirmed') onFinished();
+  }, [request?.outcome, onFinished]);
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
 
@@ -257,12 +267,15 @@ export function SwapTicket({
   const deadlineMs = parseDeadlineMs(deadlineText.trim());
   const deadlineValid = isInDeadlineRange(deadlineMs, range);
   const deadlineInvalid = live !== undefined && !deadlineValid;
-  const canReview = canSwap && estimate?.outcome === 'quoted' && deadlineValid;
+  const balanceError =
+    isWellFormed && getBalanceError(getBalance(balances, tokenIn.admin, tokenIn.symbol), amount, tokenIn.symbol);
+  const covered = balances !== 'unavailable' && !balanceError;
+  const canReview = covered && canSwap && estimate?.outcome === 'quoted' && deadlineValid;
   const amountError = amountInvalid
     ? `Enter a positive amount with at most ${String(tokenIn.decimals)} decimal places.`
     : estimate?.outcome === 'invalid-amount'
       ? getSwapQuoteError(estimate.outcome, tokenOut.symbol)
-      : undefined;
+      : balanceError || undefined;
 
   const reviewAction = useAction(
     async (terms: SwapQuoteInput, termsDeadlineMs: bigint, estimated: ReportedSnapshot) => {
@@ -424,6 +437,7 @@ export function SwapTicket({
           type="button"
           loading={swapRequest.pending}
           disabled={
+            !covered ||
             status !== 'current' ||
             !swapRequest.canAuthorize ||
             (swapRequest.wallet === 'snap' && keyIndex === undefined)
@@ -589,6 +603,11 @@ export function SwapTicket({
         {title}
       </h2>
       {panel}
+      {review && !request && balanceError && (
+        <p role="alert" className="text-xs text-destructive">
+          {balanceError}
+        </p>
+      )}
       <ErrorBanner error={readError} title={swapSnapshotLoadErrorMessage} size="compact" onRetry={reload} />
       <ErrorBanner error={reviewAction.error} title="Could not review the swap" size="compact" />
       <ErrorBanner error={swapRequest.error} title="Swap request failed" size="compact" />

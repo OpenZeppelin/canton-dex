@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import {
   getPoolProposalError,
   type PoolAcceptance,
+  type PoolProposal,
   type PoolProposalDecision,
   type PoolProposalTerms,
-  type PoolProposal,
+  type PoolRejection,
   type SeedRecovery,
 } from '@canton-dex/shared';
 import { createCachedLoader, toFirstSubmissionRejection, toLedgerRejection } from '../canton/helpers.js';
@@ -305,39 +306,66 @@ export async function listPoolProposalReviews(db: Db, caller: Caller) {
   return authority.listProposalReviews(ledger, operator, dvv, rows);
 }
 
-export async function acceptPoolProposal(
+export function acceptPoolProposal(db: Db, caller: Caller, review: PoolProposalDecision) {
+  return decidePoolProposal(db, caller, review, 'accept');
+}
+
+export function rejectPoolProposal(db: Db, caller: Caller, review: PoolProposalDecision) {
+  return decidePoolProposal(db, caller, review, 'reject');
+}
+
+async function decidePoolProposal(
   db: Db,
   caller: Caller,
   { proposalCid, reviewId }: PoolProposalDecision,
-): Promise<PoolAcceptance> {
+  decision: 'accept' | 'reject',
+): Promise<PoolAcceptance | PoolRejection> {
   const { operator, dvv, authority, ledger } = await requirePoolAuthority(db, caller);
   const [row] = await listDvvProposalRows(db, dvv, proposalCid);
   if (!row) throw new NotFound();
   const accountId = caller.account.id;
-  if (row.acceptance_command) {
-    if (row.acceptance_command.accountId !== accountId || row.acceptance_command.reviewId !== reviewId)
+  const previous = row.acceptance_command;
+  if (previous) {
+    if (
+      previous.accountId !== accountId ||
+      previous.reviewId !== reviewId ||
+      (previous.decision ?? 'accept') !== decision
+    )
       throw new HttpError(409, 'Another decision was recorded for this proposal');
-    if (row.acceptance_command.rejected) throw createRejection();
+    if (previous.rejected) throw createRejection();
+    if (decision === 'reject') {
+      if (row.status !== 'REJECTED') throw createPendingError();
+      return { proposalCid };
+    }
     if (!row.creation) throw createPendingError();
     return { proposalCid, poolId: row.creation.poolCid };
   }
   const [review] = await authority.listProposalReviews(ledger, operator, dvv, [row], proposalCid);
   if (review?.reviewId !== reviewId || review.reviewUntilMs <= Date.now())
-    throw new HttpError(409, 'The proposal is no longer available for acceptance');
-  const command = { accountId, dvv, reviewId, ...(await loadProposalCommand(ledger)) };
+    throw new HttpError(409, 'The proposal is no longer available for review');
+  const command = { accountId, dvv, reviewId, decision, ...(await loadProposalCommand(ledger)) };
   await saveAcceptance(db, proposalCid, command);
-  const rejectAcceptance = async (cause?: unknown): Promise<never> => {
+  const rejectCommand = async (cause?: unknown): Promise<never> => {
     await saveProposalProgress(db, row.request_id, {
       acceptance_command: JSON.stringify({ ...command, rejected: true }),
     });
     throw createRejection(cause);
   };
-  if (review.reviewUntilMs <= Date.now()) return rejectAcceptance();
-  const submitted = await authority.submitAcceptance(ledger, review, command).catch((cause: unknown) => {
-    if (toLedgerRejection(cause)) return rejectAcceptance(cause);
+  if (review.reviewUntilMs <= Date.now()) return rejectCommand();
+  const submitted = await authority.submitProposalDecision(ledger, review, command).catch((cause: unknown) => {
+    if (toLedgerRejection(cause)) return rejectCommand(cause);
     throw createPendingError(cause);
   });
   const tx = await loadProposalTransaction(ledger, dvv, command, submitted);
+  if (decision === 'reject') {
+    const { reconciliation } = await loadVenueLedger();
+    const closure = await reconciliation.findProposalClosure(tx, row, proposalCid).catch((cause: unknown) => {
+      throw createPendingError(cause);
+    });
+    if (closure?.status !== 'REJECTED') throw createPendingError();
+    await saveProposalProgress(db, row.request_id, closure);
+    return { proposalCid };
+  }
   const creation = await authority.verifyPoolCreation(tx, review).catch((cause: unknown) => {
     throw createPendingError(cause);
   });

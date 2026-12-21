@@ -564,6 +564,62 @@ it.each(['response lost', 'invalid URL', 'foreign URL'])(
   },
 );
 
+async function leavePendingApproval() {
+  const wallet = await createAuthenticatedGateway();
+  const command = createPing('pending');
+  const submitted = wallet.approvePing(command);
+  await waitForApproval();
+  wallet.dispose();
+  await expect(submitted).rejects.toThrow('The wallet disconnected');
+  return command;
+}
+
+it('reports a matching rejection after reconnect and replays it until a fresh approval starts', async () => {
+  const command = await leavePendingApproval();
+  const commandId = command.preparationId;
+  const restored = await createAuthenticatedGateway();
+  const onRejected = vi.fn();
+  const unrelated = vi.fn();
+  restored.watchRejection?.(commandId, onRejected);
+  restored.watchRejection?.('other', unrelated);
+  const rejection = { commandId, status: 'failed', error: { code: 4001, message: 'Rejected' } };
+  emit('txChanged', { ...rejection, commandId: 'other' });
+  emit('txChanged', rejection);
+  emit('txChanged', rejection);
+  await vi.waitFor(() => {
+    expect(onRejected).toHaveBeenCalledOnce();
+  });
+  expect(unrelated).not.toHaveBeenCalled();
+  expect(prepareCount()).toBe(1);
+  restored.dispose();
+
+  const reconnected = await createAuthenticatedGateway();
+  const replayed = vi.fn();
+  reconnected.watchRejection?.(commandId, replayed);
+  expect(replayed).toHaveBeenCalledOnce();
+  const retried = reconnected.approvePing(command, undefined, true);
+  await waitForApproval();
+  expect(prepareCount()).toBe(2);
+  reconnected.watchRejection?.(commandId, replayed);
+  emit('txChanged', { commandId, status: 'executed' });
+  await retried;
+  expect(replayed).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['execution', { status: 'executed' }],
+  ['a ledger failure', { status: 'failed', error: { code: -32003, message: 'Rejected' } }],
+])('does not report %s as a user rejection after reconnect', async (_reason, outcome) => {
+  const { preparationId: commandId } = await leavePendingApproval();
+  const restored = await createAuthenticatedGateway();
+  const onRejected = vi.fn();
+  restored.watchRejection?.(commandId, onRejected);
+  emit('txChanged', { commandId, ...outcome });
+  await expect.poll(() => [...stored.values()]).not.toContain('pending');
+  restored.watchRejection?.(commandId, onRejected);
+  expect(onRejected).not.toHaveBeenCalled();
+});
+
 it.each(['endpoint', 'user', 'network', 'command'])(
   'isolates uncertain approvals when the %s changes',
   async (scope) => {

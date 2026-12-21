@@ -719,7 +719,7 @@ it('lists the swap requests of delegated pools for the operator, one row per pai
       ['10 dCBTC for at least 20 cUSDC', 'Input returnedReceipt open', 'Withdrawn'],
       ['10 cUSDC for at least 20 dCBTC', 'Input paidReceipt received', 'SettledPaid 27.198326 dCBTCreceipt-S'],
     ].map(([terms, badges, settlement]) => [
-      `${reference}Alice`,
+      `${reference}Trader Alice`,
       'dCBTC/cUSDC',
       terms,
       deadline,

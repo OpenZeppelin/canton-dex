@@ -64,6 +64,7 @@ it('prepares the reviewed Snap exercise only with spendable funds on the trader 
   expect(listHoldings).toHaveBeenCalledWith(api, party.partyId);
   listHoldings.mockResolvedValueOnce([
     createDepositHolding('foreign', 'A', '10', 'another-trader'),
+    { ...createDepositHolding('forged', 'A', '10'), signatories: [party.partyId] },
     createDepositHolding('base', 'A', '5'),
     createDepositHolding('quote', 'B', '6'),
   ]);

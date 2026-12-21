@@ -8,7 +8,15 @@ import { ErrorBanner } from '../../app/async';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { parseSnapKeyIndex, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
-import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatBasisPoints, type PositionRead } from './helpers';
+import {
+  DEFAULT_TOLERANCE_BPS,
+  focusShownElement,
+  formatBasisPoints,
+  getBalance,
+  getBalanceError,
+  type PoolBalances,
+  type PositionRead,
+} from './helpers';
 import { LocalTime } from '../../app/LocalTime';
 import { RequestResult } from './RequestResult';
 import { TolerancePicker } from './TolerancePicker';
@@ -37,6 +45,7 @@ function createWithdrawalFlow({
  */
 export function WithdrawTicket({
   client,
+  balances,
   pool,
   positionRead,
   canWithdraw,
@@ -44,6 +53,7 @@ export function WithdrawTicket({
   onFinished,
 }: {
   client: DexClient;
+  balances: PoolBalances;
   pool: PoolSummary;
   positionRead: PositionRead;
   canWithdraw: boolean;
@@ -69,15 +79,25 @@ export function WithdrawTicket({
   const lpAvailable = positionRead.outcome === 'current' ? (position?.lpAvailable ?? '0') : undefined;
   const amount = lpAmount.trim();
   const isWellFormed = isPositiveDecimal(amount) && isQuantized(amount, DAML_DECIMAL_PLACES);
+  const balance = getBalance(balances, pool.lpAdmin, pool.lpSymbol);
+  const maximum =
+    typeof balance !== 'string' && lpAvailable && decimalToUnits(balance.largestUnlocked) < decimalToUnits(lpAvailable)
+      ? balance.largestUnlocked
+      : lpAvailable;
   const exceedsAvailable =
     isWellFormed && lpAvailable !== undefined && decimalToUnits(amount) > decimalToUnits(lpAvailable);
   const invalid = amount !== '' && (!isWellFormed || exceedsAvailable);
   const limit = lpAvailable === undefined ? '' : ` up to ${lpAvailable} LP`;
   // A request needs a known balance: an amount checked only for its form could exceed it.
-  const valid = isWellFormed && lpAvailable !== undefined && !exceedsAvailable;
+  const balanceError = isWellFormed && !exceedsAvailable && getBalanceError(balance, amount, 'LP');
+  const valid =
+    isWellFormed && lpAvailable !== undefined && !exceedsAvailable && !balanceError && balance !== 'unavailable';
   const needsQuote = canWithdraw && valid && !pendingId && !recordedId && !reviewing;
   const canAuthorize =
-    canWithdraw && liquidityRequest.canAuthorize && (!liquidityRequest.needsKeyIndex || keyIndex !== undefined);
+    valid &&
+    canWithdraw &&
+    liquidityRequest.canAuthorize &&
+    (!liquidityRequest.needsKeyIndex || keyIndex !== undefined);
 
   useEffect(() => {
     if (!needsQuote) return;
@@ -211,10 +231,16 @@ export function WithdrawTicket({
               type="button"
               variant="ghost"
               size="sm"
-              disabled={!position || liquidityRequest.pending}
+              disabled={
+                !position ||
+                balance === 'unavailable' ||
+                !maximum ||
+                !isPositiveDecimal(maximum) ||
+                liquidityRequest.pending
+              }
               onClick={() => {
                 editTerms(() => {
-                  if (position) setLpAmount(position.lpAvailable);
+                  if (maximum) setLpAmount(maximum);
                 });
               }}
             >
@@ -272,6 +298,11 @@ export function WithdrawTicket({
         {title}
       </h2>
       {panel}
+      {!pendingId && !recorded && balanceError && (
+        <p role="alert" className="text-xs text-destructive">
+          {balanceError}
+        </p>
+      )}
       <ErrorBanner error={quoteError ?? liquidityRequest.error} title="Withdrawal request failed" size="compact" />
       <ErrorBanner error={liquidityRequest.followError} title="Could not check the request" size="compact" />
     </>

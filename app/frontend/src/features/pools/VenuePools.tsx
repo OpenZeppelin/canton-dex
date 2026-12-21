@@ -1,5 +1,14 @@
 import type { DexClient, PoolSummary } from '@canton-dex/client';
-import { Button, Card } from '@openzeppelin/ui-components';
+import {
+  Button,
+  Card,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@openzeppelin/ui-components';
 import { useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import {
@@ -25,6 +34,14 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
   const [highlighted, setHighlighted] = useState(false);
   const created = !pools.error && pools.data?.find((pool) => pool.poolId === createdId);
   const operator = role === 'OPERATOR';
+  const [pauseId, setPauseId] = useState<string>();
+  const poolToPause = pools.data?.find((pool) => pool.poolId === pauseId && !pool.paused);
+  // A pool paused elsewhere ends the selection, so a later resume does not reopen the confirmation.
+  if (pauseId && !pools.error && pools.data && !poolToPause) setPauseId(undefined);
+  function cancelPause() {
+    setPauseId(undefined);
+  }
+
   function onCreated(poolId: string) {
     setCreatedId(poolId);
     setHighlighted(false);
@@ -87,7 +104,10 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
                       type="button"
                       variant="outline"
                       disabled={changePause.pending || pools.error !== undefined}
-                      onClick={() => void changePause.perform(pool)}
+                      onClick={() => {
+                        if (pool.paused) void changePause.perform(pool);
+                        else setPauseId(pool.poolId);
+                      }}
                       aria-label={`${action} pool ${pool.name}`}
                     >
                       {action}
@@ -98,6 +118,32 @@ export function VenuePools({ client, role }: { client: DexClient; role: 'OPERATO
             );
           })}
         </div>
+      )}
+      {operator && poolToPause && (
+        <Dialog open onOpenChange={cancelPause}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Pause {poolToPause.name}?</DialogTitle>
+              <DialogDescription>
+                New quotes, settlements and fund returns stop until you resume this pool. Existing requests stay queued.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="ghost" onClick={cancelPause}>
+                Cancel
+              </Button>
+              <Button
+                disabled={changePause.pending || !!pools.error}
+                onClick={() => {
+                  setPauseId(undefined);
+                  void changePause.perform(poolToPause);
+                }}
+              >
+                Confirm pause
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       {created && (
         <p role="status">

@@ -63,10 +63,10 @@ type Recoveries = Partial<Record<SwapLeg, RecoveryProgress>>;
 
 /** What a settlement state means for the funds of the trader. A settled swap shows its payout instead. */
 const settlementNotes: Partial<Record<SwapSettlementState, string>> = {
-  queued: 'The venue settles the swaps of a pool one at a time, in the order Canton recorded them.',
+  queued: 'The venue can settle several swaps together, in the order Canton recorded them.',
   settling: 'The venue submitted the settlement. This list shows the result when Canton records it.',
   deferred:
-    'The venue could not settle the swap at the current pool state. It tries again when the pool state changes, before the settlement deadline.',
+    'The venue could not settle the swap at the current pool state. It tries again after a short wait or when the pool state changes, before the settlement deadline.',
   skipped: 'The venue could not settle the swap.',
   returning: 'The venue cancels the swap and returns your funds.',
   withdrawn: 'An allocation was withdrawn, so the venue cannot settle this swap.',

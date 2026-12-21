@@ -108,24 +108,30 @@ it('is starting until the session check finishes and checks with PKCE and no log
   expect(changes).toHaveBeenCalledOnce();
 });
 
-it('opens the Account activity again after the session check of its reload and keeps only a flag', async () => {
-  const { leaving, keycloak, storedDuringCheck, hash } = await reloadThroughSessionCheck('#account-activity');
-  expect(hash).toBe('#account-activity');
-  expect(storedDuringCheck).toEqual(['true']);
+it.each(['#account-activity', '#pools', '#faucet'])('restores %s after the session check on reload', async (start) => {
+  const { leaving, keycloak, storedDuringCheck, hash } = await reloadThroughSessionCheck(start);
+  expect(hash).toBe(start);
+  expect(storedDuringCheck).toEqual([start]);
   expect(sessionStorage.length).toBe(0);
   expect(leaving.keycloak.init.mock.lastCall?.[0]).toMatchObject({ redirectUri });
   expect(keycloak.init.mock.lastCall?.[0]).toMatchObject({ redirectUri });
   await expect(reloadThroughSessionCheck('').then((reload) => reload.hash)).resolves.toBe('');
 });
 
-it.each(['#pools', '#account'])('returns from the session check of a reload at %s to the bare page', async (start) => {
+it.each(['#account', '#unknown', '#pools&code=secret'])('ignores %s on reload', async (start) => {
   const { storedDuringCheck, hash } = await reloadThroughSessionCheck(start);
   expect(hash).toBe('');
   expect(storedDuringCheck).toEqual([]);
 });
 
+it('discards an unknown page in session storage', async () => {
+  sessionStorage.setItem('restore-page', '#code=secret');
+  expect((await returnFromKeycloak()).hash).toBe('');
+  expect(sessionStorage.length).toBe(0);
+});
+
 it.each([
-  ['#account-activity', '#account-activity', ['true']],
+  ['#account-activity', '#account-activity', ['#account-activity']],
   ['#pools', '', []],
 ])('returns a sign-in that starts at %s to the fragment %j', async (start, expected, stored) => {
   window.history.replaceState(null, '', '/' + start);

@@ -126,7 +126,7 @@ cancelReasonCode reason = case reason of
 -- first line) and cancels the rest; `ExceedsSupply` is transient only in that a later state
 -- may carry enough circulating supply.
 data SkipReason
-  = BelowMinOut | BelowMinLpOut | RatioOutOfBand | BelowMinPayout | OutputOffCurve | OutputNotPositive | ExceedsSupply
+  = BelowMinOut | BelowMinLpOut | RatioOutOfBand | BelowMinPayout | OutputNotPositive | ExceedsSupply
   | Expired | AccessMismatch | TermsInvalid | AllocationMismatch | TraderNotDistinct
   deriving (Eq, Show)
 

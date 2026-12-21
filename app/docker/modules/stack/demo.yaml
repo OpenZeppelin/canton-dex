@@ -1,4 +1,11 @@
+x-dvv-environment: &dvv-environment
+  DEX_DVV_CLIENT_ID: ${DEX_DVV_CLIENT_ID:-dex-demo-dvv}
+  DEX_DVV_CLIENT_SECRET: ${DEX_DVV_CLIENT_SECRET:-dex-demo-dvv-secret}
+
 services:
+  backend:
+    environment: *dvv-environment
+
   bootstrap:
     build:
       context: .
@@ -11,6 +18,7 @@ services:
     env_file:
       - ./docker/modules/keycloak/env/app-provider/on/oauth2.env
     environment:
+      <<: *dvv-environment
       DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
       DEX_SYNCHRONIZER_ID: ${DEX_SYNCHRONIZER_ID:-}
       DEX_DATABASE_HOST: database
@@ -24,8 +32,6 @@ services:
       DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
       DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
       DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
-      DEX_DVV_CLIENT_ID: ${DEX_DVV_CLIENT_ID:-}
-      DEX_DVV_CLIENT_SECRET: ${DEX_DVV_CLIENT_SECRET:-}
       DEX_CONTRACT_DAR: ${DEX_CONTRACT_DAR}
       # The liquidity seed reads the registry's holdings through the faucet DAR's templates.
       DEX_FAUCET_DAR: ${DEX_FAUCET_DAR:-}
@@ -37,7 +43,7 @@ services:
       DEX_DEMO_OPERATOR_SUBJECT: ${DEX_DEMO_OPERATOR_SUBJECT:-b60cd293-f5f0-4afb-a96b-5f336e34c15a}
       DEX_DEMO_OPERATOR_PASSWORD: ${DEX_DEMO_OPERATOR_PASSWORD:-operator-local}
       DEX_DEMO_OPERATOR_EMAIL: ${DEX_DEMO_OPERATOR_EMAIL:-operator@example.com}
-      DEX_DEMO_DVV_SUBJECT: ${DEX_DEMO_DVV_SUBJECT:-c38d4ff8-da35-4998-9d22-cad40ad0d8f9}
+      DEX_DEMO_DVV_SUBJECT: ${DEX_DEMO_DVV_SUBJECT:-38798d5a-581c-4965-bc53-f15ad7cc005c}
       DEX_DEMO_DVV_PASSWORD: ${DEX_DEMO_DVV_PASSWORD:-dvv-local}
       WALLET_GATEWAY_PORT: ${WALLET_GATEWAY_PORT}
       WALLET_CLIENT_ID: ${WALLET_CLIENT_ID}

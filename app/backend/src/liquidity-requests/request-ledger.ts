@@ -10,7 +10,7 @@ import type { Static, TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { requireObject, requireText, signingWindowMs, toDisclosedContract } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
-import { listHoldingContracts } from '../canton/holdings.js';
+import { isSignedByAdmin, listHoldingContracts } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
   createLedgerForCaller,
@@ -99,10 +99,10 @@ async function loadRequestCommand(party: VerifiedParty, pool: RequestPool): Prom
   };
 }
 
-/** The holdings the trader's own token shows, with the locks the token standard reports. */
+/** The holdings the trader's own token shows that their admin signed, with the locks the token standard reports. */
 async function listTraderHoldings(trader: Caller, partyId: string): Promise<HoldingCandidate[]> {
   const api = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
-  return (await listHoldingContracts(api, partyId)).map(({ contractId, createdAt, view }) => ({
+  return (await listHoldingContracts(api, partyId)).filter(isSignedByAdmin).map(({ contractId, createdAt, view }) => ({
     contractId,
     account: view.account,
     instrumentId: view.instrumentId,

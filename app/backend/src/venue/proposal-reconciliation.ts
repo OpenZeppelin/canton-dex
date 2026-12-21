@@ -4,7 +4,7 @@ import type { Transaction } from '../canton/ledger.js';
 import type { Db } from '../platform/database.js';
 import type { PollingServices } from '../settlements/polling.js';
 import { loadPackages } from './packages.js';
-import { acceptChoice, verifyPoolCreation } from './pool-authority.js';
+import { acceptChoice, rejectChoice, verifyPoolCreation } from './pool-authority.js';
 import { operatorLedger } from './pools.js';
 import {
   allocationFactory,
@@ -16,7 +16,6 @@ import {
 } from './seed.js';
 import { listUnresolvedProposals, saveProposalProgress, type ProposalProgress, type ProposalRow } from './store.js';
 
-const rejectChoice = 'PoolProposal_Reject';
 const archiveChoice = 'Archive';
 const pollIntervalMs = 5_000;
 

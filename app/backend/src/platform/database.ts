@@ -93,7 +93,6 @@ export const SKIP_REASONS = [
   'BelowMinLpOut',
   'RatioOutOfBand',
   'BelowMinPayout',
-  'OutputOffCurve',
   'OutputNotPositive',
   'ExceedsSupply',
   'Expired',
@@ -152,7 +151,12 @@ export type SwapSettlementResult =
   | { outcome: 'returned'; updateId: string }
   | { outcome: 'allocation-inactive'; contractId: string; ledgerOffset: number };
 
-export type StoredSettlementResult = SettlementAttemptResult | SwapSettlementResult;
+export interface ClosedSwapAttempt {
+  outcome: 'committed' | 'rejected';
+  requestResults: Record<string, SwapSettlementResult>;
+}
+
+export type StoredSettlementResult = SettlementAttemptResult | ClosedSwapAttempt;
 
 /** The preparation each request kind stores. */
 export interface StoredRequestPreparations {
@@ -204,7 +208,7 @@ export interface WithdrawalRequestsTable extends DeferralColumns {
   created_at: Generated<string>;
 }
 
-export interface SwapRequestsTable {
+export interface SwapRequestsTable extends DeferralColumns {
   input_allocation: string;
   output_allocation: string;
   trader_party: string;
@@ -231,7 +235,6 @@ interface SettlementsTable {
   operator_party: string;
   begin_offset: string;
   result: NullableJson<StoredSettlementResult>;
-  swap_input_allocation: Nullable<string>;
   created_at: Generated<string>;
 }
 
@@ -248,6 +251,9 @@ export interface PoolAcceptanceCommand extends PoolProposalCommand {
   accountId: string;
   dvv: string;
   reviewId: string;
+  /** Commands stored before rejection was available were all acceptances. */
+  decision?: 'accept' | 'reject';
+  /** The review expired before submission or Canton rejected the command. */
   rejected?: true;
 }
 

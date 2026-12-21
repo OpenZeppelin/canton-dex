@@ -16,6 +16,7 @@ import {
   loadPoolProposalOptions,
   pausePool,
   recoverPoolSeed,
+  rejectPoolProposal,
   resumePool,
   reviewPoolProposal,
   withdrawPoolProposal,
@@ -60,6 +61,11 @@ export function registerVenueRoutes(app: FastifyInstance, services: VenueService
     `${governance}/accept`,
     { config, schema: { body: PoolProposalDecision } },
     (request) => acceptPoolProposal(services.db, requireCaller(request), request.body),
+  );
+  app.post<{ Body: PoolProposalDecision }>(
+    `${governance}/reject`,
+    { config, schema: { body: PoolProposalDecision } },
+    (request) => rejectPoolProposal(services.db, requireCaller(request), request.body),
   );
 
   app.get('/v1/pools', { config: { access: 'authenticated' } }, (request) =>
