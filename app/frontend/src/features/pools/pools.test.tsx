@@ -445,7 +445,8 @@ it('keeps the deposit quote when the trader picks the tolerance already chosen',
   fireEvent.change(deposit.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
   await deposit.findByDisplayValue('100.5');
 
-  fireEvent.click(within(deposit.getByRole('group', { name: 'Tolerance' })).getByRole('button', { name: '0.5%' }));
+  const tolerance = within(deposit.getByRole('group', { name: 'Slippage tolerance' }));
+  fireEvent.click(tolerance.getByRole('button', { name: '0.5%' }));
   expect(deposit.getByDisplayValue('100.5')).toBeDefined();
   expect(deposit.getByRole<HTMLButtonElement>('button', { name: 'Review deposit' }).disabled).toBe(false);
   expect(client.depositRequests.quoteDeposit).toHaveBeenCalledOnce();

@@ -1255,6 +1255,10 @@ it.each([
     const details = await openRequestDetails(requestId);
     expect(await details.findByText('Settled')).toBeDefined();
     expect(details.getByRole('heading', { level: 2 }).textContent).toContain(label);
+    // The status names no pool, so the pool and its symbols come from this browser's record of the request.
+    expect(details.getByText('dCBTC/cUSDC')).toBeDefined();
+    expect(details.getByText(bitcoinPool.poolId)).toBeDefined();
+    expect(details.getByText(/0\.25 dCBTC \+ 100\.5 cUSDC/)).toBeDefined();
     closeRequestDetails();
     expect(deposits.listDepositRequests).not.toHaveBeenCalled();
     expect(withdrawals.listWithdrawalRequests).not.toHaveBeenCalled();

@@ -92,37 +92,51 @@
   background: var(--workspace-success-soft);
   color: var(--workspace-success-text);
 }
+/* The balances beside the claim form: the card, colours, dividers and figures of the Account balances, in a table. */
 .balance-card {
   display: grid;
-  gap: 1.15rem;
+  gap: 1rem;
+  padding: clamp(1.15rem, 2.5vw, 1.6rem);
 }
 .balance-card table {
   width: 100%;
-  table-layout: fixed;
+  border-collapse: collapse;
   font-size: 0.9rem;
 }
 .balance-card th,
 .balance-card td {
-  text-align: right;
   padding-block: 0.7rem;
-  border-bottom: 1px solid var(--aside-line);
+  border-bottom: 1px solid var(--workspace-border);
+  text-align: right;
 }
+.balance-card tbody tr:last-child > * {
+  border-bottom: 0;
+}
+/*
+ * The figures size their columns and keep one line, so Available gets the width of its longest amount and Locked
+ * stays narrow. The token names take the rest of the width and wrap when they need to.
+ */
 .balance-card th:first-child {
+  width: 100%;
   text-align: left;
+  overflow-wrap: anywhere;
+}
+.balance-card th:not(:first-child),
+.balance-card td {
+  padding-inline-start: 1rem;
+  white-space: nowrap;
 }
 .balance-card thead th {
-  color: var(--aside-muted);
+  padding-block-start: 0;
+  color: var(--workspace-muted);
   font-size: 0.78rem;
   font-weight: 500;
 }
-.balance-card .balance-refresh {
-  justify-self: start;
-  color: white;
-  border-color: var(--aside-outline);
-  background: transparent;
+.balance-card tbody th {
+  font-weight: 600;
 }
-.balance-card .balance-refresh:hover {
-  background: var(--aside-hover);
+.balance-card td {
+  color: var(--workspace-text);
 }
 .account-balances-header {
   display: flex;

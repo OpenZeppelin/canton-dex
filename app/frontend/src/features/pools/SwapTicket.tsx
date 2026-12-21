@@ -390,7 +390,7 @@ export function SwapTicket({
             ['You receive about', `${amounts.amountOut} ${tokens.tokenOut.symbol}`],
             ['At least', `${amounts.minOut} ${tokens.tokenOut.symbol}`],
             ['Fee', formatFee(amounts.feeAmount, tokens.tokenIn.symbol, snapshot.feeBps)],
-            ['Tolerance', formatBasisPoints(reviewed.toleranceBps)],
+            ['Slippage tolerance', formatBasisPoints(reviewed.toleranceBps)],
             ['Authorize by', <LocalTime key="authorize-by" time={authorizeByMs} />],
             ['Settlement deadline', <LocalTime key="deadline" time={settlementDeadlineMs} />],
             [
@@ -557,8 +557,7 @@ export function SwapTicket({
         )}
         <div className="swap-options">
           <TolerancePicker
-            label="Slippage tolerance"
-            className="swap-option-row swap-tolerance"
+            className="swap-option-row"
             toleranceBps={toleranceBps}
             disabled={reviewAction.pending}
             onChange={(preset) => {

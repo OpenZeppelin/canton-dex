@@ -186,10 +186,13 @@ export const formatRequestReference = (reference: string) =>
   truncateMiddle(reference, { headLength: COMPACT_ID_END_LENGTH, tailLength: COMPACT_ID_END_LENGTH });
 
 /** A pool's token pair, base first, such as `dCBTC/cUSDC`. */
-export const formatPoolPair = ({ baseSymbol, quoteSymbol }: PoolSummary) => `${baseSymbol}/${quoteSymbol}`;
+/** The symbols that name a pool's tokens. */
+export type PoolSymbols = Pick<PoolSummary, 'baseSymbol' | 'quoteSymbol'>;
+
+export const formatPoolPair = ({ baseSymbol, quoteSymbol }: PoolSymbols) => `${baseSymbol}/${quoteSymbol}`;
 
 /** The pool's base and quote symbols, or `base` and `quote` while the pool is unknown. */
-export const getPoolSymbols = (pool: PoolSummary | undefined) => ({
+export const getPoolSymbols = (pool: PoolSymbols | undefined) => ({
   base: pool?.baseSymbol ?? 'base',
   quote: pool?.quoteSymbol ?? 'quote',
 });
@@ -339,7 +342,7 @@ export const getLiquidityRequestIdentity = ({ requestId, partyId }: LiquidityReq
 /** A base and a quote amount in the pool's symbols, such as `0.25 dCBTC + 100.5 cUSDC`. */
 export function formatTokenAmounts(
   { baseAmount, quoteAmount }: { baseAmount: string; quoteAmount: string },
-  pool: PoolSummary | undefined,
+  pool: PoolSymbols | undefined,
 ) {
   const { base, quote } = getPoolSymbols(pool);
   return `${baseAmount} ${base} + ${quoteAmount} ${quote}`;

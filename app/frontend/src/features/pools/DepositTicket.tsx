@@ -62,7 +62,7 @@ export function DepositTicket({
   const [reviewing, setReviewing] = useState(false);
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
-  const liquidityRequest = useLiquidityRequest(client, createDepositFlow(client), poolId, onFinished);
+  const liquidityRequest = useLiquidityRequest(client, createDepositFlow(client), pool, onFinished);
   const { pendingId, recorded } = liquidityRequest;
   const recordedId = recorded?.requestId;
   const amount = input.amount.trim();
@@ -180,7 +180,7 @@ export function DepositTicket({
           <dd>{quote.expectedLpAmount} LP</dd>
           <dt>Minimum LP</dt>
           <dd>{quote.minLpOut} LP</dd>
-          <dt>Tolerance</dt>
+          <dt>Slippage tolerance</dt>
           <dd>{formatBasisPoints(quote.input.slippageBps)}</dd>
           <dt>Price range</dt>
           <dd>{`${quote.minRatio}–${quote.maxRatio} ${quoteSymbol} per ${baseSymbol}`}</dd>

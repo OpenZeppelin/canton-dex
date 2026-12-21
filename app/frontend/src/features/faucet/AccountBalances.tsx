@@ -2,9 +2,10 @@ import type { DexClient } from '@canton-dex/client';
 import { Button, Card } from '@openzeppelin/ui-components';
 import { RotateCw } from 'lucide-react';
 import { useId } from 'react';
-import { ErrorBanner, useAsync } from '../../app/async';
+import { ErrorBanner } from '../../app/async';
 import { formatGroupedAmount } from '../pools/helpers';
 import './faucet.css';
+import { useNamedBalances } from './namedBalances';
 
 export const balanceLabels = {
   refresh: 'Refresh balances',
@@ -14,13 +15,13 @@ export const balanceLabels = {
 } as const;
 
 /**
- * The verified party's balance of each token, in a card per token. The balances load on mount, on a refresh and when
- * the document shows again, with no poll. A failed read hides the balances until a read succeeds. Key the component by
- * the party, so the balances of one party never show for another.
+ * The verified party's balance of each token, in a card per token, other tokens before LP tokens. The balances load on
+ * mount, on a refresh and when the document shows again, with no poll. A failed read hides the balances until a read
+ * succeeds. Key the component by the party, so the balances of one party never show for another.
  */
 export function AccountBalances({ client, partyId }: { client: DexClient; partyId: string | null }) {
   const headingId = useId();
-  const balances = useAsync((signal) => client.faucet.listBalances({ signal }), { enabled: partyId !== null });
+  const balances = useNamedBalances(client, partyId !== null);
   return (
     <section aria-labelledby={headingId} className="venue-workspace">
       <div className="account-balances-header">
@@ -44,7 +45,7 @@ export function AccountBalances({ client, partyId }: { client: DexClient; partyI
               key={JSON.stringify([balance.admin, balance.instrumentId])}
               className="workspace-card account-balance"
             >
-              <h3 title={balance.admin}>{balance.instrumentId}</h3>
+              <h3 title={balance.identity}>{balance.name}</h3>
               <dl>
                 <div>
                   <dt>Available</dt>

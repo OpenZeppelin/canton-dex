@@ -1,16 +1,18 @@
-import type {
-  DexClient,
-  LiquidityRequestKind,
-  LiquidityRequestState,
-  LiquidityRequestStatus,
+import {
+  DexClientError,
+  type DexClient,
+  type LiquidityRequestKind,
+  type LiquidityRequestState,
+  type LiquidityRequestStatus,
 } from '@canton-dex/client';
 import { formatAmounts } from '@canton-dex/shared';
 import { Button } from '@openzeppelin/ui-components';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   clearActivityReference,
-  listActivityIds,
+  listActivityRecords,
   subscribeToActivityIds,
+  type ActivityPool,
   type ActivityReference,
 } from '../../app/activityReferences';
 import { ErrorBanner, useAsync, type AsyncRead } from '../../app/async';
@@ -18,7 +20,7 @@ import { formatCount } from '../../app/helpers';
 import { LocalTime } from '../../app/LocalTime';
 import { useWalletConnection } from '../../app/walletConnection';
 import { DefinitionList } from '../pools/DefinitionList';
-import { formatGroupedAmount, getPoolSymbols } from '../pools/helpers';
+import { formatGroupedAmount, formatPoolPair, getPoolSymbols, type PoolSymbols } from '../pools/helpers';
 import { formatRequestResultNote } from '../pools/LiquidityRequestDetails';
 import { RefreshButton, RequestSearchForm } from '../pools/RequestListToolbar';
 import { getLiquiditySettlementView, SettlementResult, type RequestSettlementView } from '../pools/RequestSettlement';
@@ -65,6 +67,26 @@ const unrecordedClaimView: RequestSettlementView = {
   holding: 'Not recorded',
   detail: 'Canton has not recorded this claim',
 };
+const unavailableView: RequestSettlementView = {
+  label: 'Request unavailable',
+  tone: 'neutral',
+  holding: 'Unknown',
+  detail: 'The venue has no prepared request with this ID for your account',
+};
+
+/**
+ * Names the tokens of a request whose pool this browser did not record, such as a record from an earlier version of
+ * this app. The status reply names no pool, so the amounts say only which side of the pool they come from.
+ */
+const unrecordedSymbols: PoolSymbols = { baseSymbol: 'base token', quoteSymbol: 'quote token' };
+
+/**
+ * Whether the venue has no prepared request with this ID for the account, such as after a reset of its data. A 404 does
+ * not prove that the request expired, that Canton rejected it or that it locked no funds, so the reference stays and
+ * the trader can check it again.
+ */
+const isUnavailableRequest = (error: Error | undefined) =>
+  error instanceof DexClientError && error.kind === 'http' && error.status === 404;
 
 /** The venue's status of one recorded request, or what stops this browser from reading it. */
 type StatusRead = Pick<AsyncRead<LiquidityRequestStatus>, 'data' | 'error' | 'reload'>;
@@ -87,7 +109,10 @@ const findSettledResult = (status: LiquidityRequestStatus | undefined) =>
 
 function getLiquidityActivityView(kind: LiquidityRequestKind, read: StatusRead | undefined): RequestSettlementView {
   const status = read?.data;
-  if (!status) return read?.error ? unknownView : checkingView;
+  if (!status) {
+    if (!read?.error) return checkingView;
+    return isUnavailableRequest(read.error) ? unavailableView : unknownView;
+  }
   const state = toLiquidityRequestState(status);
   if (!state) return expiredView;
   const view = getLiquiditySettlementView(kind, state);
@@ -130,19 +155,22 @@ function LiquidityStatusCheck({
   return null;
 }
 
-/** The reference of a recorded deposit or withdrawal, which opens its status, its result and Check again. */
+/** The reference of a recorded deposit or withdrawal, which opens its pool, its status, its result and Check again. */
 function LiquidityActivityReference({
   kind,
   id,
+  pool,
   read,
 }: {
   kind: LiquidityRequestKind;
   id: string;
+  pool: ActivityPool | undefined;
   read: StatusRead | undefined;
 }) {
   const view = getLiquidityActivityView(kind, read);
   const state = read?.data && toLiquidityRequestState(read.data);
   const settled = findSettledResult(read?.data);
+  const unavailable = !read?.data && isUnavailableRequest(read?.error);
   return (
     <RequestDetailsDialog
       name={activityTabs[kind].label}
@@ -159,11 +187,29 @@ function LiquidityActivityReference({
       <DefinitionList
         rows={[
           ['Request ID', <code key="id">{id}</code>],
+          ['Pool', pool ? formatPoolPair(pool) : 'Not recorded in this browser'],
+          ...(pool ? ([['Pool ID', <code key="pool">{pool.poolId}</code>]] as const) : []),
           ...(view.holding ? ([['Lock status', view.holding]] as const) : []),
         ]}
       />
-      <SettlementResult settlement={view} note={state && formatRequestResultNote(kind, state, undefined)}>
-        {read && <ErrorBanner error={read.error} title="Could not check the status" onRetry={read.reload} />}
+      <SettlementResult
+        settlement={view}
+        note={state && formatRequestResultNote(kind, state, pool ?? unrecordedSymbols)}
+      >
+        {read && unavailable && (
+          <>
+            <p>
+              This can occur after a reset of the venue’s data. It does not show whether the request expired, whether
+              Canton rejected it or whether it locked funds. This browser keeps the reference, so you can check again.
+            </p>
+            <Button type="button" variant="outline" size="sm" className="self-start" onClick={read.reload}>
+              Check again
+            </Button>
+          </>
+        )}
+        {read && !unavailable && (
+          <ErrorBanner error={read.error} title="Could not check the status" onRetry={read.reload} />
+        )}
         {read?.data && isRecheckNeeded(read.data) && !read.error && (
           <Button type="button" variant="outline" size="sm" className="self-start" onClick={read.reload}>
             Check again
@@ -174,9 +220,12 @@ function LiquidityActivityReference({
   );
 }
 
-/** Settled amounts, base first. The status reply names no pool, so the tokens are its base and quote. */
-function formatSettledAmountLines({ baseAmount, quoteAmount }: { baseAmount: string; quoteAmount: string }) {
-  const { base, quote } = getPoolSymbols(undefined);
+/** Settled amounts, base first, in the symbols of the recorded pool. */
+function formatSettledAmountLines(
+  { baseAmount, quoteAmount }: { baseAmount: string; quoteAmount: string },
+  pool: PoolSymbols,
+) {
+  const { base, quote } = getPoolSymbols(pool);
   return [`${formatGroupedAmount(baseAmount)} ${base}`, `${formatGroupedAmount(quoteAmount)} ${quote}`] as const;
 }
 
@@ -190,12 +239,15 @@ function LiquidityActivityTable({
   ids,
   refreshes,
   empty,
+  findPool,
 }: {
   client: DexClient;
   kind: LiquidityRequestKind;
   ids: readonly string[];
   refreshes: number;
   empty: string;
+  /** The pool that this browser recorded for the request, if any. */
+  findPool: (id: string) => ActivityPool | undefined;
 }) {
   const [reads, setReads] = useState<ReadonlyMap<string, StatusRead>>(new Map());
   const onRead = useCallback((id: string, read: StatusRead | undefined) => {
@@ -207,14 +259,21 @@ function LiquidityActivityTable({
     });
   }, []);
   const getSettled = (id: string) => findSettledResult(reads.get(id)?.data);
+  const pair = createLinesColumn<string>('pool', 'Pool', (id) => {
+    const recorded = findPool(id);
+    return recorded && ([formatPoolPair(recorded)] satisfies CellLineTexts);
+  });
   const amounts = createLinesColumn<string>('amounts', kind === 'deposit' ? 'Deposited' : 'Received', (id) => {
     const settled = getSettled(id);
-    return settled && formatSettledAmountLines(settled);
+    return settled && formatSettledAmountLines(settled, findPool(id) ?? unrecordedSymbols);
   });
-  const lp = createLinesColumn<string>('lp', kind === 'deposit' ? 'LP received' : 'LP redeemed', (id) => {
-    const settled = getSettled(id);
-    return settled ? ([`${formatGroupedAmount(settled.lpAmount)} LP`] satisfies CellLineTexts) : undefined;
-  });
+  const lp = {
+    ...createLinesColumn<string>('lp', kind === 'deposit' ? 'LP received' : 'LP redeemed', (id) => {
+      const settled = getSettled(id);
+      return settled ? ([`${formatGroupedAmount(settled.lpAmount)} LP`] satisfies CellLineTexts) : undefined;
+    }),
+    cellClassName: 'request-table-figure',
+  };
   return (
     <>
       {ids.map((id) => (
@@ -230,8 +289,9 @@ function LiquidityActivityTable({
             id: 'request',
             header: 'Request',
             headerClassName: 'request-table-col-request',
-            cell: (id) => <LiquidityActivityReference kind={kind} id={id} read={reads.get(id)} />,
+            cell: (id) => <LiquidityActivityReference kind={kind} id={id} pool={findPool(id)} read={reads.get(id)} />,
           },
+          pair,
           ...(kind === 'deposit' ? [amounts, lp] : [lp, amounts]),
           createSettlementColumn<string>('Settlement', (id) => getLiquidityActivityView(kind, reads.get(id))),
           createDateColumn<string>('settled', 'Settled', (id) => getSettled(id)?.settledAt),
@@ -323,13 +383,18 @@ function ClaimActivityTable({
  */
 export function RecordedActivity({ client, kind }: { client: DexClient; kind: ActivityKind }) {
   const { identity, cip103Wallet } = useWalletConnection();
-  const [ids, setIds] = useState(() => listActivityIds(identity, kind));
+  const [records, setRecords] = useState(() => listActivityRecords(identity, kind));
   useEffect(
     () =>
       subscribeToActivityIds(identity, kind, () => {
-        setIds(listActivityIds(identity, kind));
+        setRecords(listActivityRecords(identity, kind));
       }),
     [identity, kind],
+  );
+  const ids = useMemo(() => records.map(({ id }) => id), [records]);
+  const pools = useMemo(
+    () => new Map(records.flatMap(({ id, pool }) => (pool ? [[id, pool] as const] : []))),
+    [records],
   );
   const [search, setSearch] = useState('');
   const [refreshes, setRefreshes] = useState(0);
@@ -386,7 +451,14 @@ export function RecordedActivity({ client, kind }: { client: DexClient; kind: Ac
           empty={empty}
         />
       ) : (
-        <LiquidityActivityTable client={client} kind={kind} ids={pageIds} refreshes={refreshes} empty={empty} />
+        <LiquidityActivityTable
+          client={client}
+          kind={kind}
+          ids={pageIds}
+          refreshes={refreshes}
+          empty={empty}
+          findPool={(id) => pools.get(id)}
+        />
       )}
       <div className="request-table-footer activity-table-footer">
         <p className="request-table-note">

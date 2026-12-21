@@ -1,7 +1,7 @@
 import type { OnboardingStatus } from '@canton-dex/client';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { createBalanceForTest } from '../../test/client';
+import { createBalanceForTest, createPoolForTest } from '../../test/client';
 import { applied, clickButton, clientForTest, createOnboardingIn, renderTrader } from '../../test/onboarding';
 
 interface StatusView {
@@ -114,6 +114,50 @@ describe('the trader screen for each onboarding status', () => {
     expect(screen.queryByText('12,450.5')).toBeNull();
     await clickButton('Try again');
     await screen.findByText('12,450.5');
+  });
+
+  it('names an LP token by its pool after the other tokens, apart from a token of another admin', async () => {
+    const client = clientForTest();
+    vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(createOnboardingIn('COMPLETED'));
+    const pool = createPoolForTest('dex-local-1:dCBTC-cUSDC', 'dCBTC');
+    client.pools.listPools.mockResolvedValue([pool]);
+    client.faucet.listBalances.mockResolvedValue([
+      createBalanceForTest(pool.lpSymbol, '3'),
+      createBalanceForTest('dCBTC', '1'),
+      { ...createBalanceForTest(pool.lpSymbol, '2'), admin: 'other' },
+      createBalanceForTest('cUSDC', '5'),
+    ]);
+    renderTrader(client);
+    await screen.findByRole('heading', { level: 3, name: 'dCBTC/cUSDC LP' });
+    const names = within(screen.getByRole('region', { name: 'Balances' }))
+      .getAllByRole('heading', { level: 3 })
+      .map(({ textContent, title }) => [textContent, title]);
+    expect(names).toEqual([
+      ['cUSDC', 'cUSDC · dvv'],
+      ['dCBTC', 'dCBTC · dvv'],
+      ['lp:dex-local-1:dCBTC-cUSDC', 'lp:dex-local-1:dCBTC-cUSDC · other'],
+      ['dCBTC/cUSDC LP', 'lp:dex-local-1:dCBTC-cUSDC · dvv'],
+    ]);
+  });
+
+  it('keeps the instrument ID of an LP token that more than one pool lists, after the other tokens', async () => {
+    const client = clientForTest();
+    vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(createOnboardingIn('COMPLETED'));
+    const pool = createPoolForTest('dex-local-1:dCBTC-cUSDC', 'dCBTC');
+    const alias = { ...createPoolForTest('dex-local-9:dCBTC-cUSDC', 'dCBTC'), lpSymbol: pool.lpSymbol };
+    const gold = createPoolForTest('dex-local-2:deXAU-cUSDC', 'deXAU');
+    client.pools.listPools.mockResolvedValue([pool, alias, gold]);
+    client.faucet.listBalances.mockResolvedValue([
+      createBalanceForTest(pool.lpSymbol, '3'),
+      createBalanceForTest(gold.lpSymbol, '4'),
+      createBalanceForTest('cUSDC', '5'),
+    ]);
+    renderTrader(client);
+    await screen.findByRole('heading', { level: 3, name: 'deXAU/cUSDC LP' });
+    const names = within(screen.getByRole('region', { name: 'Balances' }))
+      .getAllByRole('heading', { level: 3 })
+      .map(({ textContent }) => textContent);
+    expect(names).toEqual(['cUSDC', 'deXAU/cUSDC LP', 'lp:dex-local-1:dCBTC-cUSDC']);
   });
 
   it('offers another party after a conflict and can show a reopened venue review', async () => {

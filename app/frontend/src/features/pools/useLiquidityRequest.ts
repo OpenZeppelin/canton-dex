@@ -14,7 +14,7 @@ import {
   type SnapWallet,
 } from '@canton-dex/client/wallets';
 import { useEffect, useRef, useState } from 'react';
-import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
+import { clearActivityReference, saveActivityReference, type ActivityPool } from '../../app/activityReferences';
 import { useAction } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { useWalletConnection } from '../../app/walletConnection';
@@ -65,12 +65,13 @@ function isUnfinished(status: LiquidityRequestStatus) {
  * Prepares, signs and confirms one liquidity request of the pool at a time, then follows its result until it is final
  * and calls `onFinished` once it is, since the trader's balances then changed. The request stays in session storage
  * from before a wallet may submit it until its result is final, so a reload or a later visit to the pool follows it
- * instead of signing another. Account activity keeps the ID unless a refusal proves the request never reached Canton.
+ * instead of signing another. Account activity keeps the ID with the pool and its symbols, since the venue's status
+ * names no pool, unless a refusal proves the request never reached Canton.
  */
 export function useLiquidityRequest<Q, P extends PreparedRequest>(
   client: DexClient,
   flow: LiquidityRequestFlow<Q, P>,
-  poolId: string,
+  { poolId, baseSymbol, quoteSymbol }: ActivityPool,
   onFinished: () => void,
 ) {
   const { identity } = useWalletConnection();
@@ -101,7 +102,8 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
 
   function saveRequestStatus(next: LiquidityRequestStatus) {
     if (!isMounted()) return next.outcome;
-    if (next.outcome !== 'expired') saveActivityReference(identity, { kind, id: next.requestId });
+    if (next.outcome !== 'expired')
+      saveActivityReference(identity, { kind, id: next.requestId, pool: { poolId, baseSymbol, quoteSymbol } });
     if (isUnfinished(next)) sessionStorage.setItem(pendingKey, next.requestId);
     else clearPendingRequest(next.requestId);
     setStatus(next);

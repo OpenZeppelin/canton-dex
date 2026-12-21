@@ -1,8 +1,9 @@
 import type { SnapWallet } from '@canton-dex/client/wallets';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { listActivityIds } from '../../app/activityReferences';
 import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
+import { createBalanceForTest, createPoolForTest } from '../../test/client';
 import { clickButton, clientForTest, createOnboardingIn, signer } from '../../test/onboarding';
 import {
   createSnapWalletForTest,
@@ -149,4 +150,30 @@ it.each(claimOutcomes)('resolves a wallet claim %s after the approval returns', 
   await screen.findByText(/Claim confirmed.*10 BASE/);
   expect(findClaim).toHaveBeenCalledTimes(2);
   expect(approveTransaction).toHaveBeenCalledOnce();
+});
+
+it('lists balances beside the claim form with grouped figures, other tokens first and LP tokens by pool', async () => {
+  const client = clientForTest();
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(createOnboardingIn('COMPLETED'));
+  vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([]);
+  const pool = createPoolForTest('dex-local-1:dCBTC-cUSDC', 'dCBTC');
+  client.pools.listPools.mockResolvedValue([pool]);
+  vi.spyOn(client.faucet, 'listBalances').mockResolvedValue([
+    { ...createBalanceForTest(pool.lpSymbol, '1250.5'), locked: '2' },
+    createBalanceForTest('cUSDC', '100000'),
+  ]);
+  render(
+    <WalletConnectionProvider identity="trader" connection={createWalletConnectionForTest('trader')}>
+      <Faucet client={client} onClaimActive={vi.fn()} />
+    </WalletConnectionProvider>,
+  );
+  const table = within(await screen.findByRole('table', { name: 'Balances' }));
+  await table.findByText('dCBTC/cUSDC LP');
+  expect(table.getAllByRole('row').map(({ textContent }) => textContent)).toEqual([
+    'TokenAvailableLocked',
+    'cUSDC100,0000',
+    'dCBTC/cUSDC LP1,250.52',
+  ]);
+  expect(table.getByText('dCBTC/cUSDC LP').title).toBe('lp:dex-local-1:dCBTC-cUSDC · dvv');
+  expect(screen.getByRole('heading', { level: 1, name: 'Faucet' }).className).toBe('sr-only');
 });

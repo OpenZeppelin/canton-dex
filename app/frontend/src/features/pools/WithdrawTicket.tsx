@@ -72,7 +72,7 @@ export function WithdrawTicket({
   const [reviewing, setReviewing] = useState(false);
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
-  const liquidityRequest = useLiquidityRequest(client, createWithdrawalFlow(client), poolId, onFinished);
+  const liquidityRequest = useLiquidityRequest(client, createWithdrawalFlow(client), pool, onFinished);
   const { pendingId, recorded } = liquidityRequest;
   const recordedId = recorded?.requestId;
   const position = positionRead.outcome === 'current' ? positionRead.position : undefined;
@@ -187,7 +187,7 @@ export function WithdrawTicket({
           rows={[
             ['Redeem', `${quote.input.lpAmount} LP`],
             ...payouts,
-            ['Tolerance', formatBasisPoints(quote.input.toleranceBps)],
+            ['Slippage tolerance', formatBasisPoints(quote.input.toleranceBps)],
             ['Settlement deadline', <LocalTime key="deadline" time={quote.settlementDeadline} />],
           ]}
         />

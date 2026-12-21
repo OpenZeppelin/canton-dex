@@ -1,12 +1,13 @@
-import type {
-  LiquidityRequestKind,
-  LiquidityRequestState,
-  LiquidityRequestSummary,
-  PoolSummary,
-} from '@canton-dex/client';
+import type { LiquidityRequestKind, LiquidityRequestState, LiquidityRequestSummary } from '@canton-dex/client';
 import type { ReactNode } from 'react';
 import { DefinitionList } from './DefinitionList';
-import { cancelReasonMessages, formatDeferredRequestMessage, formatPoolPair, formatTokenAmounts } from './helpers';
+import {
+  cancelReasonMessages,
+  formatDeferredRequestMessage,
+  formatPoolPair,
+  formatTokenAmounts,
+  type PoolSymbols,
+} from './helpers';
 import type { RequestDetailsProps } from './OperatorRequestTable';
 import { SettlementResult } from './RequestSettlement';
 
@@ -14,7 +15,7 @@ import { SettlementResult } from './RequestSettlement';
 export function formatRequestResultNote(
   kind: LiquidityRequestKind,
   state: LiquidityRequestState,
-  pool: PoolSummary | undefined,
+  pool: PoolSymbols | undefined,
 ) {
   if (state.status === 'pending') return 'Settlement starts only after Canton confirms the lock.';
   const { result } = state;

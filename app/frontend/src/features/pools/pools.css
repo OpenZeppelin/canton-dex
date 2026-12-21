@@ -932,11 +932,11 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
 }
 
 .request-table-col-lp {
-  width: 16%;
+  width: 18%;
 }
 
 .request-table-col-settled {
-  width: 18%;
+  width: 16%;
 }
 
 .request-table-col-claimed {
@@ -965,6 +965,12 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   color: var(--workspace-text);
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+/* A figure keeps all its digits on one line. Only its unit, such as LP, can move to the next line. */
+.request-table-figure .request-table-primary {
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
 }
 
 .request-table-secondary {
@@ -1309,7 +1315,6 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   padding-block: 0.8rem;
 }
 
-.swap-option-row > legend,
 .swap-option-row > label,
 .swap-option-row > dt {
   padding: 0;
@@ -1318,24 +1323,37 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   font-weight: 500;
 }
 
-/* A floated legend joins the flex layout of its fieldset, so it sits beside the presets. */
-.swap-option-row > legend {
-  float: left;
-  white-space: nowrap;
-}
-
 .swap-option-row > dd {
   font-weight: 650;
 }
 
-.swap-tolerance > div {
-  gap: 0;
+/* The slippage tolerance of every ticket: the legend beside one segmented control of the presets. */
+.tolerance-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+/* A floated legend joins the flex layout of its fieldset, so it sits beside the presets. */
+.tolerance-picker > legend {
+  float: left;
+  padding: 0;
+  color: var(--workspace-muted);
+  font-size: 0.95rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.tolerance-picker > div {
+  display: flex;
   overflow: hidden;
   border: 1px solid var(--workspace-border);
   border-radius: 0.7rem;
 }
 
-.swap-tolerance button {
+.tolerance-picker button {
   min-width: 4.25rem;
   height: 2.6rem;
   border-radius: 0;
@@ -1343,11 +1361,11 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   font-size: 0.95rem;
 }
 
-.swap-tolerance button + button {
+.tolerance-picker button + button {
   border-left: 1px solid var(--workspace-border);
 }
 
-.swap-tolerance button[aria-pressed='true'] {
+.tolerance-picker button[aria-pressed='true'] {
   background: var(--workspace-accent-soft);
   color: var(--workspace-accent);
 }
