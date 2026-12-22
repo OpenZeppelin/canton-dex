@@ -111,6 +111,7 @@ export function TraderPools({ client }: { client: DexClient }) {
           onOperationChange={(operation) => {
             setSelection({ poolId: openPool.poolId, operation });
           }}
+          onReloadPools={pools.reload}
           onBack={() => {
             setSelection(undefined);
           }}

@@ -1014,10 +1014,24 @@ it('checks the original deposit as soon as the trader returns after navigating a
   expect(submit).toHaveBeenCalledOnce();
 });
 
-it('shows what a settled deposit moved and reloads the position', async () => {
+/** Makes the next read of the pools return new reserves, and returns the reserves that the pool summary shows. */
+function changeReserves(client: ReturnType<typeof depositSetup>['client']) {
+  client.pools.listPools.mockResolvedValue([
+    {
+      ...bitcoinPool,
+      reserves: { baseReserve: '10.25', quoteReserve: '4100.5', lpTokenSupply: '203.25', lockedSupply: '1' },
+    },
+  ]);
+  const summary = within(screen.getByRole('group', { name: 'Pool summary' }));
+  return () =>
+    ['dCBTC reserve', 'cUSDC reserve'].map((term) => summary.getByText(term).nextElementSibling?.textContent);
+}
+
+it('shows what a settled deposit moved and reloads the position and the reserves', async () => {
   const { client, reviewDeposit } = depositSetup();
   client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed'));
   await reviewDeposit();
+  const readReserves = changeReserves(client);
   const positionReads = client.positions.listPositions.mock.calls.length;
   await clickButton('Sign deposit request');
   await screen.findByText('Deposit settled.');
@@ -1025,6 +1039,7 @@ it('shows what a settled deposit moved and reloads the position', async () => {
   expect(screen.getByText('3.25 LP')).toBeDefined();
   await waitFor(() => {
     expect(client.positions.listPositions).toHaveBeenCalledTimes(positionReads + 1);
+    expect(readReserves()).toEqual(['10.25 dCBTC', '4,100.5 cUSDC']);
   });
   expect(client.depositRequests.reconcileDeposit).not.toHaveBeenCalled();
 });
@@ -1212,12 +1227,13 @@ it('limits Max and withdrawal review to a single unlocked LP holding', async () 
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' }).disabled).toBe(false);
 });
 
-it('signs the reviewed withdrawal with the Snap wallet, reports what it paid out and reloads the position', async () => {
+it('signs the reviewed withdrawal with the Snap wallet, reports what it paid out and reloads the position and the reserves', async () => {
   const { client, wallet, partyId, reviewWithdrawal } = withdrawalSetup();
   const settled = { ...settledResult, baseAmount: '0.2', quoteAmount: '80', lpAmount: '2' };
   client.withdrawalRequests.submitWithdrawal.mockImplementation(createStatusReply('confirmed', settled));
   await reviewWithdrawal();
   expect(screen.getByText('0.199 dCBTC + 79.6 cUSDC')).toBeDefined();
+  const readReserves = changeReserves(client);
   const positionReads = client.positions.listPositions.mock.calls.length;
   await clickButton('Sign withdrawal request');
   await screen.findByText('Withdrawal settled.');
@@ -1225,6 +1241,7 @@ it('signs the reviewed withdrawal with the Snap wallet, reports what it paid out
   expect(screen.getByText('0.2 dCBTC + 80 cUSDC')).toBeDefined();
   await waitFor(() => {
     expect(client.positions.listPositions).toHaveBeenCalledTimes(positionReads + 1);
+    expect(readReserves()).toEqual(['10.25 dCBTC', '4,100.5 cUSDC']);
   });
   const [requestId, quote] = client.withdrawalRequests.prepareWithdrawal.mock.calls[0] ?? [];
   expect(quote?.input).toEqual({ poolId: bitcoinPool.poolId, lpAmount: '2', toleranceBps: 50 });

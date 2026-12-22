@@ -35,6 +35,7 @@ export function TraderPoolPage({
   unavailable,
   operation,
   onOperationChange,
+  onReloadPools,
   onBack,
 }: {
   client: DexClient;
@@ -43,6 +44,8 @@ export function TraderPoolPage({
   unavailable: boolean;
   operation: string;
   onOperationChange: (operation: string) => void;
+  /** Reads the pools again. */
+  onReloadPools: () => void;
   onBack: () => void;
 }) {
   const { panel, selectTab: selectOperation } = useTabFade(operation, onOperationChange);
@@ -71,10 +74,12 @@ export function TraderPoolPage({
     : !holdings.error && holdings.data?.wallet === wallet
       ? holdings.data.balances
       : 'unavailable';
+  // A settled deposit or withdrawal also changes the reserves, which come from the pools.
   const onFinished = useCallback(() => {
+    onReloadPools();
     positions.reload();
     holdings.reload();
-  }, [positions.reload, holdings.reload]);
+  }, [onReloadPools, positions.reload, holdings.reload]);
   const heading = useRef<HTMLHeadingElement>(null);
   const statusId = useId();
 
