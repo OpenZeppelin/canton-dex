@@ -28,4 +28,6 @@
 
 Tests: `test_swaps_settle_sequentially_at_reference`, `test_swap_output_bounded`, `test_swap_request_validates_terms_binds_allocations`, `test_swap_cancelled_or_recovered`, `test_swap_cancelled_as_pair`, `test_skipped_request_keeps_batch_order`, `test_cancel_refuses_foreign_allocation`, `test_swap_reference_rounds_down`.
 
+How a trader signs the request on each wallet path: [architecture, who signs what](../../architecture.md#3-who-signs-what).
+
 ![Swap flow](images/pool-swap.png)

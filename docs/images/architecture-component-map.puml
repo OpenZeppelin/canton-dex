@@ -1,0 +1,97 @@
+@startuml architecture-component-map
+!include <C4/C4_Container>
+!include openzeppelin.iuml
+
+title Component map: the venue and where custody, compliance and risk systems connect
+HIDE_STEREOTYPE()
+skinparam linetype ortho
+skinparam nodesep 110
+skinparam ranksep 80
+skinparam LegendBackgroundColor $OZ_WHITE
+skinparam LegendBorderColor $OZ_LIGHT_GREY
+skinparam LegendFontSize 12
+
+UpdateElementStyle("container", $bgColor=$OZ_VIOLET, $fontColor=$OZ_WHITE, $borderColor=$OZ_VIOLET)
+UpdateElementStyle("person", $bgColor=$OZ_BLACK, $fontColor=$OZ_WHITE, $borderColor=$OZ_BLACK)
+UpdateElementStyle("external_container", $bgColor=$OZ_GREY_TINT, $fontColor=$OZ_BLACK, $borderColor=$OZ_GREY)
+UpdateElementStyle("external_system", $bgColor=$OZ_ORANGE_TINT, $fontColor=$OZ_BLACK, $borderColor=$OZ_ORANGE)
+UpdateBoundaryStyle($bgColor=$OZ_WHITE, $fontColor=$OZ_BLACK, $borderColor=$OZ_LIGHT_GREY)
+UpdateRelStyle($OZ_BLACK, $OZ_BLACK)
+AddRelTag("adopter", $textColor=$OZ_ORANGE, $lineColor=$OZ_ORANGE, $lineStyle=DashedLine())
+AddRelTag("ledger", $textColor=$OZ_VIOLET, $lineColor=$OZ_VIOLET, $lineStyle=BoldLine())
+
+Person(trader, "Trader / LP", "A customer the adopter has verified")
+
+Boundary(traderOrg, "Trader side") {
+  Container_Ext(wallet, "Wallet or custodian", "CIP-0103 wallet provider, or a key-only MetaMask Snap", "Holds the party's key; signs each request")
+  Container_Ext(traderNode, "Trader participant node", "Canton participant", "The trader's own node, or its wallet provider's")
+}
+
+Boundary(venue, "Venue: canton-dex") {
+  Container(ui, "Venue UI", "React", "Onboarding, pools, quotes, requests; operator and DVV screens")
+  Container(backend, "Venue backend", "Node.js", "Pool access, quotes, request preparation, batch settlement, fund returns, pause")
+  ContainerDb(db, "Venue database", "PostgreSQL", "Applications, requests, settlement attempts, proposals")
+  Container(voNode, "Operator participant node", "Canton participant", "Hosts vo and the parties of key-only wallets")
+  Container(contracts, "DEX contracts", "Daml, canton-dex-ri", "Pool, PoolConfig, PoolState, PoolAccess, VenueDelegation, PoolFactory, receipts")
+}
+
+Boundary(adopter, "Adopter systems, e.g. a financial institution's") {
+  System_Ext(kyc, "Identity and KYC/KYB", "Verifies applicants, or vouches for customers already verified")
+  System_Ext(screening, "Screening and risk limits", "Sanctions, AML, size and exposure limits")
+  System_Ext(monitor, "Monitoring and reporting", "Alerting, incident response, records")
+}
+
+Boundary(authority, "Venue authority") {
+  Container_Ext(dvv, "dvv", "Canton party", "Keys held by the consortium, separately from the operator")
+}
+
+Boundary(network, "Canton Network") {
+  Container_Ext(registries, "Token registries", "CIP-0112 Token Standard V2", "Holdings, allocations, settlement")
+  Container_Ext(sync, "Global Synchronizer", "Sequencer, mediator", "Ordering, confirmation, traffic")
+}
+
+Rel(trader, ui, "Uses", "HTTPS")
+Rel(trader, wallet, "Approves")
+Rel(ui, backend, "REST API")
+Rel(wallet, backend, "Signed request", "key-only wallet")
+Rel(wallet, traderNode, "Submits the request", "CIP-0103")
+Rel_L(backend, db, "")
+Rel(backend, voNode, "Grants, settles, returns funds", "Ledger API")
+Rel(voNode, contracts, "VenueDelegation_*", $tags="ledger")
+Rel(traderNode, contracts, "PoolAccess_Request*", $tags="ledger")
+Rel(dvv, contracts, "Accepts pools, configures, delegates", $tags="ledger")
+Rel(contracts, registries, "Allocate, settle, cancel", $tags="ledger")
+Rel(sync, contracts, "Orders and confirms")
+
+Rel(backend, kyc, "Onboarding\nreview", $tags="adopter")
+Rel(backend, screening, "Dry run before\nsettlement", $tags="adopter")
+Rel(db, monitor, "Records", $tags="adopter")
+
+Lay_R(ui, wallet)
+Lay_L(backend, screening)
+Lay_D(kyc, screening)
+Lay_D(screening, monitor)
+Lay_R(contracts, dvv)
+Lay_D(monitor, dvv)
+Lay_D(contracts, registries)
+
+SHOW_LEGEND(false)
+<style>
+legend {
+  HorizontalAlignment left
+  Padding 10
+  RoundCorner 8
+}
+</style>
+legend right
+  <b>Lines</b>
+  <color:$OZ_VIOLET><b>━━━</b></color>   on-ledger call, checked by the contracts
+  <color:$OZ_BLACK>───</color>   inside the venue or existing infrastructure
+  <color:$OZ_ORANGE><b>- - -</b></color>   where an adopter's system connects
+
+  <b>Boxes</b>
+  <color:$OZ_VIOLET><size:16>■</size></color>   delivered in this repository
+  <color:$OZ_GREY><size:16>■</size></color>   Canton or trader infrastructure
+  <color:$OZ_ORANGE><size:16>■</size></color>   adopter system
+endlegend
+@enduml

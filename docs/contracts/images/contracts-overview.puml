@@ -1,0 +1,47 @@
+@startuml contracts-overview
+!include ../../images/openzeppelin.iuml
+
+title Venue contracts and who acts on them
+
+skinparam card {
+  BackgroundColor $OZ_VIOLET_TINT
+  BorderColor $OZ_VIOLET
+}
+skinparam rectangle {
+  BackgroundColor $OZ_WHITE
+}
+
+actor "dvv" as dvv
+actor "venueOperator" as operator
+actor "trader" as trader
+
+rectangle "canton-dex-ri" as package {
+  card "PoolFactory" as factory
+  card "PoolProposal" as proposal
+  card "VenueDelegation" as delegation
+  card "PoolAccess" as access
+  card "Pool" as pool
+  card "PoolConfig" as config
+  card "PoolState" as state
+  card "SwapReceipt\nLiquidityReceipt" as receipts
+}
+
+rectangle "CIP-0112 token registries" as registries $OZ_GREY_TINT {
+  card "Allocations and holdings" as allocations $OZ_WHITE
+}
+
+operator --> factory : PoolFactory_ProposePool
+factory --> proposal : creates
+dvv --> proposal : PoolProposal_Accept
+proposal --> pool : creates Pool, PoolConfig\nand PoolState; settles the seed
+dvv --> config : PoolConfig_Update
+dvv --> delegation : Revoke, Handover,\nAdoptPools
+operator --> delegation : grant and revoke access,\nsettle, cancel
+delegation --> access : creates, archives
+delegation --> pool : Pool_Settle*,\nPool_CancelRequest
+trader --> access : PoolAccess_Request*
+access --> allocations : locks the trader's\nallocations
+pool --> allocations : settles or cancels\nas executor
+pool --> state : replaces once\nper batch
+pool --> receipts : one per\nsettled request
+@enduml
