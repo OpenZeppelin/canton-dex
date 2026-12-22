@@ -2,10 +2,10 @@ import type { DexClient } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { ArrowLeftRight, Download, Droplets, Layers, Upload, UserCheck, UserRound } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { ErrorBanner, useAction, useAsync } from './app/async';
 import { useTabFade } from './app/tabFade';
 import { NavbarWallet, useWalletConnection, WalletConnectionProvider } from './app/walletConnection';
+import { WorkspaceNav } from './app/WorkspaceNav';
 import { Faucet } from './features/faucet/Faucet';
 import venueMark from './assets/venue-mark.svg';
 import { AccountActivity } from './features/activity/AccountActivity';
@@ -42,8 +42,8 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   const wallet = useWalletConnection();
   const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
   const [page, setPage] = useState(getCurrentPage);
-  // The operator's tabs render here from the workspace, which keeps their state.
-  const [operatorNavSlot, setOperatorNavSlot] = useState<HTMLDivElement | null>(null);
+  // The operator's and the DVV's tabs render here from their workspace, which keeps their state.
+  const [workspaceNavSlot, setWorkspaceNavSlot] = useState<HTMLDivElement | null>(null);
   const { panel: pagePanel, selectTab: selectPage } = useTabFade(page, setPage);
   useEffect(() => {
     const showHashPage = () => {
@@ -93,7 +93,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
               <NavbarWallet />
             </nav>
           )}
-          <div ref={setOperatorNavSlot} className="contents" />
+          <div ref={setWorkspaceNavSlot} className="contents" />
           {state.status === 'authenticated' && state.username && (
             <span className="venue-username" title="Signed-in username">
               @{state.username}
@@ -127,9 +127,11 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
                   </div>
                 )}
                 {profile.data.role === 'OPERATOR' && (
-                  <OperatorWorkspace client={client} identity={identity} navSlot={operatorNavSlot} />
+                  <OperatorWorkspace client={client} identity={identity} navSlot={workspaceNavSlot} />
                 )}
-                {profile.data.role === 'DVV' && <VenuePools key={profile.data.partyId} client={client} role="DVV" />}
+                {profile.data.role === 'DVV' && (
+                  <VenuePools key={profile.data.partyId} client={client} role="DVV" navSlot={workspaceNavSlot} />
+                )}
               </div>
             )}
           </>
@@ -232,27 +234,17 @@ function OperatorWorkspace({
   const onboardingLabel = unseenOnboardings > 0 ? `Onboarding (${String(unseenOnboardings)})` : 'Onboarding';
   return (
     <>
-      {navSlot &&
-        createPortal(
-          <nav aria-label="Operator">
-            {operatorSections.map(({ label, Icon }) => (
-              <Button
-                key={label}
-                type="button"
-                variant="ghost"
-                className="operator-tab"
-                aria-current={section === label ? 'page' : undefined}
-                onClick={() => {
-                  selectSection(label);
-                }}
-              >
-                <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-                {label === 'Onboarding' ? onboardingLabel : label}
-              </Button>
-            ))}
-          </nav>,
-          navSlot,
-        )}
+      <WorkspaceNav
+        slot={navSlot}
+        label="Operator"
+        tabs={operatorSections.map(({ label, Icon }) => ({
+          section: label,
+          Icon,
+          text: label === 'Onboarding' ? onboardingLabel : label,
+        }))}
+        current={section}
+        onSelect={selectSection}
+      />
       <div ref={sectionPanel} className="grid gap-6">
         <div hidden={section !== 'Onboarding'}>
           <OperatorOnboarding
