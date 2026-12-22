@@ -13,9 +13,7 @@ import { isPastSwapDeadline } from './workflow.js';
 
 /** How the leg was read: without a scan once its withdrawal is known, or after a scan that ran or failed. */
 type SwapHistoryCheck =
-  | { outcome: 'withdrawn' }
-  | ({ outcome: 'scanned' } & SwapHistory)
-  | { outcome: 'scan-failed'; cause: unknown };
+  { outcome: 'withdrawn' } | ({ outcome: 'scanned' } & SwapHistory) | { outcome: 'scan-failed'; cause: unknown };
 
 /** The owner's leg, read again after a scan unless its withdrawal is known. Recovery needs no grant or onboarding. */
 async function requireOwnSwapLeg(db: Db, trader: Caller, query: api.SwapRecoveryQuery, fresh = false) {

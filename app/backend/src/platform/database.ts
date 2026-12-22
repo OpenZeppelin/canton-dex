@@ -133,8 +133,7 @@ export type UnsettledRequestResult = Exclude<RequestSettlementResult, { outcome:
 
 /** How an attempt ended: its command committed, or ledger evidence rules out a commit through `ledgerOffset`. */
 export type SettlementAttemptResult =
-  | { outcome: 'committed'; updateId: string; stateCid: string }
-  | { outcome: 'rejected'; ledgerOffset: number };
+  { outcome: 'committed'; updateId: string; stateCid: string } | { outcome: 'rejected'; ledgerOffset: number };
 
 /**
  * An attempt's result with the result of its requests by request ID. A committed attempt has one for every request.

@@ -185,8 +185,7 @@ export async function saveRecordedRequest(
 
 /** One page of requests, or `invalid-cursor` when the cursor names no request the search and scope show. */
 export type RequestPageResult<T> =
-  | { outcome: 'page'; items: T[]; nextCursor: string | null }
-  | { outcome: 'invalid-cursor' };
+  { outcome: 'page'; items: T[]; nextCursor: string | null } | { outcome: 'invalid-cursor' };
 
 /**
  * Reads the requests of the pools, newest first, filtered by a case-insensitive literal search. The table's own

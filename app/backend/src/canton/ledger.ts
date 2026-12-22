@@ -85,9 +85,9 @@ type Operation = Provider.LedgerTypes;
 type HttpMethod = Operation['ledgerApi']['params']['requestMethod'];
 /** Operations of one HTTP method, keyed by their resource path. */
 type Routes<M extends HttpMethod> = {
-  [O in Operation as O['ledgerApi']['params']['requestMethod'] extends M
-    ? O['ledgerApi']['params']['resource']
-    : never]: O;
+  [
+    O in Operation as O['ledgerApi']['params']['requestMethod'] extends M ? O['ledgerApi']['params']['resource'] : never
+  ]: O;
 };
 type RouteArgs<O extends Operation> = Omit<O['ledgerApi']['params'], 'requestMethod' | 'resource'>;
 
@@ -318,7 +318,12 @@ export function createServiceTokens(identity: Omit<ServiceIdentity, 'userId'>): 
   return new AuthTokenProvider({
     method: 'client_credentials',
     configUrl: identity.configUrl.href,
-    credentials: { clientId: identity.clientId, clientSecret: identity.clientSecret, scope: 'openid' },
+    credentials: {
+      clientId: identity.clientId,
+      clientSecret: identity.clientSecret,
+      scope: 'openid',
+      audience: undefined,
+    },
   });
 }
 

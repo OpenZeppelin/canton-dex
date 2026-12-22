@@ -46,9 +46,7 @@ export async function findProposalClosure(tx: Transaction, row: ProposalRow, pro
 
 /** What one pass found: changes it saved, or nothing new up to the offset a later pass can resume from. */
 type ReconciliationOutcome =
-  | { outcome: 'saved' }
-  | { outcome: 'unchanged'; scannedUntil: number }
-  | { outcome: 'waiting' };
+  { outcome: 'saved' } | { outcome: 'unchanged'; scannedUntil: number } | { outcome: 'waiting' };
 
 /** Read only as the provider. A DVV decision is identified by the consumed proposal, even for an external submission. */
 async function reconcileProposal(

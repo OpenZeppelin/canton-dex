@@ -20,8 +20,7 @@ const BASIS_POINTS_BIGINT = BigInt(BASIS_POINTS);
 
 type QuotedAmounts = Omit<DepositQuote, 'input' | 'stateCid' | 'settlementDeadline'>;
 type QuoteResult =
-  | { outcome: 'quoted'; amounts: QuotedAmounts }
-  | { outcome: 'invalid-pool' | 'invalid-amount' | 'invalid-tolerance' };
+  { outcome: 'quoted'; amounts: QuotedAmounts } | { outcome: 'invalid-pool' | 'invalid-amount' | 'invalid-tolerance' };
 
 function divideUp(numerator: bigint, denominator: bigint) {
   return (numerator + denominator - 1n) / denominator;
