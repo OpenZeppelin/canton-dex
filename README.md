@@ -10,6 +10,7 @@ integration points for custody, compliance and risk systems are in
 - The [client](app/client/) is a TypeScript library built as an ES module.
 - The [frontend](app/frontend/) uses React 19, TypeScript and Vite 8.
 - [LocalNet](app/docker/modules/) runs Canton, Splice, PostgreSQL and Keycloak with Docker Compose.
+- The [threat model](docs/threat-model.md) lists the assets, trust boundaries, attack vectors and open security items.
 
 ## Prerequisites
 
