@@ -63,7 +63,7 @@ backend refuses to submit a venue flow if that identity can also act as
 | Signing window for a key-only wallet | 45 s from preparation |
 | Swap settlement deadline | chosen by the trader, from 105 s up to the registries' allocation lifetime less 60 s |
 | Deposit and withdrawal settlement deadline | 10 minutes after the quote |
-| Review window of a pool proposal | 15 minutes |
+| Review window of a pool proposal | 24 hours less 105 s from the operator's review; shorter if the registries' allocation lifetime is shorter |
 | Batch size | at most 20 requests of one kind for one pool |
 
 ## 4. Flows
@@ -123,7 +123,7 @@ the freeze. The listing policy records each instrument's powers.
 | **KYC/KYB to a pool-access credential** | The operator's review of an application (legal name, country, documents) | Approval issues a `PoolAccess` grant per pool, signed by `dvv`; every request and every settlement checks it. The reference deployment reviews by hand, on simulated documents |
 | **Eligibility over time** | Revoking a grant after a re-verification or a sanctions hit | `VenueDelegation_RevokePoolAccess`; a revoked grant blocks new requests, and pending ones are returned with the reason `access` |
 | **Screening before settlement** | The dry run that precedes every settlement attempt | A request that fails is returned with the reason `screening`; the contracts accept that code. A screening service that is unavailable should hold requests back, and the trader withdraws at the deadline |
-| **Listing with two roles** | Pool proposals by the operator, acceptance by `dvv` | Only `dvv` creates a pool; the operator funds the seed; `dvv` reviews the proposal within 15 minutes |
+| **Listing with two roles** | Pool proposals by the operator, acceptance by `dvv` | Only `dvv` creates a pool; the operator funds the seed; `dvv` reviews the proposal within the review window |
 | **Record keeping** | `dvv`'s transaction stream and the venue database | On ledger: grants, settled batches, receipts naming the state each batch consumed, and returns with reason codes. Off ledger: applications, review decisions, settlement attempts and the cause behind each return |
 
 **Data placement.** Identity data and documents stay off ledger, in the
