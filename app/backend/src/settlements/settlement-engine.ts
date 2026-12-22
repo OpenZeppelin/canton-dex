@@ -19,8 +19,7 @@ export interface SettlementAttempt<Request> {
  * Throw on other failures so the engine can check history before retrying the same command ID.
  */
 export type SettlementSubmission<Result> =
-  | { outcome: 'submitted' }
-  | { outcome: 'rejected'; ledgerOffset: number; result: Result };
+  { outcome: 'submitted' } | { outcome: 'rejected'; ledgerOffset: number; result: Result };
 
 /** A failed submission whose rejection lookup failed too. Neither error is evidence, so the engine retries. */
 export const createRejectionLookupError = (submitError: unknown, lookupError: unknown) =>

@@ -5,9 +5,7 @@ import type { Ledger, ReadableParties, Transaction } from './ledger.js';
  * whole range, so a match that was not seen may still exist.
  */
 export type HistoryScan<T> =
-  | { outcome: 'found'; end: number; result: T }
-  | { outcome: 'absent'; end: number }
-  | { outcome: 'incomplete' };
+  { outcome: 'found'; end: number; result: T } | { outcome: 'absent'; end: number } | { outcome: 'incomplete' };
 
 const INCOMPLETE = { outcome: 'incomplete' } as const;
 const HISTORY_PAGE_SIZE = 100;

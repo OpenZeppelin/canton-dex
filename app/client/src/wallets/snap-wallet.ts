@@ -156,8 +156,10 @@ function getSnapProblem({ error, id, version, blocked, enabled }: Record<string,
 }
 
 /** The prepared topology and the party name the operator approved for it. */
-export interface TopologyRegistration
-  extends Pick<PartyTopology, 'partyId' | 'participantId' | 'topologyTransactions' | 'multiHash'> {
+export interface TopologyRegistration extends Pick<
+  PartyTopology,
+  'partyId' | 'participantId' | 'topologyTransactions' | 'multiHash'
+> {
   partyHint: string;
 }
 
