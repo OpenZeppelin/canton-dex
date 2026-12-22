@@ -81,17 +81,22 @@ export function getSwapSettlementView(swap: SwapRequest, pool: PoolSummary | und
   return { label, tone: swapSettlementTones[state], holding, detail: reason ? `${label} (${reason})` : label };
 }
 
-/** The settlement state as a compact badge with a dot, with the full result on hover. */
-export function SettlementBadge({ view: { label, tone, detail } }: { view: RequestSettlementView }) {
+/** A status in a request table as a compact badge with a dot, with `title` on hover. */
+export function StatusBadge({ label, tone, title }: { label: string; tone: BadgeTone; title?: string | undefined }) {
   return (
     <Badge
       tone={tone}
       label={label}
-      title={detail === label ? undefined : detail}
+      title={title}
       icon={<span className="pool-status-dot" />}
       className={`request-table-badge request-table-badge-${tone}`}
     />
   );
+}
+
+/** The settlement state as a compact badge with a dot, with the full result on hover. */
+export function SettlementBadge({ view: { label, tone, detail } }: { view: RequestSettlementView }) {
+  return <StatusBadge label={label} tone={tone} title={detail === label ? undefined : detail} />;
 }
 
 /** The settlement badge of a table row, with where the trader's tokens stand below it. */

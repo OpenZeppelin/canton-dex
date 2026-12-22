@@ -58,6 +58,65 @@ export function DateLines({ time }: { time: string }) {
 }
 
 /**
+ * The control in a table row that opens the row's details, which a click on the row outside its controls also opens:
+ * the title, the status badge and `caption`, then `children`. `inactive` closes the details and keeps them closed, such
+ * as while their tab is hidden.
+ */
+export function RowDetailsDialog({
+  trigger,
+  title,
+  status,
+  caption,
+  inactive = false,
+  titleRef,
+  children,
+}: {
+  /** What the row shows of the control, its accessible name, its full text on hover and its style. */
+  trigger: { content: ReactNode; label: string; hint: string; className: string };
+  title: string;
+  status: ReactNode;
+  /** Follows the status badge, such as the creation time. */
+  caption?: ReactNode;
+  inactive?: boolean;
+  /** Receives the title, which can take the focus. */
+  titleRef?: Ref<HTMLHeadingElement> | undefined;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  if (open && inactive) setOpen(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="link"
+          className={trigger.className}
+          title={trigger.hint}
+          aria-label={trigger.label}
+          data-request-details=""
+        >
+          {trigger.content}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle ref={titleRef} tabIndex={titleRef ? -1 : undefined}>
+            {title}
+          </DialogTitle>
+          <DialogDescription asChild>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {status}
+              {caption && <span>{caption}</span>}
+            </div>
+          </DialogDescription>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
  * The shortened reference of a request, which opens its details: the title, the settlement badge and `caption`, then
  * `children`. `inactive` closes the details and keeps them closed, such as while their tab is hidden.
  */
@@ -84,38 +143,23 @@ export function RequestDetailsDialog({
   titleRef?: Ref<HTMLHeadingElement>;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  if (open && inactive) setOpen(false);
   const shortReference = formatRequestReference(reference);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          type="button"
-          variant="link"
-          className="request-table-reference"
-          title={reference}
-          aria-label={`Details for ${subject} ${shortReference}`}
-          data-request-details=""
-        >
-          {shortReference}
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle ref={titleRef} tabIndex={titleRef ? -1 : undefined}>
-            {name} {shortReference}
-          </DialogTitle>
-          <DialogDescription asChild>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <SettlementBadge view={settlement} />
-              {caption && <span>{caption}</span>}
-            </div>
-          </DialogDescription>
-        </DialogHeader>
-        {children}
-      </DialogContent>
-    </Dialog>
+    <RowDetailsDialog
+      trigger={{
+        content: shortReference,
+        label: `Details for ${subject} ${shortReference}`,
+        hint: reference,
+        className: 'request-table-reference',
+      }}
+      title={`${name} ${shortReference}`}
+      status={<SettlementBadge view={settlement} />}
+      caption={caption}
+      inactive={inactive}
+      titleRef={titleRef}
+    >
+      {children}
+    </RowDetailsDialog>
   );
 }
 

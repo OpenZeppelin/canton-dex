@@ -333,14 +333,23 @@ it('gives the DVV a read-only catalogue and closes the review queue on sign-out'
   client.governance.listPoolProposalReviews.mockResolvedValue([]);
   show();
   await screen.findByRole('heading', { name: bitcoinPool.name });
+  const tabs = within(screen.getByRole('navigation', { name: 'DVV' }));
+  expect(tabs.getAllByRole('button').map((tab) => [tab.textContent, tab.getAttribute('aria-current')])).toEqual([
+    ['Pools', 'page'],
+    ['Pool proposals', null],
+  ]);
+  expect(screen.queryByRole('button', { name: /Connect wallet|View pool|Pause pool|New pool/ })).toBeNull();
+  expect(client.governance.listPoolProposalReviews).not.toHaveBeenCalled();
+  fireEvent.click(tabs.getByRole('button', { name: 'Pool proposals' }));
   await screen.findByText('No pending proposals.');
-  expect(screen.queryByRole('button', { name: /Connect wallet|Pause pool|New pool/ })).toBeNull();
+  expect(screen.queryByRole('heading', { name: bitcoinPool.name })).toBeNull();
   expect(client.admin.listPoolProposals).not.toHaveBeenCalled();
   expect(client.admin.listOnboardings).not.toHaveBeenCalled();
   act(() => {
     emit({ status: 'anonymous' });
   });
-  expect(screen.queryByRole('heading', { name: 'Pending pool proposals' })).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'DVV' })).toBeNull();
+  expect(screen.queryByText('No pending proposals.')).toBeNull();
   expect(screen.getByRole('button', { name: 'Sign in' })).toBeDefined();
 });
 
