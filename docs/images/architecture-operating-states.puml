@@ -1,0 +1,37 @@
+@startuml architecture-operating-states
+!include openzeppelin.iuml
+
+title Risk: the venue's operating states and who moves between them
+
+hide empty description
+
+state "Whole venue: the operator's delegation (on ledger)" as venue {
+  state "Delegated" as delegated : the operator grants access, settles\nand returns funds through VenueDelegation
+  state "Operator revoked" as revoked $OZ_ORANGE_TINT : no delegation: nothing settles\npools, grants and allocations untouched
+
+  [*] --> delegated : dvv creates VenueDelegation
+  delegated --> revoked : dvv: VenueDelegation_Revoke
+  revoked --> delegated : dvv issues a new delegation
+}
+
+state "Each pool: pause (in the backend)" as pool {
+  state "Pool running" as running : quotes, requests and settlement
+  state "Pool paused" as paused : no quote, no new request,\nno settlement, no fund return
+
+  [*] --> running
+  running --> paused : operator pauses
+  paused --> running : operator resumes
+}
+
+venue -[hidden]right-> pool
+
+note bottom of venue
+  In every state a trader can withdraw
+  its locked funds after settlementDeadline.
+end note
+
+note bottom of pool
+  There is no on-ledger pause flag.
+  A batch already submitted settles.
+end note
+@enduml

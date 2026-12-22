@@ -1,0 +1,43 @@
+@startuml architecture-signing
+!include openzeppelin.iuml
+
+title Custody: how a trader's request is signed
+
+actor "Trader" as trader
+box "Trader organization" $OZ_GREY_TINT
+  participant "Approval policy\n(custodian, optional)" as policy $OZ_ORANGE_TINT
+  participant "Wallet or\nsigning service" as wallet
+  participant "Trader's\nparticipant node" as traderNode
+end box
+box "Venue" $OZ_VIOLET_TINT
+  participant "Venue UI\nand client" as client
+  participant "Venue backend" as backend
+  participant "Venue participant node" as venueNode
+end box
+participant "DEX contracts and\nCIP-0112 registries" as ledger
+
+trader -> client : choose amount and tolerance
+client -> backend : quote
+backend --> client : pool figures, deadline
+
+alt Key-only wallet: the venue hosts the trader's party
+  client -> backend : prepare the request
+  backend -> venueNode : prepare PoolAccess_Request* for the trader
+  backend --> client : prepared transaction and its hash
+  client -> client : decode the transaction, check the reviewed\nterms, holdings and deadline, recompute the hash
+  client -> policy : approve (optional)
+  policy -> wallet : release the signature
+  wallet --> backend : signature, within 45 s
+  backend -> venueNode : submit the signed transaction
+  venueNode -> ledger : commit
+else Own node: CIP-0103 wallet
+  client -> traderNode : read the grant and holdings
+  client -> wallet : command with disclosed contracts
+  wallet -> policy : approve (optional)
+  wallet -> traderNode : prepare, sign and submit as the trader
+  traderNode -> ledger : commit
+end
+
+== After the request commits ==
+ledger -> ledger : allocations lock the trader's funds: they stay the trader's, executor dvv, until\nsettlement, an early return or the deadline
+@enduml

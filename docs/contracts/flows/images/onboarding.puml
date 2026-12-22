@@ -18,27 +18,26 @@ if (Approve application?) then (no)
   :View rejection;
   stop
 else (yes)
+  |Venue operator\nUser · operator app|
   :Approve selected pools operated by this operator
   Confirm party name;
 endif
 |Trader\nUser · app + wallet|
 if (Use an existing external party?) then (yes)
   :Connect wallet
-  Share existing party ID
-  and hosting node;
+  Share existing party ID;
   |DEX backend\nApp · off-ledger|
   :Issue an expiring, one-time challenge
   for this DEX account and party;
   |Trader\nUser · app + wallet|
-  :Sign linking challenge
-  with wallet;
+  :Submit the challenge from the wallet
+  as a ledger transaction;
   |DEX backend\nApp · off-ledger|
   :**Validate existing party**
-  • Topology and wallet proof
-    against active keys and signing threshold
+  • The challenge transaction on the ledger
   • No conflicting account or party links
   • Confirming hosts on the DEX synchronizer
-  • Required packages and submission access;
+  • Required packages vetted by its hosts;
   if (Checks pass?) then (no)
     :Reject linking attempt;
     |Trader\nUser · app + wallet|
@@ -62,9 +61,9 @@ else (no)
 endif
 |DEX backend\nApp · off-ledger|
 :Link party to account;
-#palegreen:Exercise **VenueDelegation_GrantPoolAccess** as venueOperator
+:Exercise **VenueDelegation_GrantPoolAccess** as venueOperator
 Create and confirm **PoolAccess** signed by dvv
-for each approved pool;
+for each approved pool; <<#palegreen>>
 :Complete onboarding;
 |Trader\nUser · app + wallet|
 :View **PoolAccess**;

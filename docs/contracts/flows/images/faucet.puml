@@ -31,6 +31,6 @@ rules --> grant : TransferInstruction
 grant -> rules : TransferInstruction_Accept (recipient authority)
 rules --> grant : TokenHolding in the recipient's default account
 grant -> receipt : create (grantId, amounts, holdings)
-backend -> receipt : read the receipt of the grant (as the issuer's reader)
+backend -> receipt : read the receipt of the grant (as the recipient)
 backend --> recipient : {grantId, amounts}
 @enduml

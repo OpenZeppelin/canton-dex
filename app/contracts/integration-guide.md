@@ -3,25 +3,25 @@
 What a submitter needs beyond the [README](README.md): who submits what, what each command
 must disclose, how the operator prepares a batch and a cancel, and where the ledger stops and
 the backend starts. The backend's obligations are the `OFF-n` list in
-`artifacts/03-invariants.md`; the design rationale is in [`docs/dex.md`](../../docs/dex.md).
+`artifacts/03-invariants.md`; the design rationale is in [`docs/dex.md`](../../docs/dex.md), and
+the venue's components and signing paths are in [`docs/architecture.md`](../../docs/architecture.md).
 
 ## Topology
 
-| Party | Hosting | Submits |
+| Party | Keys held by | Submits |
 |---|---|---|
-| `dvv` | several participants, confirmation threshold above one; confirmation permission at most on any node the backend controls | `PoolProposal_Accept`, `PoolProposal_Reject`, `PoolConfig_Update`, the creation of `PoolFactory` and `VenueDelegation`, `VenueDelegation_Revoke`, `VenueDelegation_Handover`, `VenueDelegation_AdoptPools`; each externally signed and consortium approved |
-| `venueOperator` | the operator's participant, which hosts `dvv` with confirmation permission | `PoolFactory_ProposePool`, `PoolProposal_Withdraw` and every `VenueDelegation_*` choice it controls, each as `actAs venueOperator`, `readAs dvv` |
-| trader | own participant, or an external party whose keys stay in its wallet | the three `PoolAccess_Request*` choices and `Allocation_Withdraw` after the deadline |
-| registry admins | the issuers' participants | their own registry operations |
+| `dvv` | the consortium, separately from the operator | `PoolProposal_Accept`, `PoolProposal_Reject`, `PoolConfig_Update`, the creation of `PoolFactory` and `VenueDelegation`, `VenueDelegation_Revoke`, `VenueDelegation_Handover`, `VenueDelegation_AdoptPools`; each externally signed and consortium approved |
+| `venueOperator` | the operator, on its own participant | `PoolFactory_ProposePool` and every `VenueDelegation_*` choice it controls, each as `actAs venueOperator`, `readAs dvv`; `PoolProposal_Withdraw` as the operator alone |
+| trader | the trader: on its own participant, or as an external party whose keys stay in its wallet | the three `PoolAccess_Request*` choices and `Allocation_Withdraw` after the deadline |
+| registry admins | the issuers | their own registry operations |
 
 Every participant that hosts a stakeholder vets the three registries' DARs, the CIP-0112
-interface DARs and `canton-dex-ri`: the DVV's hosts and the operator's node before the venue
+interface DARs and `canton-dex-ri`: the nodes of the DVV and of the operator before the venue
 starts, each trader's node before its first request.
 
-The operator needs the DVV's view: the traders' grants, and after a handover the `Pool`, are
-visible only to `dvv`. Hosting `dvv` on the operator's node, as in the table, gives it.
-Alternatively a separate service reads as `dvv` and passes those contracts to the operator as
-explicit disclosures.
+The operator needs the DVV's view: the traders' grants are visible only to `dvv`, so the
+operator reads as `dvv`, or a separate service reads as `dvv` and passes those contracts to the
+operator as explicit disclosures.
 
 ## Patterns
 
@@ -32,18 +32,17 @@ explicit disclosures.
 
 | Command | Disclose | Read as |
 |---|---|---|
-| `PoolFactory_ProposePool` | the two reserve registries' rules contracts | `dvv`, which fetches the seed allocations as their executor |
-| `PoolProposal_Accept` | the reserve registries' rules contracts | the reserve registrars, for the registries' factories |
+| `PoolFactory_ProposePool` | nothing | `dvv`, which fetches the seed allocations as their executor |
+| `PoolProposal_Accept` | the reserve registries' rules contracts, unless `dvv` reads them itself | nothing; the test suite reads as the registrars instead of disclosing |
 | `PoolProposal_Reject` | nothing | nothing; the rejection reads no other contract |
-| `PoolAccess_Request*` | the three registries' rules, `Pool`, `PoolConfig` | the trader alone |
-| `VenueDelegation_Settle*` | the three registries' rules, `Pool`, `PoolConfig`, the two reserve holdings of the cited `PoolState` and any locked holdings the DVV cannot read | `dvv`, for the traders' allocations |
-| `VenueDelegation_CancelRequest` | the three registries' rules, `Pool`, `PoolConfig` and any locked holdings the DVV cannot read | `dvv` |
+| `PoolAccess_Request*` | the rules of the registries the request touches, `Pool`, `PoolConfig` | the trader alone |
+| `VenueDelegation_Settle*` | the rules of the registries the batch touches, `Pool`, `PoolConfig`, the two reserve holdings of the cited `PoolState` and any locked holdings `dvv` cannot read | `dvv`, for the traders' allocations |
+| `VenueDelegation_CancelRequest` | `Pool` and any locked holdings `dvv` cannot read | `dvv` |
 | `VenueDelegation_GrantPoolAccess`, `_RevokePoolAccess` | nothing further; the operator observes the configuration | `dvv` |
 
 Disclose current contracts only: a command that discloses a reserve holding a previous batch
 consumed is rejected by the ledger. Serve traders the current `PoolConfig` and `PoolState` from
-the ledger and never a cached, replaced one. After a handover the new operator receives `Pool`
-as a disclosed contract and observes the new configurations and states directly.
+the ledger and never a cached, replaced one.
 
 If a pool uses a factory from an external registry, copy the DAR whose main package defines that
 factory to `app/contracts/dars/registries/`. Create the directory if needed. Run
@@ -64,9 +63,8 @@ Update the pair when the registry replaces the factory.
   trader and the terms; those cids are the only ones a cancel may cite.
 - The minimums ride on the receipt allocations as canonical decimal text under `minOutKey`,
   `minLpOutKey`, `minBaseOutKey` and `minQuoteOutKey`; wallets render these keys before the
-  trader signs. Other keys, such as the quote hash under
-  `dex.reference.openzeppelin.com/quote-hash`, ride through untouched: settlement compares the
-  keys it requires and ignores the rest.
+  trader signs. Other keys ride through untouched: settlement compares the keys it requires and
+  ignores the rest.
 - Each request choice takes one holding per asset; consolidation is the wallet's.
 - Deadlines are minutes. The request choice fails at or past the deadline; settlement skips the
   request as `Expired` at or past it. Keep the margin above the ledger-time tolerance plus the
@@ -74,19 +72,20 @@ Update the pair when the registry replaces the factory.
 
 ### Settling a batch
 
-- Each pool keeps one queue per kind in ledger order; a batch is a prefix of at most
+- Each pool keeps one queue per kind in arrival order; a batch is a prefix of at most
   `maxSettlementBatchSize` requests with no allocation twice.
 - Cite the latest `PoolConfig` and `PoolState` and disclose that state's two holdings. Keep one
   settlement in flight per pool; the next batch cites the `stateCid` of the previous result.
 - The pool computes a swap's `amountOut` as
   `calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut amountIn`,
-  folded in batch order over the reserves each settled swap leaves; a swap batch item carries
-  no output. The pool skips an output below `minOut` as `BelowMinOut` and zero as
-  `OutputNotPositive`. An input that takes its reserve above the largest `Decimal` aborts the
-  batch, so leave that swap out.
+  folded in batch order over the reserves each settled swap leaves; a batch item carries no
+  output. The pool skips an output below `minOut` as `BelowMinOut` and zero as
+  `OutputNotPositive`.
 - Simulate the batch first. An archived grant, allocation or holding aborts the whole batch at
-  fetch; a pool-level check (backing, configuration and state match, batch shape) fails it too.
-  Everything else about one request skips that request only.
+  fetch; a pool-level check (backing, configuration and state match, batch shape) fails it too,
+  and so does an amount that leaves the `Decimal` range: leave such a request out; the backend
+  returns a swap whose input would take its reserve out of range as `limit`. Any other check on
+  one request skips that request only.
 - The result is a `BatchResult`: the successor `stateCid` (the cited cid when every request was
   skipped) and one `RequestOutcome` per request, in the input order: `Settled` with the receipt
   cid and the outcome, or `Skipped` with the reason.
@@ -125,22 +124,9 @@ it, because they bind the pool and not a factory. Serve the new configuration ci
 
 ### Replacing the operator
 
-1. Pause intake in the backend and keep every pending request.
-2. `dvv` exercises `VenueDelegation_Handover` with the new operator, the current factory and the
-   current configuration and state cid of every pool, taken from the DVV's own projection. The
-   result lists the successor delegation, factory, and configuration and state per pool.
-3. Re-key the backend to the new operator, serve the successor cids, pass on the existing grant
-   cids and resume the queues in their original order; grants keep their cids and pending
-   requests settle under the new operator. The new operator needs the same view of the DVV's
-   contracts as the old one (see Topology), and the old one stops receiving it: unless its
-   organization stays in the consortium, `dvv`'s owners remove its node from `dvv`'s hosting, or
-   its disclosures stop. The handover choice changes neither. Check that `dvv`'s confirmation
-   threshold still matches the consortium.
-4. A pool missing from the list fails settlement with `eConfigurationAuthorityMismatch`; `dvv`
-   repairs it with `VenueDelegation_AdoptPools`.
-
-`VenueDelegation_Revoke` removes the operator without a successor: nothing settles until `dvv`
-creates a new delegation, and a proposal pending at a handover can only be rejected.
+The contracts let `dvv` revoke the operator's delegation (`VenueDelegation_Revoke`) and move the
+venue to another operator (`VenueDelegation_Handover`, `VenueDelegation_AdoptPools`). The backend
+does not support replacing the operator yet.
 
 ### Drained pool
 
@@ -149,26 +135,10 @@ pool stays priceable and deposits keep settling proportionally.
 
 ## Token Standard
 
-The package consumes the CIP-0112 V2 allocation, allocation instruction, holding and metadata
-interfaces and implements none. The listing policy checks each registry for the behaviour the
-contracts rely on: committed iterated allocations with `nextIterationFunding`, allocation and
+The package consumes the CIP-0112 V2 allocation, allocation instruction and holding interfaces
+and the V1 metadata interface, and implements none. The listing policy checks each registry for
+the behaviour the contracts rely on: committed iterated allocations with `nextIterationFunding`, allocation and
 settlement in one transaction, budget refund in that transaction, one merged holding per
 settlement, executor cancel returning funds to the authorizer, allocations signed by the admin,
 and a settlement factory that pins its own allocation template. The LP registry is the DVV's;
 its transfer policy is the adopter's.
-
-## Common mistakes
-
-| Mistake | What happens | Fix |
-|---|---|---|
-| Citing the state cid of a previous batch | `ContractNotFound`; the batch is rejected | Cite the `stateCid` of the last result (`test_stale_or_foreign_state_rejected`) |
-| Reusing a cid after a fully skipped batch | nothing: the state was not replaced | Read `stateCid` from every result (`test_fully_skipped_batch_keeps_state`) |
-| Disclosing the holdings of a replaced state | the ledger rejects the command | Disclose the cited state's holdings |
-| Including a request whose grant was revoked | the whole batch aborts at fetch | Pre-flight; cancel it as `access` (`test_revoked_grant_blocks_settlement`) |
-| Settling at the deadline instant | skipped `Expired` | Keep the margin above the ledger-time tolerance (`test_expired_requests_skip_and_recover`) |
-| Cancelling a swap with one leg | `eInvalidSwapAllocations` | Cite the input and the receipt (`test_swap_cancelled_as_pair`) |
-| Citing a cid a request choice did not return | `eAllocationAdminNotSignatory` or `eAllocationSettlementMismatch` | Cite the stored request result (`test_cancel_refuses_foreign_allocation`) |
-| Naming a factory of another admin in a proposal or update | `eAllocationFactoryAdminMismatch` | Use the instrument admin's factories (`test_configuration_update_replaces_and_revalidates`) |
-| Omitting a pool from a handover | its settlements fail `eConfigurationAuthorityMismatch` | `VenueDelegation_AdoptPools` (`test_adopt_recovers_pool_omitted_from_handover`) |
-| Proposing a second pool with an existing `poolId` | the ledger accepts it; both share the LP instrument and account | Enforce uniqueness in the backend and the DVV's tooling (`test_duplicate_pool_id_not_prevented_on_ledger`) |
-| Submitting a settlement as `dvv` or without the delegation | authorization failure | `actAs venueOperator`, `readAs dvv`, through `VenueDelegation` (`test_settle_requires_delegation`) |

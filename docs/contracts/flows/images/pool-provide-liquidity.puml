@@ -39,17 +39,17 @@ else (no: settle)
         :Take the proportional base and quote (rounded up)
         Refund the rest of the budgets
         Mint the shares (rounded down) to the trader;
-        #palegreen:Create **LiquidityReceipt** citing the consumed state;
+        :Create **LiquidityReceipt** citing the consumed state; <<#palegreen>>
       else (no)
         :Skip the request with its **SkipReason**
         Allocations untouched;
       endif
     endwhile (no)
-    #palegreen:Replace **PoolState** once
-    (left in place if every request was skipped);
+    :Replace **PoolState** once
+    (left in place if every request was skipped); <<#palegreen>>
   }
   |DEX backend\nApp · off-ledger|
-  :Requeue transient skips, cancel the rest
+  :Retry a skipped request or return its funds
   through **VenueDelegation_CancelRequest**;
   stop
 endif

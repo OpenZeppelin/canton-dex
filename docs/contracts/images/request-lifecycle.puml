@@ -1,0 +1,23 @@
+@startuml request-lifecycle
+!include ../../images/openzeppelin.iuml
+
+title Life of a swap, deposit or withdrawal request
+
+skinparam rectangle {
+  BackgroundColor $OZ_WHITE
+  BorderColor $OZ_VIOLET
+}
+
+actor "trader" as trader
+
+rectangle "**Pending**\n----\nallocations locked at the registries\nbound to the pool and the signed terms" as pending
+rectangle "**Settled**\n----\nassets moved, PoolState replaced\nreceipt created for the trader" as settled
+rectangle "**Cancelled**\n----\nallocations cancelled as executor\nreason code recorded" as cancelled
+rectangle "**Withdrawn**\n----\nallocations withdrawn at the registries\nno grant or venue contract needed" as withdrawn
+
+trader --> pending : PoolAccess_Request*
+pending --> settled : operator\nVenueDelegation_Settle*
+pending --> pending : skipped by a batch:\none of its own checks failed
+pending --> cancelled : operator\nVenueDelegation_CancelRequest
+pending --> withdrawn : trader, after the deadline\nAllocation_Withdraw
+@enduml

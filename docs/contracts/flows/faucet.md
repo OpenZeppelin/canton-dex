@@ -53,7 +53,7 @@ The operator reconciles from receipts alone, which is why the backend keeps no c
 
 | Id | Statement | Test |
 | --- | --- | --- |
-| F-1 | Only the issuer configures a faucet; it names a different operator and well-formed instruments (precision 0 to 10, positive default at most the maximum, both at the precision, no duplicate). Grants exist only through a faucet. | `test_faucet_requires_valid_configuration` |
+| F-1 | Only the issuer configures a faucet; it names a different operator and well-formed instruments (precision 0 to 10, positive default at most the maximum, both at the precision, no duplicate). The operator issues grants only through a faucet. | `test_faucet_requires_valid_configuration` |
 | F-2 | Only the operator issues grants, and only within the issuer's approval: approved instruments, positive amounts at most the maximum, at the precision, no duplicates, a grant id. One bad amount rejects the whole request. | `test_issue_rejects_invalid_requests`, `test_operator_issues_defaults_and_requested_amounts` |
 | F-3 | Only the named recipient claims; the operator, the issuer and strangers cannot, and reading as the recipient confers nothing. | `test_recipient_claims_exact_grant_once` |
 | F-4 | A claim mints exactly the granted amounts, once, as unlocked holdings of the issuer's instruments in the recipient's default account; the grant is consumed and cannot be replayed; nothing pending remains at the registry. | `test_recipient_claims_exact_grant_once`, `test_operator_issues_defaults_and_requested_amounts` |
