@@ -38,7 +38,7 @@ async function loadSwapFactory(dvv: string, factoryCid: string, disclose: boolea
 
 /** Read each registry once, even when both tokens use the same allocation factory. */
 async function loadSwapFactories(pool: RequestPool, disclose: boolean) {
-  const factoryCids = new Set(getFactoryCids(pool.config, ['base', 'quote'], ['allocationFactory']));
+  const factoryCids = new Set(getFactoryCids(pool.config.value, ['base', 'quote'], ['allocationFactory']));
   const factories = await Promise.all([...factoryCids].map((id) => loadSwapFactory(pool.dvv, id, disclose)));
   const maxDeadlineMs = Math.min(...factories.map(({ ttlMs }) => ttlMs)) - ledgerTimeToleranceMs;
   if (maxDeadlineMs < minDeadlineMs) throw new HttpError(409, 'The allocation factories leave no time to settle');

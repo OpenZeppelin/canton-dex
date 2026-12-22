@@ -16,6 +16,7 @@ import {
   unitsToDecimal,
 } from '@canton-dex/shared';
 import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import { ArrowUpDown } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
@@ -27,7 +28,10 @@ import {
   formatFee,
   formatReserve,
   formatShortId,
-  formatTolerance,
+  formatBasisPoints,
+  getBalance,
+  getBalanceError,
+  type PoolBalances,
   swapReservesConflictMessage,
   swapSnapshotLoadErrorMessage,
   deadlineRangeUnavailableMessage,
@@ -72,8 +76,8 @@ interface DeadlineRange {
 }
 
 function getSwapTokens(pool: PoolSummary, direction: SwapDirection) {
-  const base = { symbol: pool.baseSymbol, decimals: pool.baseDecimals };
-  const quote = { symbol: pool.quoteSymbol, decimals: pool.quoteDecimals };
+  const base = { symbol: pool.baseSymbol, decimals: pool.baseDecimals, admin: pool.baseAdmin };
+  const quote = { symbol: pool.quoteSymbol, decimals: pool.quoteDecimals, admin: pool.quoteAdmin };
   return direction === 'BaseToQuote' ? { tokenIn: base, tokenOut: quote } : { tokenIn: quote, tokenOut: base };
 }
 
@@ -152,11 +156,15 @@ const activityLink = (
 /** For a quote, the browser sends only the pool ID to the venue and prices the swap locally from the response. */
 export function SwapTicket({
   client,
+  balances,
+  onFinished,
   pool,
   canSwap,
   statusId,
 }: {
   client: DexClient;
+  balances: PoolBalances;
+  onFinished: () => void;
   pool: PoolSummary;
   canSwap: boolean;
   statusId: string;
@@ -180,6 +188,9 @@ export function SwapTicket({
   const reviewRef = useRef<SwapReview>(undefined);
   const swapRequest = useSwapRequest(client, poolId);
   const request = swapRequest.status;
+  useEffect(() => {
+    if (request?.outcome === 'confirmed') onFinished();
+  }, [request?.outcome, onFinished]);
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
 
@@ -257,12 +268,15 @@ export function SwapTicket({
   const deadlineMs = parseDeadlineMs(deadlineText.trim());
   const deadlineValid = isInDeadlineRange(deadlineMs, range);
   const deadlineInvalid = live !== undefined && !deadlineValid;
-  const canReview = canSwap && estimate?.outcome === 'quoted' && deadlineValid;
+  const balanceError =
+    isWellFormed && getBalanceError(getBalance(balances, tokenIn.admin, tokenIn.symbol), amount, tokenIn.symbol);
+  const covered = balances !== 'unavailable' && !balanceError;
+  const canReview = covered && canSwap && estimate?.outcome === 'quoted' && deadlineValid;
   const amountError = amountInvalid
     ? `Enter a positive amount with at most ${String(tokenIn.decimals)} decimal places.`
     : estimate?.outcome === 'invalid-amount'
       ? getSwapQuoteError(estimate.outcome, tokenOut.symbol)
-      : undefined;
+      : balanceError || undefined;
 
   const reviewAction = useAction(
     async (terms: SwapQuoteInput, termsDeadlineMs: bigint, estimated: ReportedSnapshot) => {
@@ -376,7 +390,7 @@ export function SwapTicket({
             ['You receive about', `${amounts.amountOut} ${tokens.tokenOut.symbol}`],
             ['At least', `${amounts.minOut} ${tokens.tokenOut.symbol}`],
             ['Fee', formatFee(amounts.feeAmount, tokens.tokenIn.symbol, snapshot.feeBps)],
-            ['Tolerance', formatTolerance(reviewed.toleranceBps)],
+            ['Slippage tolerance', formatBasisPoints(reviewed.toleranceBps)],
             ['Authorize by', <LocalTime key="authorize-by" time={authorizeByMs} />],
             ['Settlement deadline', <LocalTime key="deadline" time={settlementDeadlineMs} />],
             [
@@ -424,6 +438,7 @@ export function SwapTicket({
           type="button"
           loading={swapRequest.pending}
           disabled={
+            !covered ||
             status !== 'current' ||
             !swapRequest.canAuthorize ||
             (swapRequest.wallet === 'snap' && keyIndex === undefined)
@@ -470,55 +485,75 @@ export function SwapTicket({
           if (canReview && deadlineMs !== undefined && live) void reviewAction.perform(input, deadlineMs, live);
         }}
       >
-        <div className="liquidity-amount-panel">
-          <Label htmlFor={amountId}>You pay {tokenIn.symbol}</Label>
-          <Input
-            id={amountId}
-            value={amountIn}
-            inputMode="decimal"
-            placeholder="0.00"
-            className="liquidity-amount-input"
-            disabled={reviewAction.pending}
-            aria-invalid={amountError !== undefined}
-            aria-describedby={amountError === undefined ? undefined : `${amountId}-error`}
-            onChange={(event) => {
-              editSwap(() => {
-                setAmountIn(event.target.value);
-              });
-            }}
-          />
-          {amountError && (
-            <p className="text-xs text-destructive" id={`${amountId}-error`}>
-              {amountError}
-            </p>
-          )}
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="justify-self-center gap-2"
-          disabled={reviewAction.pending}
-          onClick={() => {
-            editSwap(() => {
-              setDirection(direction === 'BaseToQuote' ? 'QuoteToBase' : 'BaseToQuote');
-            });
-          }}
-        >
-          <span aria-hidden="true">⇅</span> Switch direction
-        </Button>
-        <div className="liquidity-amount-panel">
-          <Label htmlFor={outputId}>You receive {tokenOut.symbol}</Label>
-          <Input
-            id={outputId}
-            value={quoted?.amountOut ?? ''}
-            placeholder="0.00"
-            className="liquidity-amount-input"
-            readOnly
-          />
-          <span className="pool-caption">
-            This amount is an estimate. If the swap settles, you receive at least the minimum shown below.
-          </span>
+        <div className="swap-amount-fields">
+          <div className="liquidity-amount-panel swap-amount-panel">
+            <Label id={`${amountId}-label`} htmlFor={amountId}>
+              You pay
+            </Label>
+            <div className="swap-amount-row">
+              <Input
+                id={amountId}
+                value={amountIn}
+                inputMode="decimal"
+                placeholder="0.00"
+                className="liquidity-amount-input"
+                disabled={reviewAction.pending}
+                aria-labelledby={`${amountId}-label ${amountId}-symbol`}
+                aria-invalid={amountError !== undefined}
+                aria-describedby={amountError === undefined ? undefined : `${amountId}-error`}
+                onChange={(event) => {
+                  editSwap(() => {
+                    setAmountIn(event.target.value);
+                  });
+                }}
+              />
+              <span id={`${amountId}-symbol`} className="swap-amount-symbol">
+                {tokenIn.symbol}
+              </span>
+            </div>
+            {amountError && (
+              <p className="text-xs text-destructive" id={`${amountId}-error`}>
+                {amountError}
+              </p>
+            )}
+          </div>
+          <div className="swap-direction">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="swap-direction-button"
+              aria-label="Switch direction"
+              title="Switch direction"
+              disabled={reviewAction.pending}
+              onClick={() => {
+                editSwap(() => {
+                  setDirection(direction === 'BaseToQuote' ? 'QuoteToBase' : 'BaseToQuote');
+                });
+              }}
+            >
+              <ArrowUpDown aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="liquidity-amount-panel swap-amount-panel">
+            <Label id={`${outputId}-label`} htmlFor={outputId}>
+              You receive
+            </Label>
+            <div className="swap-amount-row">
+              <Input
+                id={outputId}
+                value={quoted?.amountOut ?? ''}
+                placeholder="0.00"
+                className="liquidity-amount-input"
+                readOnly
+                aria-labelledby={`${outputId}-label ${outputId}-symbol`}
+                aria-describedby={quoted && live ? `${outputId}-note` : undefined}
+              />
+              <span id={`${outputId}-symbol`} className="swap-amount-symbol">
+                {tokenOut.symbol}
+              </span>
+            </div>
+          </div>
         </div>
         {canSwap && !live && !readError && (
           <p role="status" className="pool-caption">
@@ -528,36 +563,58 @@ export function SwapTicket({
         {estimate && estimate.outcome !== 'quoted' && estimate.outcome !== 'invalid-amount' && (
           <p className="text-xs text-destructive">{getSwapQuoteError(estimate.outcome, tokenOut.symbol)}</p>
         )}
-        <TolerancePicker
-          toleranceBps={toleranceBps}
-          disabled={reviewAction.pending}
-          onChange={(preset) => {
-            editSwap(() => {
-              setToleranceBps(preset);
-            });
-          }}
-        />
-        <div className="grid gap-2">
-          <Label htmlFor={deadlineId}>Settlement deadline (seconds)</Label>
-          <Input
-            id={deadlineId}
-            value={deadlineText}
-            inputMode="decimal"
+        <div className="swap-options">
+          <TolerancePicker
+            className="swap-option-row"
+            toleranceBps={toleranceBps}
             disabled={reviewAction.pending}
-            aria-invalid={deadlineInvalid}
-            aria-describedby={`${deadlineId}-hint`}
-            onChange={(event) => {
+            onChange={(preset) => {
               editSwap(() => {
-                setDeadlineSeconds(event.target.value);
+                setToleranceBps(preset);
               });
             }}
           />
-          <p id={`${deadlineId}-hint`} className={deadlineInvalid ? 'text-xs text-destructive' : 'pool-caption'}>
-            {getDeadlineStatus()}
-          </p>
+          <div className="swap-deadline">
+            <div className="swap-option-row">
+              <Label htmlFor={deadlineId}>
+                Settlement deadline <span className="sr-only">(seconds)</span>
+              </Label>
+              <div className="swap-deadline-field">
+                <Input
+                  id={deadlineId}
+                  value={deadlineText}
+                  inputMode="decimal"
+                  className="swap-deadline-input"
+                  disabled={reviewAction.pending}
+                  aria-invalid={deadlineInvalid}
+                  aria-describedby={`${deadlineId}-hint`}
+                  onChange={(event) => {
+                    editSwap(() => {
+                      setDeadlineSeconds(event.target.value);
+                    });
+                  }}
+                />
+                <span aria-hidden="true" className="swap-deadline-unit">
+                  s
+                </span>
+              </div>
+            </div>
+            <p id={`${deadlineId}-hint`} className={deadlineInvalid ? 'text-xs text-destructive' : 'pool-caption'}>
+              {getDeadlineStatus()}
+            </p>
+          </div>
+          {live && (
+            <dl className="swap-option-row">
+              <dt>Swap fee</dt>
+              <dd>{formatBasisPoints(live.snapshot.feeBps, { padFraction: true })}</dd>
+            </dl>
+          )}
         </div>
         {quoted && live && (
-          <>
+          <div className="grid gap-3">
+            <p id={`${outputId}-note`} className="pool-caption">
+              This amount is an estimate. If the swap settles, you receive at least the minimum shown below.
+            </p>
             <DefinitionList
               label="Estimate"
               valueClassName="tabular-nums"
@@ -570,10 +627,11 @@ export function SwapTicket({
               Your browser calculated this estimate from the venue’s pool data, reported at{' '}
               <LocalTime time={live.snapshot.reportedAtMs} />.
             </p>
-          </>
+          </div>
         )}
         <LoadingButton
           type="submit"
+          className="swap-review-button"
           loading={reviewAction.pending}
           disabled={!canReview}
           aria-describedby={canSwap ? undefined : statusId}
@@ -585,10 +643,15 @@ export function SwapTicket({
   }
   return (
     <>
-      <h2 id={headingId} ref={heading} tabIndex={-1}>
+      <h2 id={headingId} ref={heading} tabIndex={-1} className={mode === 'edit' ? 'sr-only' : undefined}>
         {title}
       </h2>
       {panel}
+      {review && !request && balanceError && (
+        <p role="alert" className="text-xs text-destructive">
+          {balanceError}
+        </p>
+      )}
       <ErrorBanner error={readError} title={swapSnapshotLoadErrorMessage} size="compact" onRetry={reload} />
       <ErrorBanner error={reviewAction.error} title="Could not review the swap" size="compact" />
       <ErrorBanner error={swapRequest.error} title="Swap request failed" size="compact" />

@@ -1,7 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import * as canton from '../../../src/canton/ledger.js';
 import type { Transaction } from '../../../src/canton/ledger.js';
+import * as pools from '../../../src/venue/pools.js';
 import { operatorLedger } from '../../../src/venue/pools.js';
-import { getSeedAllocations, prepareSeed, verifySeedAllocations } from '../../../src/venue/seed.js';
+import {
+  getSeedAllocations,
+  listSeedAvailability,
+  prepareSeed,
+  verifySeedAllocations,
+} from '../../../src/venue/seed.js';
 import { createDepositHolding } from '../../deposit-fixture.js';
 
 const operator = 'operator';
@@ -139,4 +146,33 @@ it.each([
 
 it('rejects a repeated allocation CID', async () => {
   await expect(verifySeedAllocations('pool', terms, { ...cids, quoteAllocation: 'base' })).rejects.toThrow(/distinct/);
+});
+
+it('reads the record time once for every seed, and only after a deadline passed', async () => {
+  vi.spyOn(pools, 'loadSynchronizerId').mockResolvedValue('synchronizer');
+  const recordTimeMs = Date.parse('2000-01-01T00:02:00Z');
+  const findRecordTime = vi.spyOn(canton, 'findRecordTime').mockResolvedValue(BigInt(recordTimeMs) * 1_000_000n);
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2000-01-01T00:05:00Z'));
+  const deadlines = ['2000-01-01T00:00:00.000Z', '2000-01-01T00:01:30.000Z', '2000-01-01T01:00:00.000Z'];
+  const availability = await listSeedAvailability(deadlines);
+  expect(availability.map(({ canRecover }) => canRecover)).toEqual([true, false, false]);
+  expect(findRecordTime).toHaveBeenCalledOnce();
+  findRecordTime.mockClear();
+  await listSeedAvailability(deadlines.slice(2));
+  expect(findRecordTime).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['the synchronizer lookup', 'loadSynchronizerId'],
+  ['the record time', 'findRecordTime'],
+] as const)('reports no seed recoverable when %s fails', async (_label, failing) => {
+  vi.spyOn(pools, 'loadSynchronizerId').mockResolvedValue('synchronizer');
+  vi.spyOn(canton, 'findRecordTime').mockResolvedValue(10n ** 30n);
+  const failure = new Error('Expected exactly one venue synchronizer');
+  if (failing === 'loadSynchronizerId') vi.mocked(pools.loadSynchronizerId).mockRejectedValue(failure);
+  else vi.mocked(canton.findRecordTime).mockRejectedValue(failure);
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2000-01-01T00:05:00Z'));
+  expect(await listSeedAvailability(['2000-01-01T00:00:00.000Z'])).toEqual([
+    { recoverAfterMs: Date.parse('2000-01-01T00:01:00Z'), canRecover: false },
+  ]);
 });

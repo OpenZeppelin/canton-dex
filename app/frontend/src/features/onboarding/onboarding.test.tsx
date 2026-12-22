@@ -378,7 +378,7 @@ it('keeps a verified party on screen and retries a failed application read', asy
   await screen.findByText('Could not refresh application');
   expect(screen.getByRole('heading', { name: 'Party verified' })).toBeDefined();
   await clickButton('Try again');
-  await screen.findByRole('heading', { name: 'Trader home' });
+  await screen.findByRole('heading', { name: 'Balances' });
   expect(wizard.link).not.toHaveBeenCalled();
 });
 
@@ -459,7 +459,7 @@ it('registers the approved party and resumes confirmation without another wallet
   expect(submitParty).toHaveBeenCalledTimes(2);
   expect(retryIssuance).not.toHaveBeenCalled();
   await clickButton('Retry pool access');
-  await screen.findByRole('heading', { name: 'Trader home' });
+  await screen.findByRole('heading', { name: 'Balances' });
   expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
   expect(submitParty).toHaveBeenCalledTimes(2);
   expect(retryIssuance).toHaveBeenCalledExactlyOnceWith(approved.id);

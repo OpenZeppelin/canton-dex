@@ -3,7 +3,7 @@ import { approveCip103Swap, isUserRejection } from '@canton-dex/client/wallets';
 import { useEffect, useRef, useState } from 'react';
 import { useAction } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
-import { requireSnapParty, useWalletAttempt } from '../../app/walletAttempt';
+import { requireSnapParty, useWalletAttempt, useWalletRejection } from '../../app/walletAttempt';
 import { isRejectedSignature, verifySnapFingerprint } from './helpers';
 
 /** How long a pending swap waits before its first check again, doubling after each check up to the longest wait. */
@@ -116,6 +116,7 @@ export function useSwapRequest(client: DexClient, poolId: string) {
   }
 
   const pendingReference = status?.outcome === 'pending' ? status.reference : undefined;
+
   const action = useAction(async (signing?: ReviewSigning) => {
     setLateFailure(undefined);
     if (pendingReference) return reconcileRequest(pendingReference);
@@ -197,6 +198,12 @@ export function useSwapRequest(client: DexClient, poolId: string) {
         throw cause;
       }
     });
+  });
+
+  useWalletRejection(pendingReference?.requestId, (id) => {
+    if (!isPendingSaved(id)) return;
+    discardRequest(id);
+    action.clearError();
   });
 
   // A pending swap is checked again while the tab shows and no authorization or check of the trader runs, since each

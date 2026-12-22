@@ -78,21 +78,22 @@ Update the pair when the registry replaces the factory.
   `maxSettlementBatchSize` requests with no allocation twice.
 - Cite the latest `PoolConfig` and `PoolState` and disclose that state's two holdings. Keep one
   settlement in flight per pool; the next batch cites the `stateCid` of the previous result.
-- A swap's `amountOut` is
+- The pool computes a swap's `amountOut` as
   `calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut amountIn`,
-  folded in batch order over the reserves each settled swap leaves. The pool skips anything
-  above it as `OutputOffCurve`, anything off the output token's grid as `OutputOffCurve`,
-  anything below `minOut` as `BelowMinOut` and zero as `OutputNotPositive`.
+  folded in batch order over the reserves each settled swap leaves; a swap batch item carries
+  no output. The pool skips an output below `minOut` as `BelowMinOut` and zero as
+  `OutputNotPositive`. An input that takes its reserve above the largest `Decimal` aborts the
+  batch, so leave that swap out.
 - Simulate the batch first. An archived grant, allocation or holding aborts the whole batch at
   fetch; a pool-level check (backing, configuration and state match, batch shape) fails it too.
-  Everything about one request skips that request only.
+  Everything else about one request skips that request only.
 - The result is a `BatchResult`: the successor `stateCid` (the cited cid when every request was
   skipped) and one `RequestOutcome` per request, in the input order: `Settled` with the receipt
   cid and the outcome, or `Skipped` with the reason.
 
 | `SkipReason` | Cause | Backend action |
 |---|---|---|
-| `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputOffCurve`, `OutputNotPositive` | a signed limit or the curve bound on the current state | cancel a deposit or withdrawal as `limit`; requeue a swap, and cancel it as `limit` after the retry cap |
+| `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputNotPositive` | a signed limit, or a swap output of zero, on the current state | cancel a deposit or withdrawal as `limit`; requeue a swap, and cancel it as `limit` after the retry cap |
 | `ExceedsSupply` | a withdrawal above the circulating supply | cancel as `limit` |
 | `Expired` | deadline reached | cancel as `deadline` |
 | `AccessMismatch` | the grant names another trader, pool or DVV | cancel as `access` |
@@ -164,7 +165,6 @@ its transfer policy is the adopter's.
 | Reusing a cid after a fully skipped batch | nothing: the state was not replaced | Read `stateCid` from every result (`test_fully_skipped_batch_keeps_state`) |
 | Disclosing the holdings of a replaced state | the ledger rejects the command | Disclose the cited state's holdings |
 | Including a request whose grant was revoked | the whole batch aborts at fetch | Pre-flight; cancel it as `access` (`test_revoked_grant_blocks_settlement`) |
-| Attaching an output rounded to nearest | skipped `OutputOffCurve` on about half the swaps | Floor with `calculateSwapOutput` (`test_swap_output_bounded`) |
 | Settling at the deadline instant | skipped `Expired` | Keep the margin above the ledger-time tolerance (`test_expired_requests_skip_and_recover`) |
 | Cancelling a swap with one leg | `eInvalidSwapAllocations` | Cite the input and the receipt (`test_swap_cancelled_as_pair`) |
 | Citing a cid a request choice did not return | `eAllocationAdminNotSignatory` or `eAllocationSettlementMismatch` | Cite the stored request result (`test_cancel_refuses_foreign_allocation`) |

@@ -17,12 +17,12 @@
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and `venueOperator`, supplied by the delegation | Settles a batch of swaps in arrival order. For each, checks the output the operator attached against the trader's `minOut` and the curve on the live reserves, takes the full input into the pool account, pays the output from the pool's reserve holding and books `(+amountIn, −amountOut)`; one `SwapReceipt` per settled swap, citing the state the batch consumed. |
+| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and `venueOperator`, supplied by the delegation | Settles a batch of swaps in arrival order. For each, computes the output from the curve on the live reserves, checks it against the trader's `minOut`, takes the full input into the pool account, pays the output from the pool's reserve holding and books `(+amountIn, −amountOut)`; one `SwapReceipt` per settled swap, citing the state the batch consumed. |
 | **`Pool_CancelRequest`** (nonconsuming) | `dvv` and `venueOperator`, supplied by the delegation | Cancels a request's remaining allocations as executor with the reason under `cancelReasonKey`; a swap cites its input and its receipt together. |
 
 *Notes*:
 
-- The operator attaches `amountOut = calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut amountIn`, the floored constant-product output after the fee on the input. The pool accepts any output at or below that reference and at or above `minOut`; above the reference or off the output grid is skipped `OutputOffCurve`, below `minOut` is `BelowMinOut`, zero is `OutputNotPositive`. The LP supply is untouched.
+- The pool computes `amountOut = calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut amountIn`, the floored constant-product output after the fee on the input, and pays exactly that; the operator supplies no output. Below `minOut` is skipped `BelowMinOut`, zero is `OutputNotPositive`. The LP supply is untouched.
 - Swaps in one batch price one after another on the reserves the previous one left; a skipped swap keeps its position in the result and its allocations.
 - A swap skipped for a transient cause is requeued by the backend and cancelled with `limit` after the retry cap; one skipped for a non-transient cause (grant, terms, deadline) is cancelled at once. A cancel returns the input and releases the receipt permission without touching reserves. After the deadline the trader withdraws both allocations at the registries without any grant.
 

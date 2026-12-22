@@ -11,12 +11,13 @@ import {
   ALLOCATION_SENDER_SIDE,
   createLiquidityExercise,
   createSwapExercise,
-  createSwapRecoveryExercise,
+  createAllocationWithdrawalExercise,
   getSwapInputInstrument,
   isSwapDeadlineInRange,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
   findHolding,
+  sumHoldings,
   type SwapAuthorization,
   swapDeadlineMessage,
   type SwapRecovery,
@@ -79,6 +80,8 @@ export interface Cip103Wallet {
     onLateFailure?: (reason: Error) => void,
     resuming?: boolean,
   ): Promise<void>;
+  /** Reports an explicit rejection after the original approval was lost, including one received before mounting. */
+  watchRejection?(commandId: string, onRejected: () => void): () => void;
   openCreation?(): void;
   readonly creationInstructions?: string | undefined;
   reserve?(): void;
@@ -130,7 +133,10 @@ export function createLedgerReader(
   };
 }
 
-/** Reads a holding from an active contract entry. A lock counts even after its expiry, until the registry releases it. */
+/**
+ * Reads a holding from an active contract entry. A lock counts even after its expiry, until the registry releases it.
+ * A registry admin signs every holding it issues, so one whose view names an admin who did not sign it is left out.
+ */
 function toHoldingCandidate(entry: unknown): HoldingCandidate[] {
   const event = isRecord(entry) && isRecord(entry.contractEntry) && entry.contractEntry.JsActiveContract;
   const created = isRecord(event) && event.createdEvent;
@@ -145,7 +151,9 @@ function toHoldingCandidate(entry: unknown): HoldingCandidate[] {
     !isRecord(instrumentId) ||
     typeof instrumentId.admin !== 'string' ||
     typeof instrumentId.id !== 'string' ||
-    typeof amount !== 'string'
+    typeof amount !== 'string' ||
+    !Array.isArray(created.signatories) ||
+    !created.signatories.includes(instrumentId.admin)
   )
     return [];
   const provider = typeof account.provider === 'string' ? account.provider : null;
@@ -167,6 +175,12 @@ async function requireWalletParty(wallet: Cip103Wallet, partyId: string) {
   const accounts = await wallet.listAccounts();
   if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
     throw new Error('Select the linked party in your wallet before approving this request.');
+}
+
+/** Reads the same holdings that the wallet selects from at approval. */
+export async function listCip103Balances(wallet: Cip103Wallet, partyId: string) {
+  await requireWalletParty(wallet, partyId);
+  return sumHoldings(await wallet.listHoldings(partyId), partyId);
 }
 
 /**
@@ -320,7 +334,7 @@ export async function approveCip103SwapRecovery(
   if (!Value.Check(activeAllocation, await wallet.loadContract(partyId, contractId, ALLOCATION_INTERFACE_ID)))
     throw new Error('Your participant could not verify the swap allocation to withdraw.');
   const transaction = { commandId: await toSwapRecoveryCommandId(contractId), actAs: [partyId], synchronizerId };
-  const commands = [createSwapRecoveryExercise(allocationInterfaceId, contractId, partyId)];
+  const commands = [createAllocationWithdrawalExercise(allocationInterfaceId, contractId, partyId)];
   await wallet.approveTransaction({ ...transaction, disclosedContracts: [disclosedContract], commands }, onLateFailure);
 }
 

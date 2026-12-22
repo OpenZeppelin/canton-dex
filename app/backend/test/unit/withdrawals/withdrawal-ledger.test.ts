@@ -51,7 +51,8 @@ it('prepares the reviewed Snap exercise with one LP holding of the trader that c
   vi.spyOn(ledger, 'createLedgerForCaller').mockReturnValue(api);
   const createLpHolding = (contractId: string, amount: string, owner?: string) => {
     const holding = createDepositHolding(contractId, lpId, amount, owner);
-    return { ...holding, view: { ...holding.view, instrumentId: { admin: 'dvv', id: lpId } } };
+    const signatories = ['dvv', holding.view.account.owner];
+    return { ...holding, signatories, view: { ...holding.view, instrumentId: { admin: 'dvv', id: lpId } } };
   };
   listHoldings.mockResolvedValueOnce([
     createLpHolding('small', '1'),

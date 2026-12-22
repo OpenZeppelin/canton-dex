@@ -2,6 +2,7 @@ import type { DexClient, Onboarding } from '@canton-dex/client';
 import { useState } from 'react';
 import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import { AccountBalances } from '../faucet/AccountBalances';
 import { useWalletConnection } from '../../app/walletConnection';
 import { OnboardingJourney, getOnboardingView } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
@@ -52,15 +53,8 @@ export function TraderOnboarding({ client, active = true }: { client: DexClient;
   if (!active && onboarding !== null) return null;
 
   if (onboarding?.status === 'COMPLETED') {
-    return (
-      <section className="venue-workspace">
-        <h1>Trader home</h1>
-        <Card className="workspace-card access-ready">
-          <p role="status">Your venue access is ready.</p>
-          {walletControl}
-        </Card>
-      </section>
-    );
+    const partyId = onboarding.verifiedPartyId;
+    return <AccountBalances key={partyId} client={client} partyId={partyId} />;
   }
 
   return (

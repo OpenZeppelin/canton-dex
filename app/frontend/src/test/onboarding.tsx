@@ -1,6 +1,7 @@
 import type { DexClient, Onboarding, OnboardingStatus, PartyStatus, Review } from '@canton-dex/client';
 import type { WalletConnection } from '@canton-dex/client/wallets';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { expect } from 'vitest';
 import { WalletConnectionProvider } from '../app/walletConnection';
 import { TraderOnboarding } from '../features/onboarding/TraderOnboarding';
 
@@ -101,4 +102,16 @@ export async function clickButton(name: string | RegExp) {
 /** Radix selects a tab on mouse down, not on click. */
 export async function selectTab(name: string | RegExp) {
   fireEvent.mouseDown(await screen.findByRole('tab', { name }));
+}
+
+/** Opens the details of a request or claim from its reference, whose title is the full ID, and returns them. */
+export async function openRequestDetails(reference: string) {
+  fireEvent.click(await screen.findByTitle(reference));
+  return within(await screen.findByRole('dialog'));
+}
+
+/** Closes the open details with Escape, which leaves the rest of the page to assistive technology again. */
+export function closeRequestDetails() {
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
 }

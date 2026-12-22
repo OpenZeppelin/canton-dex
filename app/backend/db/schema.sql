@@ -71,7 +71,6 @@ CREATE TABLE IF NOT EXISTS settlements (
     operator_party TEXT NOT NULL,
     begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0),
     result JSONB,
-    swap_input_allocation TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 
@@ -82,7 +81,7 @@ CREATE INDEX IF NOT EXISTS settlements_pool_latest
     ON settlements (pool_id, created_at DESC, command_id DESC);
 
 CREATE INDEX IF NOT EXISTS settlements_swap_input
-    ON settlements (swap_input_allocation) WHERE swap_input_allocation IS NOT NULL;
+    ON settlements USING gin ((result->'requestResults')) WHERE kind = 'swap';
 
 CREATE TABLE IF NOT EXISTS deposit_requests (
     id UUID PRIMARY KEY,
@@ -163,6 +162,7 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
     pair TEXT NOT NULL,
     ledger_user_id TEXT NOT NULL,
     seed_command JSONB NOT NULL,
+    publish_by TIMESTAMPTZ DEFAULT (clock_timestamp() + interval '5 minutes'),
     base_allocation_cid TEXT,
     quote_allocation_cid TEXT,
     proposal_command JSONB,
@@ -172,6 +172,10 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
     creation JSONB,
     base_recovery_update_id TEXT,
     quote_recovery_update_id TEXT,
+    -- A seed allocation stays open from its funding until the operator recovers it.
+    open_seed BOOLEAN NOT NULL GENERATED ALWAYS AS (
+        (base_allocation_cid IS NOT NULL AND base_recovery_update_id IS NULL)
+        OR (quote_allocation_cid IS NOT NULL AND quote_recovery_update_id IS NULL)) STORED,
     status TEXT CHECK (status IN ('PENDING', 'CREATED', 'REJECTED', 'WITHDRAWN', 'EXPIRED')),
     CHECK ((status IS NULL) = (proposal_cid IS NULL))
 );
@@ -179,9 +183,7 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
 CREATE UNIQUE INDEX IF NOT EXISTS pool_proposals_open_pair
     ON pool_proposals ((terms->>'dvv'), pair)
     WHERE status IN ('PENDING', 'EXPIRED')
-       OR (status IS NULL AND (NOT command_rejected
-           OR (base_allocation_cid IS NOT NULL AND base_recovery_update_id IS NULL)
-           OR (quote_allocation_cid IS NOT NULL AND quote_recovery_update_id IS NULL)));
+       OR (status IS NULL AND publish_by IS NOT NULL AND (NOT command_rejected OR open_seed));
 
 -- The transaction the venue prepared for a Snap to sign, once per request ID.
 CREATE TABLE IF NOT EXISTS swap_snap_preparations (

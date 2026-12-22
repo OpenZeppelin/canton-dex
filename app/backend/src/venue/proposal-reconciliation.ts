@@ -1,26 +1,23 @@
 import { ALLOCATION_INTERFACE_ID } from '@canton-dex/shared';
 import { scanHistory } from '../canton/history.js';
-import { isRecordTimePast, type Transaction } from '../canton/ledger.js';
-import { ledgerTimeToleranceMs } from '../canton/helpers.js';
+import type { Transaction } from '../canton/ledger.js';
 import type { Db } from '../platform/database.js';
 import type { PollingServices } from '../settlements/polling.js';
 import { loadPackages } from './packages.js';
-import { acceptChoice, verifyPoolCreation } from './pool-authority.js';
-import { loadSynchronizerId, operatorLedger } from './pools.js';
-import { allocationFactory, findProposalCid, getSeedAllocations, hasSeedRecovery, withdrawChoice } from './seed.js';
+import { acceptChoice, rejectChoice, verifyPoolCreation } from './pool-authority.js';
+import { operatorLedger } from './pools.js';
+import {
+  allocationFactory,
+  findProposalCid,
+  getSeedAllocations,
+  hasSeedRecovery,
+  loadSeedAvailability,
+  withdrawChoice,
+} from './seed.js';
 import { listUnresolvedProposals, saveProposalProgress, type ProposalProgress, type ProposalRow } from './store.js';
 
-const rejectChoice = 'PoolProposal_Reject';
 const archiveChoice = 'Archive';
 const pollIntervalMs = 5_000;
-
-export async function loadSeedAvailability(settlementDeadline: string) {
-  const recoverAfterMs = Date.parse(settlementDeadline) + ledgerTimeToleranceMs;
-  const canRecover =
-    Date.now() > recoverAfterMs &&
-    (await isRecordTimePast(operatorLedger.api, await loadSynchronizerId(), new Date(recoverAfterMs).toISOString()));
-  return { recoverAfterMs, canRecover };
-}
 
 export async function findProposalClosure(tx: Transaction, row: ProposalRow, proposalCid: string) {
   const { proposal } = await loadPackages();
@@ -47,8 +44,18 @@ export async function findProposalClosure(tx: Transaction, row: ProposalRow, pro
   }
 }
 
+/** What one pass found: changes it saved, or nothing new up to the offset a later pass can resume from. */
+type ReconciliationOutcome =
+  | { outcome: 'saved' }
+  | { outcome: 'unchanged'; scannedUntil: number }
+  | { outcome: 'waiting' };
+
 /** Read only as the provider. A DVV decision is identified by the consumed proposal, even for an external submission. */
-async function reconcileProposal(db: Db, row: ProposalRow & { revision: string }, offset?: number) {
+async function reconcileProposal(
+  db: Db,
+  row: ProposalRow & { revision: string },
+  offset?: number,
+): Promise<ReconciliationOutcome> {
   const { terms, seed_command: seed, proposal_command: publication } = row;
   const { factory, proposal, pool, config, state, receipt } = await loadPackages();
   const templates = [factory, proposal, pool, config, state, receipt].map((t) => t.query);
@@ -104,8 +111,13 @@ async function reconcileProposal(db: Db, row: ProposalRow & { revision: string }
     const active = await operatorLedger.listContracts(terms.operator, [proposal]);
     if (active.some(({ contractId }) => contractId === row.proposal_cid)) changes.status = 'EXPIRED';
   }
-  if (Object.keys(changes).length) await saveProposalProgress(db, row.request_id, changes, row.revision);
-  else if (!fundingCheck.pending && history.outcome === 'absent') return history.end;
+  if (Object.keys(changes).length) {
+    await saveProposalProgress(db, row.request_id, changes, row.revision);
+    return { outcome: 'saved' };
+  }
+  // A pending funding or an incomplete history must be scanned again from the start.
+  if (!fundingCheck.pending && history.outcome === 'absent') return { outcome: 'unchanged', scannedUntil: history.end };
+  return { outcome: 'waiting' };
 }
 
 export async function reconcilePoolProposals(
@@ -120,8 +132,8 @@ export async function reconcilePoolProposals(
   for (const row of rows) {
     const key = `${row.request_id}:${row.revision}`;
     try {
-      const end = await reconcileProposal(db, row, previous.get(key));
-      if (end !== undefined) offsets.set(key, end);
+      const result = await reconcileProposal(db, row, previous.get(key));
+      if (result.outcome === 'unchanged') offsets.set(key, result.scannedUntil);
     } catch (error) {
       onError(error, row.request_id);
     }

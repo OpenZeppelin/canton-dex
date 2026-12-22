@@ -1,30 +1,34 @@
-.venue-workspace,
-.workspace-identity {
+.venue-workspace {
   width: 100%;
   max-width: 60rem;
   margin-inline: auto;
   min-width: 0;
-}
-.venue-workspace {
   display: grid;
   gap: 1.65rem;
   align-content: start;
   color: var(--workspace-text);
   font-variant-numeric: tabular-nums;
 }
-.workspace-identity {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
+.operator-tab {
+  height: auto;
+  margin-bottom: -1px;
+  padding: 0.75rem 0.25rem;
+  gap: 0.5rem;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   color: var(--workspace-muted);
-  font-size: 0.82rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
-.workspace-identity::before {
-  content: '';
-  border-radius: 50%;
-  width: 0.5rem;
-  height: 0.5rem;
-  background: var(--workspace-accent-muted);
+.operator-tab:hover {
+  background: transparent;
+  color: var(--workspace-text);
+  border-bottom-color: var(--workspace-border-strong);
+}
+.operator-tab[aria-current='page'] {
+  color: var(--workspace-accent);
+  border-bottom-color: var(--workspace-accent);
 }
 .venue-workspace h1 {
   font-size: clamp(2.2rem, 4vw, 3rem);

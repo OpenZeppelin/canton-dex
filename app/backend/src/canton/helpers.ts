@@ -93,3 +93,18 @@ export function getLedgerErrorStatus(error: unknown): string {
 /** Only an explicit rejection is conclusive: a lost reply, or a repeat, can hide a commit. */
 export const toLedgerRejection = (cause: unknown) =>
   getLedgerErrorStatus(cause) === 'INVALID_ARGUMENT' ? { cause } : undefined;
+
+const firstSubmissionRejections = ['INVALID_ARGUMENT', 'FAILED_PRECONDITION', 'NOT_FOUND'];
+
+/**
+ * The first submission of a command ID has no earlier attempt that could commit, so Canton's refusal is final: a Daml
+ * assertion answers `FAILED_PRECONDITION` and a spent or archived input contract `NOT_FOUND`.
+ */
+export function toFirstSubmissionRejection(cause: unknown) {
+  const status = getLedgerErrorStatus(cause);
+  const { code } = parseCantonError(cause);
+  if (code === 'UPDATE_NOT_FOUND') return undefined;
+  if (status === 'ABORTED' && (code === 'PARTICIPANT_BACKPRESSURE' || code === 'LOCAL_VERDICT_LOCKED_CONTRACTS'))
+    return { cause };
+  return firstSubmissionRejections.includes(status) ? { cause } : undefined;
+}

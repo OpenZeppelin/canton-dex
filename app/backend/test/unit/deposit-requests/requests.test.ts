@@ -58,8 +58,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
           pool_id: poolId,
           base_amount: deposit.baseAmount,
           quote_amount: deposit.quoteAmount,
-          // The operator's list reads no field of the preparation.
-          preparation: '{}',
+          preparation: JSON.stringify({ preparation: { command: { partyId: `${trader}::venue` } } }),
           created_at: createdAt,
         })),
       )
@@ -95,6 +94,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
         {
           requestId: firstId,
           traderAccountId: aliceAccountId,
+          partyId: 'alice::venue',
           poolId: first.poolId,
           ...deposit,
           createdAt: '2026-11-01T00:00:00.500Z',
@@ -156,13 +156,14 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     return { pools: [newest, target], newestIds, targetId, traderAccountId };
   }
 
-  it.each(['request ID', 'trader account', 'pool ID', 'pool name'] as const)(
+  it.each(['request ID', 'trader account', 'party ID', 'pool ID', 'pool name'] as const)(
     'finds literal case-insensitive matches on the %s beyond the first page in delegated pools',
     async (label) => {
       const { pools, targetId, traderAccountId } = await seedSearch(label);
       const search = {
         'request ID': targetId.toUpperCase(),
         'trader account': traderAccountId.toUpperCase(),
+        'party ID': 'DEPOSIT-SEARCH-',
         'pool ID': '  POOL-GOLD  ',
         'pool name': 'gOlD %_',
       }[label];

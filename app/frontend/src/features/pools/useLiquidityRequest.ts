@@ -14,11 +14,11 @@ import {
   type SnapWallet,
 } from '@canton-dex/client/wallets';
 import { useEffect, useRef, useState } from 'react';
-import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
+import { clearActivityReference, saveActivityReference, type ActivityPool } from '../../app/activityReferences';
 import { useAction } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { useWalletConnection } from '../../app/walletConnection';
-import { requireSnapParty, useWalletAttempt } from '../../app/walletAttempt';
+import { requireSnapParty, useWalletAttempt, useWalletRejection } from '../../app/walletAttempt';
 import { verifySnapFingerprint } from './helpers';
 
 type PreparedRequest = { outcome: 'prepared'; requestId: string; wallet: 'snap' | 'cip103' };
@@ -47,6 +47,8 @@ type RequestState = LiquidityRequestStatus | { outcome: 'requote' };
 
 /** How often a ticket checks a recorded request until its result is final. */
 export const RESULT_POLL_MS = 2_000;
+// An unconfirmed request needs a ledger history scan, so check it less often than a recorded result.
+const PENDING_POLL_MS = 30_000;
 
 /**
  * Whether the request can still change: not yet recorded, or recorded and queued, deferred or with its funds still
@@ -63,12 +65,13 @@ function isUnfinished(status: LiquidityRequestStatus) {
  * Prepares, signs and confirms one liquidity request of the pool at a time, then follows its result until it is final
  * and calls `onFinished` once it is, since the trader's balances then changed. The request stays in session storage
  * from before a wallet may submit it until its result is final, so a reload or a later visit to the pool follows it
- * instead of signing another. Account activity keeps the ID unless a refusal proves the request never reached Canton.
+ * instead of signing another. Account activity keeps the ID with the pool and its symbols, since the venue's status
+ * names no pool, unless a refusal proves the request never reached Canton.
  */
 export function useLiquidityRequest<Q, P extends PreparedRequest>(
   client: DexClient,
   flow: LiquidityRequestFlow<Q, P>,
-  poolId: string,
+  { poolId, baseSymbol, quoteSymbol }: ActivityPool,
   onFinished: () => void,
 ) {
   const { identity } = useWalletConnection();
@@ -99,7 +102,8 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
 
   function saveRequestStatus(next: LiquidityRequestStatus) {
     if (!isMounted()) return next.outcome;
-    if (next.outcome !== 'expired') saveActivityReference(identity, { kind, id: next.requestId });
+    if (next.outcome !== 'expired')
+      saveActivityReference(identity, { kind, id: next.requestId, pool: { poolId, baseSymbol, quoteSymbol } });
     if (isUnfinished(next)) sessionStorage.setItem(pendingKey, next.requestId);
     else clearPendingRequest(next.requestId);
     setStatus(next);
@@ -175,10 +179,26 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
     if (approved && isMounted()) await reconcileRequest(requestId);
   });
 
-  // A request restored from session storage is checked once on mount.
+  useWalletRejection(pendingId || undefined, (id) => {
+    if (!isPendingSaved(id)) return;
+    discardRequest(id);
+    action.clearError();
+  });
+
+  // A restored request is checked immediately, then periodically until recorded, rejected or expired.
   useEffect(() => {
-    if (pendingId) void action.perform();
+    if (pendingId && isPendingSaved(pendingId)) void action.perform();
   }, []);
+
+  useEffect(() => {
+    if (!pendingId || action.pending) return;
+    const timer = setInterval(() => {
+      if (!document.hidden && isPendingSaved(pendingId)) void action.perform();
+    }, PENDING_POLL_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [pendingId, action.pending]);
 
   // A recorded request is checked while the tab shows until its result is final. A failed check keeps the shown result.
   const [followError, setFollowError] = useState<Error>();

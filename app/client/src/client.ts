@@ -9,7 +9,7 @@ import {
   PoolProposal,
   PoolProposalOptions,
   PoolProposalReview,
-  PoolSeed,
+  PoolRejection,
   SwapRequestStatus,
   SwapSnapshot,
   verifyDepositLimits,
@@ -327,6 +327,19 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         options,
         { method: action === 'authorization' ? 'PUT' : 'POST', body },
       );
+  const sendProposalDecision =
+    <S extends typeof PoolAcceptance | typeof PoolRejection>(action: 'accept' | 'reject', schema: S) =>
+    ({ proposalCid, reviewId }: PoolProposalDecision, options?: RequestOptions) =>
+      sendVerified(
+        `${proposalReviewsRoute}/${action}`,
+        {
+          schema,
+          isExpected: (reply) => reply.proposalCid === proposalCid,
+          message: 'The venue returned an invalid pool proposal decision.',
+        },
+        options,
+        { body: { proposalCid, reviewId } },
+      );
   const hasValidDeadline = ({ settlementDeadline }: Pick<PoolProposalTerms, 'settlementDeadline'>) =>
     Number.isFinite(Date.parse(settlementDeadline));
   const swapRoute = '/v1/swap-requests';
@@ -521,17 +534,8 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
           },
           options,
         ),
-      acceptPoolProposal: ({ proposalCid, reviewId }: PoolProposalDecision, options?: RequestOptions) =>
-        sendVerified(
-          `${proposalReviewsRoute}/accept`,
-          {
-            schema: PoolAcceptance,
-            isExpected: (reply) => reply.proposalCid === proposalCid,
-            message: 'The venue returned an invalid pool acceptance.',
-          },
-          options,
-          { body: { proposalCid, reviewId } },
-        ),
+      acceptPoolProposal: sendProposalDecision('accept', PoolAcceptance),
+      rejectPoolProposal: sendProposalDecision('reject', PoolRejection),
     },
     admin: {
       loadPoolProposalOptions: (options?: RequestOptions) =>
@@ -549,16 +553,6 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       recoverPoolSeed: sendProposalAction('recovery'),
       withdrawPoolProposal: (requestId: string, options?: RequestOptions) =>
         sendProposalAction('withdraw')(requestId, undefined, options),
-      listPoolSeeds: (options?: RequestOptions) =>
-        sendVerified(
-          `${proposalRoute}/seeds`,
-          {
-            schema: Type.Array(PoolSeed),
-            isExpected: (rows) => rows.every(hasValidDeadline),
-            message: 'The venue returned invalid pool seeds.',
-          },
-          options,
-        ),
       listPoolProposals: (options?: RequestOptions) =>
         sendVerified(
           proposalRoute,

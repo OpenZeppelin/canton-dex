@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { Kysely, PostgresDialect, sql, type ColumnType, type Generated } from 'kysely';
+import { Kysely, PostgresDialect, sql, type ColumnType, type Generated, type GeneratedAlways } from 'kysely';
 import pg from 'pg';
 import type {
   CancelReason,
@@ -12,8 +12,8 @@ import type {
   PartyRegistrationBlock,
   PartyStatus,
   PartyTopology,
-  PoolProposal,
   PoolProposalTerms,
+  PublishedProposalStatus,
   Role,
   SettlementId,
   SnapPreparation,
@@ -93,7 +93,6 @@ export const SKIP_REASONS = [
   'BelowMinLpOut',
   'RatioOutOfBand',
   'BelowMinPayout',
-  'OutputOffCurve',
   'OutputNotPositive',
   'ExceedsSupply',
   'Expired',
@@ -152,7 +151,12 @@ export type SwapSettlementResult =
   | { outcome: 'returned'; updateId: string }
   | { outcome: 'allocation-inactive'; contractId: string; ledgerOffset: number };
 
-export type StoredSettlementResult = SettlementAttemptResult | SwapSettlementResult;
+export interface ClosedSwapAttempt {
+  outcome: 'committed' | 'rejected';
+  requestResults: Record<string, SwapSettlementResult>;
+}
+
+export type StoredSettlementResult = SettlementAttemptResult | ClosedSwapAttempt;
 
 /** The preparation each request kind stores. */
 export interface StoredRequestPreparations {
@@ -231,7 +235,6 @@ interface SettlementsTable {
   operator_party: string;
   begin_offset: string;
   result: NullableJson<StoredSettlementResult>;
-  swap_input_allocation: Nullable<string>;
   created_at: Generated<string>;
 }
 
@@ -248,6 +251,9 @@ export interface PoolAcceptanceCommand extends PoolProposalCommand {
   accountId: string;
   dvv: string;
   reviewId: string;
+  /** Commands stored before rejection was available were all acceptances. */
+  decision?: 'accept' | 'reject';
+  /** The review expired before submission or Canton rejected the command. */
   rejected?: true;
 }
 
@@ -283,6 +289,7 @@ export interface Database {
     pair: string;
     ledger_user_id: string;
     seed_command: Json<PoolProposalCommand>;
+    publish_by: Nullable<string>;
     base_allocation_cid: Nullable<string>;
     quote_allocation_cid: Nullable<string>;
     proposal_command: NullableJson<PoolProposalCommand>;
@@ -292,7 +299,8 @@ export interface Database {
     creation: NullableJson<PoolCreation>;
     base_recovery_update_id: Nullable<string>;
     quote_recovery_update_id: Nullable<string>;
-    status: Nullable<PoolProposal['status']>;
+    open_seed: GeneratedAlways<boolean>;
+    status: Nullable<PublishedProposalStatus>;
   };
 }
 

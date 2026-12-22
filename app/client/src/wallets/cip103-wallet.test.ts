@@ -2,7 +2,7 @@ import {
   ALLOCATION_INTERFACE_ID,
   createLiquidityExercise,
   createSwapExercise,
-  createSwapRecoveryExercise,
+  createAllocationWithdrawalExercise,
   HOLDING_INTERFACE_ID,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
@@ -25,20 +25,28 @@ import {
   approveCip103Swap,
   approveCip103SwapRecovery,
   createLedgerReader,
+  listCip103Balances,
 } from './cip103-wallet.js';
 
 const { command, quote, requestId } = cip103Deposit;
 const { partyId, grantContractId: contractId, grantTemplateId: templateId } = command;
 const account = { partyId, primary: true, disabled: false };
 const grant = { contractId, templateId, createArgument: { poolCid: quote.input.poolId, trader: partyId } };
-const holding = (holdingId: string, id: string, amount: string, lock: object | null = null) => {
+const holding = (
+  holdingId: string,
+  id: string,
+  amount: string,
+  lock: object | null = null,
+  admin = 'issuer',
+  signatories = [admin, partyId],
+) => {
   const viewValue = {
     account: { owner: partyId, provider: null, id: '' },
-    instrumentId: { admin: 'issuer', id },
+    instrumentId: { admin, id },
     amount,
     lock,
   };
-  const createdEvent = { contractId: holdingId, interfaceViews: [{ viewValue }] };
+  const createdEvent = { contractId: holdingId, signatories, interfaceViews: [{ viewValue }] };
   return { contractEntry: { JsActiveContract: { createdEvent } } };
 };
 const lockedBase = holding('locked', 'BASE', '100', { holders: ['issuer'] });
@@ -59,6 +67,30 @@ function connectCip103Wallet(accounts = [account], response: unknown = activeGra
   wallet.listAccounts.mockResolvedValue(accounts);
   return { wallet, ledgerApi, onBeforeApproval: vi.fn() };
 }
+
+it('reports the largest unlocked holding separately from the total without requesting approval', async () => {
+  const { wallet } = connectCip103Wallet();
+  await expect(listCip103Balances(wallet, partyId)).resolves.toEqual([
+    { admin: 'issuer', instrumentId: 'BASE', available: '19.99', locked: '100', largestUnlocked: '10' },
+    { admin: 'issuer', instrumentId: 'QUOTE', available: '15', locked: '0', largestUnlocked: '15' },
+  ]);
+  expect(wallet.approveTransaction).not.toHaveBeenCalled();
+});
+
+it('leaves out of the balances a holding its named admin did not sign', async () => {
+  const forged = holding('forged', 'BASE', '1000', null, 'issuer', [partyId]);
+  const { wallet } = connectCip103Wallet([account], activeGrant, [forged, ...funded]);
+  await expect(listCip103Balances(wallet, partyId)).resolves.toEqual([
+    { admin: 'issuer', instrumentId: 'BASE', available: '19.99', locked: '100', largestUnlocked: '10' },
+    { admin: 'issuer', instrumentId: 'QUOTE', available: '15', locked: '0', largestUnlocked: '15' },
+  ]);
+});
+
+it('does not query the participant for another wallet account', async () => {
+  const { wallet, ledgerApi } = connectCip103Wallet([]);
+  await expect(listCip103Balances(wallet, partyId)).rejects.toThrow('Select the linked party');
+  expect(ledgerApi).not.toHaveBeenCalled();
+});
 
 it('checks its own grant and holdings on the participant and approves only the reviewed terms', async () => {
   const { wallet, ledgerApi, onBeforeApproval } = connectCip103Wallet();
@@ -137,15 +169,11 @@ it.each<RefusedDeposit>([
   expect(wallet.approveTransaction).not.toHaveBeenCalled();
 });
 
-const createLpHolding = (holdingId: string, amount: string) => {
-  const entry = holding(holdingId, 'lp:pool', amount);
-  const { viewValue } = entry.contractEntry.JsActiveContract.createdEvent.interfaceViews[0] ?? {};
-  if (viewValue) viewValue.instrumentId = { admin: 'dvv', id: 'lp:pool' };
-  return entry;
-};
+const createLpHolding = (holdingId: string, amount: string) => holding(holdingId, 'lp:pool', amount, null, 'dvv');
 
-it('approves the reviewed withdrawal with one LP holding that covers the amount', async () => {
+it('approves the reviewed withdrawal with one LP holding its admin signed that covers the amount', async () => {
   const { wallet, onBeforeApproval } = connectCip103Wallet([account], activeGrant, [
+    holding('forged', 'lp:pool', '100', null, 'dvv', [partyId]),
     createLpHolding('small', '1'),
     createLpHolding('lp', '2'),
   ]);
@@ -224,7 +252,7 @@ it('reuses the withdrawal command after losing a reply', async () => {
   wallet.approveTransaction.mockRejectedValueOnce(new Error('Response lost'));
   await expect(withdraw()).rejects.toThrow('Response lost');
   await withdraw();
-  const commands = [createSwapRecoveryExercise(allocationInterfaceId, inputAllocation, partyId)];
+  const commands = [createAllocationWithdrawalExercise(allocationInterfaceId, inputAllocation, partyId)];
   const ids = wallet.approveTransaction.mock.calls.map(([tx]) => tx.commandId);
   expect(ids).toEqual([expect.stringMatching(/^withdraw-swap-[0-9a-f]{64}$/), ids[0]]);
   expect(wallet.approveTransaction.mock.calls[1]?.[0]).toMatchObject({ commands, actAs: [partyId] });

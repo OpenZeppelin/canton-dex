@@ -241,15 +241,3 @@ export async function toSwapRecoveryCommandId(contractId: string): Promise<`with
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(contractId));
   return `withdraw-swap-${bytesToHex(new Uint8Array(digest))}`;
 }
-
-export function createSwapRecoveryExercise(allocationInterfaceId: string, contractId: string, partyId: string) {
-  const choiceArgument = { actors: [partyId], extraArgs: requests.EMPTY_EXTRA_ARGS };
-  return {
-    ExerciseCommand: {
-      templateId: allocationInterfaceId,
-      contractId,
-      choice: requests.ALLOCATION_WITHDRAW_CHOICE,
-      choiceArgument,
-    },
-  };
-}

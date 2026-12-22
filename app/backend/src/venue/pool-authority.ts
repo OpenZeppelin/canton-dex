@@ -14,7 +14,7 @@ import {
   type Transaction,
 } from '../canton/ledger.js';
 import { dvvCredentials, ledgerApiUrl } from '../platform/config.js';
-import type { PoolCreation, PoolProposalCommand } from '../platform/database.js';
+import type { PoolAcceptanceCommand, PoolCreation } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import { isSameProposal, minDeadlineMs, parsePoolInstrument } from './helpers.js';
 import { loadPackages } from './packages.js';
@@ -24,6 +24,7 @@ import { createSeedSettlement, findProposalCid, verifySeedAllocations } from './
 import type { ProposalRow } from './store.js';
 
 export const acceptChoice = 'PoolProposal_Accept';
+export const rejectChoice = 'PoolProposal_Reject';
 const assetArgs = { allocation: EMPTY_EXTRA_ARGS, settlement: EMPTY_EXTRA_ARGS };
 
 export const loadDvvLedger = createCachedLoader(async () => {
@@ -44,8 +45,7 @@ function parseProposal(contract: Contract) {
     decimals: parseTokenDecimals(raw),
     amount: requireText(amount),
   });
-  const config = { ...contract, value: settings };
-  const factories = getProposalFactories(config);
+  const factories = getProposalFactories(settings);
   const terms = {
     operator: requireText(value.venueOperator),
     dvv: requireText(settings.dvv),
@@ -53,7 +53,7 @@ function parseProposal(contract: Contract) {
     registryCid: requireText(factories[0]),
     base: token(settings.baseToken, amounts.baseAmount),
     quote: token(settings.quoteToken, amounts.quoteAmount),
-    feeBps: parseFeeBps(config),
+    feeBps: parseFeeBps(settings),
     settlementDeadline: new Date(requireText(amounts.settlementDeadline)).toISOString(),
   };
   return { terms, seed, factories, requestId: requireText(settings.poolId), provider: requireText(seed.provider) };
@@ -145,11 +145,18 @@ export async function listProposalReviews(
   return reviews;
 }
 
-export async function submitAcceptance(ledger: Ledger, review: PoolProposalReview, command: PoolProposalCommand) {
+export async function submitProposalDecision(
+  ledger: Ledger,
+  review: PoolProposalReview,
+  command: PoolAcceptanceCommand,
+) {
   const { proposal } = await loadPackages();
-  const exercise = createExerciseCommand(proposal, review.proposalCid, acceptChoice, {
-    seedArgs: { base: assetArgs, quote: assetArgs },
-  });
+  const exercise =
+    command.decision === 'reject'
+      ? createExerciseCommand(proposal, review.proposalCid, rejectChoice, {})
+      : createExerciseCommand(proposal, review.proposalCid, acceptChoice, {
+          seedArgs: { base: assetArgs, quote: assetArgs },
+        });
   const { commandId, beginOffset } = command;
   return ledger.submit([review.dvv], [], [exercise], { commandId, deduplicationOffset: beginOffset });
 }
