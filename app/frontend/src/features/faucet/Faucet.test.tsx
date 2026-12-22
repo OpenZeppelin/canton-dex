@@ -1,5 +1,5 @@
 import type { SnapWallet } from '@canton-dex/client/wallets';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { listActivityIds } from '../../app/activityReferences';
 import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
@@ -72,8 +72,8 @@ it.each([
   expect(findClaim).toHaveBeenCalledExactlyOnceWith('grant');
 });
 
-const claimOutcomes = ['recorded', 'rejected', 'rejected after reconnecting'] as const;
-it.each(claimOutcomes)('resolves a wallet claim %s after the approval returns', async (outcome) => {
+const claimOutcomes = ['recorded', 'recorded after closing', 'rejected', 'rejected after reconnecting'] as const;
+it.each(claimOutcomes)('resolves a wallet claim %s', async (outcome) => {
   const client = clientForTest();
   const partyId = 'trader::funded';
   const account = { ...createOnboardingIn('COMPLETED'), party: null, verifiedPartyId: partyId };
@@ -101,6 +101,7 @@ it.each(claimOutcomes)('resolves a wallet claim %s after the approval returns', 
     listAccounts: () => Promise.resolve([{ partyId, disabled: false, primary: true }]),
   });
   const { approveTransaction } = cip103Wallet;
+  if (outcome !== 'recorded') approveTransaction.mockRejectedValueOnce(new Error('Wallet window closed.'));
   const connection = createWalletConnectionForTest('trader');
   connection.setSnapshot({ cip103Wallet });
   render(
@@ -110,8 +111,30 @@ it.each(claimOutcomes)('resolves a wallet claim %s after the approval returns', 
   );
   await screen.findByLabelText('BASE');
   await clickButton('Prepare claim');
-  await clickButton('Approve in wallet');
-  await screen.findByText(/Canton has not recorded the claim/);
+  if (outcome === 'recorded after closing') {
+    const approve = await screen.findByRole('button', { name: 'Approve in wallet' });
+    client.faucet.listBalances.mockResolvedValue([createBalanceForTest('BASE', '10')]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(approve);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      screen.getByText(/Waiting for claim confirmation/);
+      expect(screen.queryByText(/Wallet window closed/)).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(findClaim).toHaveBeenCalledOnce();
+      act(() => {
+        connection.setSnapshot({ cip103Wallet: null });
+      });
+      await act(() => vi.advanceTimersToNextTimerAsync());
+    } finally {
+      vi.useRealTimers();
+    }
+    await screen.findByRole('cell', { name: '10' });
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'BASE' }).disabled).toBe(false);
+  } else {
+    await clickButton('Approve in wallet');
+    await screen.findByText(/Waiting for claim confirmation/);
+  }
   expect(approveTransaction).toHaveBeenCalledExactlyOnceWith(
     {
       commandId: 'id',
@@ -132,7 +155,7 @@ it.each(claimOutcomes)('resolves a wallet claim %s after the approval returns', 
     expect.any(Function),
   );
   expect(listActivityIds('trader', 'claim')).toEqual(['id']);
-  if (outcome !== 'recorded') {
+  if (outcome === 'rejected' || outcome === 'rejected after reconnecting') {
     if (outcome === 'rejected') act(() => approveTransaction.mock.calls[0]?.[1]?.(createUserRejection()));
     else {
       const reconnected = createCip103WalletForTest();
@@ -143,10 +166,11 @@ it.each(claimOutcomes)('resolves a wallet claim %s after the approval returns', 
       act(() => reconnected.watchRejection.mock.lastCall?.[1]());
     }
     expect(listActivityIds('trader', 'claim')).toEqual([]);
+    expect(screen.queryByRole('alert')).toBeNull();
     expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Approve in wallet' })).disabled).toBe(false);
     return;
   }
-  await clickButton('Check claim receipt');
+  if (outcome === 'recorded') await clickButton('Check claim receipt');
   await screen.findByText(/Claim confirmed.*10 BASE/);
   expect(findClaim).toHaveBeenCalledTimes(2);
   expect(approveTransaction).toHaveBeenCalledOnce();
