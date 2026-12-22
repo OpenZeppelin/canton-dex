@@ -141,7 +141,8 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
 }
 
 .pool-muted,
-.operator-pools dt {
+.operator-pools dt,
+.pool-overview-card dt {
   color: var(--workspace-muted);
 }
 
@@ -211,6 +212,15 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
 
 .pool-overview-card:hover {
   border-color: var(--workspace-border-strong);
+}
+
+/* The DVV's card shows the pool and opens nothing. */
+.pool-overview-card-static {
+  cursor: auto;
+}
+
+.pool-overview-card-static:hover {
+  border-color: var(--workspace-border);
 }
 
 .pool-overview-card:has(.pool-view-button:focus-visible) {
@@ -307,7 +317,8 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   font-size: 0.95rem;
 }
 
-.pool-pause-button {
+.pool-pause-button,
+.pool-new-button {
   height: 3rem;
   gap: 0.6rem;
   padding-inline: 1.4rem;
@@ -319,6 +330,18 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
 .pool-detail-tabs {
   gap: 1.5rem;
   overflow: visible;
+}
+
+/* The operator's All pools and Pool proposals, with New pool at the end of the line under the tabs. */
+.pool-view-bar {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+}
+
+.pool-view-bar .pool-subtabs {
+  flex: 1;
+  min-width: 0;
 }
 
 .pool-subtabs {
@@ -873,6 +896,31 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
   width: 3.25rem;
 }
 
+/* The pool proposals: the pair, the seed, the opening price, the fee, the status and the seed deadline. */
+.request-table-col-proposal {
+  width: 17%;
+}
+
+.request-table-col-liquidity {
+  width: 19%;
+}
+
+.request-table-col-price {
+  width: 16%;
+}
+
+.request-table-col-fee {
+  width: 11%;
+}
+
+.request-table-col-status {
+  width: 17%;
+}
+
+.request-table-col-deadline {
+  width: 14%;
+}
+
 .request-table-col-amounts {
   width: 22%;
 }
@@ -941,6 +989,20 @@ html:has(.liquidity-create-ticket .tab-panel-fading)::view-transition-group(tab-
 
 .request-table-pool {
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The pair of a pool proposal, which opens its details. */
+.request-table-pair {
+  height: auto;
+  max-width: 100%;
+  padding: 0;
+  justify-content: flex-start;
+  color: var(--workspace-text);
+  font-size: 1rem;
+  font-weight: 650;
+  text-align: left;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 

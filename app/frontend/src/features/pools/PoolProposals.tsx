@@ -10,7 +10,6 @@ import type {
   SeedRecovery,
 } from '@canton-dex/client';
 import {
-  calculateLiquidityRatio,
   DAML_DECIMAL_PLACES,
   getPoolProposalError,
   isPositiveDecimal,
@@ -28,19 +27,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@openzeppelin/ui-components';
-import { Plus } from 'lucide-react';
 import { useEffect, useState, type SubmitEvent } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { LocalTime } from '../../app/LocalTime';
 import { DefinitionList } from './DefinitionList';
 import {
+  isAccessRefused,
   findImpliedPrice,
   findSuggestedSeedAmount,
+  formatOpeningPrice,
   formatTimeLeft,
   SECOND_MS,
   formatBasisPoints,
   toImpliedQuoteAmount,
 } from './helpers';
+import { PoolProposalTable, type ProposalStatusView } from './PoolProposalTable';
+import { usePermittedRead } from './usePermittedRead';
 import { useTimeReached } from './useTimeReached';
 
 type Admin = DexClient['admin'];
@@ -53,23 +55,52 @@ type ClosingStep = { kind: 'seed-recovery'; side: SeedRecovery['side'] } | { kin
 type SeedChoice = Record<Side, { id: string; amount: string }>;
 
 /** What each proposal status means to the operator. */
-const proposalStatusLabels: Record<PoolProposal['status'], string> = {
-  UNPUBLISHED: 'Not published yet',
-  REFUSED: 'Refused by Canton',
-  PENDING: 'Awaiting the DVV',
-  CREATED: 'Pool created',
-  REJECTED: 'Rejected by the DVV',
-  WITHDRAWN: 'Withdrawn',
-  EXPIRED: 'Expired',
+const proposalStatuses: Record<PoolProposal['status'], ProposalStatusView> = {
+  UNPUBLISHED: { label: 'Not published yet', tone: 'warning' },
+  REFUSED: { label: 'Refused by Canton', tone: 'danger' },
+  PENDING: { label: 'Awaiting the DVV', tone: 'warning' },
+  CREATED: { label: 'Pool created', tone: 'success' },
+  REJECTED: { label: 'Rejected by the DVV', tone: 'danger' },
+  WITHDRAWN: { label: 'Withdrawn', tone: 'neutral' },
+  EXPIRED: { label: 'Expired', tone: 'neutral' },
 };
-const proposalLoadError = 'Could not load pool proposals';
+/**
+ * Whether the DVV can decide a listed proposal: its review window closed, it has no review the DVV can decide, or it
+ * waits for the decision. The review window ends before the seed deadline.
+ */
+type ReviewState = 'closed' | 'read-only' | 'pending';
+
+/** The review state of a listed proposal at `nowMs`. */
+function getReviewState({ reviewId, reviewUntilMs }: PoolProposalReview, nowMs: number): ReviewState {
+  if (nowMs >= reviewUntilMs) return 'closed';
+  return reviewId ? 'pending' : 'read-only';
+}
+
+const reviewStatuses: Record<ReviewState, ProposalStatusView> = {
+  closed: { label: 'Review closed', tone: 'neutral' },
+  'read-only': { label: 'Read only', tone: 'neutral' },
+  pending: { label: 'Pending', tone: 'warning' },
+};
+
+/** The first review window of `reviews` that closes after `nowMs`, if any. */
+function findNextReviewEndMs(reviews: readonly PoolProposalReview[] | undefined, nowMs: number) {
+  const endsMs = reviews?.map(({ reviewUntilMs }) => reviewUntilMs).filter((untilMs) => untilMs > nowMs) ?? [];
+  return endsMs.length > 0 ? Math.min(...endsMs) : undefined;
+}
 const reviewClosed = 'The review window has closed.';
 
-function ProposalTerms({ terms, provider }: { terms: PoolProposalTerms; provider?: string }) {
+function ProposalTerms({
+  terms,
+  provider,
+  references = [],
+}: {
+  terms: PoolProposalTerms;
+  provider?: string;
+  /** The full IDs of a listed proposal, after its terms. */
+  references?: readonly (readonly [string, string])[];
+}) {
   const { base, quote, operator, feeBps, settlementDeadline } = terms;
   const otherProvider = provider && provider !== operator;
-  const price = calculateLiquidityRatio(DAML_DECIMAL_PLACES, 'down', '1', quote.amount, base.amount);
-  const shownPrice = isSameAmount(price, '0') ? `<${unitsToDecimal(1n)}` : price;
   return (
     <DefinitionList
       rows={[
@@ -77,11 +108,12 @@ function ProposalTerms({ terms, provider }: { terms: PoolProposalTerms; provider
         ['Base admin', base.admin],
         ['Quote seed', `${quote.amount} ${quote.id}`],
         ['Quote admin', quote.admin],
-        ['Opening price (rounded down)', `${shownPrice} ${quote.id} per ${base.id}`],
+        ['Opening price (rounded down)', `${formatOpeningPrice(terms)} ${quote.id} per ${base.id}`],
         ['Swap fee', `${String(feeBps)} bps (${formatBasisPoints(feeBps)} of each swap)`],
         [otherProvider ? 'Operator' : 'Operator (seed provider)', operator],
         ...(otherProvider ? [['Seed provider', provider] as const] : []),
         ['Seed deadline', <LocalTime time={settlementDeadline} />],
+        ...references,
       ]}
     />
   );
@@ -157,12 +189,16 @@ function NewPool({
   admin,
   pools,
   onClose,
+  onProposed,
   onChange,
   proposals,
 }: {
   admin: Admin;
   pools: readonly PoolSummary[];
+  /** Closes the form without a proposal. */
   onClose: () => void;
+  /** Closes the form once Canton funds the proposal or the list shows it after a lost response. */
+  onProposed: () => void;
   onChange: () => void;
   proposals: readonly PoolProposal[] | undefined;
 }) {
@@ -186,14 +222,14 @@ function NewPool({
     if (!review || !options.data || Date.now() >= options.data.reviewUntilMs) return;
     try {
       await admin.authorizePoolProposal(review.requestId, review.terms);
-      onClose();
+      onProposed();
     } finally {
       onChange();
     }
   });
   useEffect(() => {
-    if (authorize.error && proposals?.some((proposal) => proposal.requestId === review?.requestId)) onClose();
-  }, [authorize.error, proposals, review, onClose]);
+    if (authorize.error && proposals?.some((proposal) => proposal.requestId === review?.requestId)) onProposed();
+  }, [authorize.error, proposals, review, onProposed]);
 
   function onReview(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -331,23 +367,17 @@ function NewPool({
   );
 }
 
-function ProposalSeed({
-  admin,
-  proposal,
-  seed,
-  onChange,
-}: {
-  admin: Admin;
-  proposal: PoolProposal;
-  seed: SeedState;
-  onChange: () => void;
-}) {
-  const { requestId, status } = proposal;
-  const { canRecover } = seed;
-  const canWithdrawProposal = status === 'EXPIRED';
-  const [lastStep, setLastStep] = useState<ClosingStep>();
-  const closing = useAction(async (step: ClosingStep) => {
-    setLastStep(step);
+/** The operator's last closing step of one proposal, which its error belongs to. */
+interface ProposalClosing {
+  requestId: string;
+  step: ClosingStep;
+}
+
+/** Runs the closing steps of the operator's proposals one at a time and reads the proposals again after each. */
+function useProposalClosing(admin: Admin, onChange: () => void) {
+  const [last, setLast] = useState<ProposalClosing>();
+  const closing = useAction(async ({ requestId, step }: ProposalClosing) => {
+    setLast({ requestId, step });
     try {
       if (step.kind === 'seed-recovery') await admin.recoverPoolSeed(requestId, { side: step.side });
       else await admin.withdrawPoolProposal(requestId);
@@ -355,6 +385,18 @@ function ProposalSeed({
       onChange();
     }
   });
+  return { ...closing, last };
+}
+
+type Closing = ReturnType<typeof useProposalClosing>;
+
+function ProposalSeed({ proposal, seed, closing }: { proposal: PoolProposal; seed: SeedState; closing: Closing }) {
+  const { requestId, status } = proposal;
+  const { canRecover } = seed;
+  const canWithdrawProposal = status === 'EXPIRED';
+  const lastStep = closing.last?.requestId === requestId ? closing.last.step : undefined;
+  const failed =
+    lastStep && (lastStep.kind === 'seed-recovery' ? seed[lastStep.side] !== 'recovered' : canWithdrawProposal);
   return (
     <div className="grid gap-3">
       {!canRecover && (
@@ -375,7 +417,7 @@ function ProposalSeed({
               <Button
                 variant="outline"
                 disabled={closing.pending}
-                onClick={() => void closing.perform({ kind: 'seed-recovery', side })}
+                onClick={() => void closing.perform({ requestId, step: { kind: 'seed-recovery', side } })}
               >
                 Recover {id}
               </Button>
@@ -389,65 +431,92 @@ function ProposalSeed({
           <Button
             variant="outline"
             disabled={closing.pending}
-            onClick={() => void closing.perform({ kind: 'proposal-withdrawal' })}
+            onClick={() => void closing.perform({ requestId, step: { kind: 'proposal-withdrawal' } })}
           >
             Withdraw proposal
           </Button>
         </>
       )}
-      {(lastStep?.kind === 'seed-recovery' ? seed[lastStep.side] !== 'recovered' : canWithdrawProposal) && (
+      {failed && (
         <ErrorBanner
           error={closing.error}
-          title={lastStep?.kind === 'seed-recovery' ? 'Could not recover the seed' : 'Could not withdraw the proposal'}
+          title={lastStep.kind === 'seed-recovery' ? 'Could not recover the seed' : 'Could not withdraw the proposal'}
         />
       )}
     </div>
   );
 }
 
-export function PoolProposals({ admin, pools }: { admin: Admin; pools: readonly PoolSummary[] }) {
-  const [creating, setCreating] = useState(false);
-  const proposals = useAsync((signal) => admin.listPoolProposals({ signal }), { pollWhile: () => true });
+/** The details of one of the operator's proposals: its terms and IDs, then where its seed stands and what closes it. */
+function OperatorProposalDetails({ proposal, closing }: { proposal: PoolProposal; closing: Closing }) {
+  return (
+    <div className="grid gap-4">
+      <ProposalTerms terms={proposal} references={[['Request ID', proposal.requestId]]} />
+      {proposal.status === 'UNPUBLISHED' && (
+        <p className="text-sm">
+          Canton has not confirmed this proposal yet. If it is never published, recover the seed after the deadline.
+        </p>
+      )}
+      {proposal.seed && <ProposalSeed proposal={proposal} seed={proposal.seed} closing={closing} />}
+    </div>
+  );
+}
 
-  function onNewPool() {
-    setCreating(true);
-  }
+/**
+ * The operator's pool proposals, with the new pool form above them while `creating`. The list reads only while
+ * `active`, and reads again when it shows. The form and a closing step in progress keep their state while the list is
+ * hidden or its details are closed. A new proposal clears the search, so the list shows it. A read that the venue
+ * refused hides the list until a later read succeeds.
+ */
+export function PoolProposals({
+  admin,
+  pools,
+  active,
+  creating,
+  onNewPoolClose,
+}: {
+  admin: Admin;
+  pools: readonly PoolSummary[];
+  active: boolean;
+  creating: boolean;
+  onNewPoolClose: () => void;
+}) {
+  const proposals = usePermittedRead(
+    useAsync((signal) => admin.listPoolProposals({ signal }), { pollWhile: () => true, enabled: active }),
+  );
+  const closing = useProposalClosing(admin, proposals.reload);
+  const [proposedCount, setProposedCount] = useState(0);
 
-  function onClose() {
-    setCreating(false);
+  function onProposed() {
+    setProposedCount((count) => count + 1);
+    onNewPoolClose();
   }
 
   return (
-    <section className="grid gap-4">
-      <div className="flex items-center justify-between">
-        <h2>Pool proposals</h2>
-        {!creating && (
-          <Button onClick={onNewPool}>
-            <Plus aria-hidden="true" />
-            New pool
-          </Button>
-        )}
-      </div>
+    <div className="grid gap-6">
       {creating && (
-        <NewPool admin={admin} pools={pools} onClose={onClose} onChange={proposals.reload} proposals={proposals.data} />
+        <NewPool
+          admin={admin}
+          pools={pools}
+          onClose={onNewPoolClose}
+          onProposed={onProposed}
+          onChange={proposals.reload}
+          proposals={proposals.data}
+        />
       )}
-      <ErrorBanner error={proposals.error} title={proposalLoadError} onRetry={proposals.reload} />
-      {/* A failed refresh keeps the last list, so a recovery in progress stays on screen. */}
-      {proposals.data?.map((proposal) => (
-        <Card key={proposal.requestId} className="pool-catalogue-card">
-          <h3>{`${proposal.base.id}/${proposal.quote.id} · ${proposalStatusLabels[proposal.status]}`}</h3>
-          <ProposalTerms terms={proposal} />
-          {proposal.status === 'UNPUBLISHED' && (
-            <p className="text-sm">
-              Canton has not confirmed this proposal yet. If it is never published, recover the seed after the deadline.
-            </p>
-          )}
-          {proposal.seed && (
-            <ProposalSeed admin={admin} proposal={proposal} seed={proposal.seed} onChange={proposals.reload} />
-          )}
-        </Card>
-      ))}
-    </section>
+      <PoolProposalTable<PoolProposal>
+        proposals={proposals.data}
+        error={proposals.error}
+        onRefresh={proposals.reload}
+        inactive={!active}
+        searchResetKey={proposedCount}
+        getRowKey={({ requestId }) => requestId}
+        getStatus={({ status }) => proposalStatuses[status]}
+        getSearchFields={() => []}
+        empty="No pool proposals yet."
+        renderDetails={(proposal) => <OperatorProposalDetails proposal={proposal} closing={closing} />}
+      />
+    </div>
   );
 }
 
@@ -466,42 +535,50 @@ function ReviewCountdown({ untilMs }: { untilMs: number }) {
 
 type Decision = 'accept' | 'reject';
 
+/** The details of a proposal that waits for the DVV: its terms and IDs, then its review and decision. */
 function ProposalReview({
   proposal,
+  state,
   reviewing,
+  pending,
+  error,
   onReview,
   onDecide,
 }: {
   proposal: PoolProposalReview;
+  state: ReviewState;
   reviewing: boolean;
+  /** A decision on any proposal is in progress. */
+  pending: boolean;
+  /** The failure of the last decision on this proposal. */
+  error: Error | undefined;
   onReview: (decision?: PoolProposalDecision) => void;
-  onDecide: (decision: PoolProposalDecision, action: Decision) => Promise<void>;
+  onDecide: (action: Decision) => void;
 }) {
-  const { proposalCid, reviewId, reviewUntilMs } = proposal;
+  const { proposalCid, requestId, reviewId, reviewUntilMs } = proposal;
   const decision = reviewId ? { proposalCid, reviewId } : undefined;
-  const [decided, setDecided] = useState(false);
-  const expired = useTimeReached(reviewUntilMs);
-  const submit = useAction(async (action: Decision) => {
-    if (!decision || Date.now() >= reviewUntilMs) return;
-    await onDecide(decision, action);
-    setDecided(true);
-  });
   function onToggleReview() {
-    submit.clearError();
     onReview(reviewing ? undefined : decision);
   }
 
-  if (decided) return null;
   return (
-    <Card className="pool-catalogue-card">
-      <h3>{`${proposal.base.id}/${proposal.quote.id}`}</h3>
-      <ProposalTerms terms={proposal} provider={proposal.provider} />
-      {expired ? (
+    <div className="grid gap-4">
+      <ProposalTerms
+        terms={proposal}
+        provider={proposal.provider}
+        references={[
+          ['Request ID', requestId],
+          ['Proposal contract ID', proposalCid],
+        ]}
+      />
+      {state === 'closed' ? (
         <p role="status">{reviewClosed}</p>
-      ) : !decision ? (
+      ) : state === 'read-only' || !decision ? (
         <p>Read only. A decision is unavailable for this proposal.</p>
       ) : !reviewing ? (
-        <Button onClick={onToggleReview}>Review proposal</Button>
+        <Button className="justify-self-start" disabled={pending} onClick={onToggleReview}>
+          Review proposal
+        </Button>
       ) : (
         <>
           <p className="text-sm">
@@ -509,66 +586,116 @@ function ProposalReview({
           </p>
           <ReviewCountdown untilMs={reviewUntilMs} />
           <div className="flex flex-wrap gap-2">
-            <Button variant="ghost" disabled={submit.pending} onClick={onToggleReview}>
+            <Button variant="ghost" disabled={pending} onClick={onToggleReview}>
               Cancel
             </Button>
-            <Button variant="outline" disabled={submit.pending} onClick={() => void submit.perform('reject')}>
+            <Button
+              variant="outline"
+              disabled={pending}
+              onClick={() => {
+                onDecide('reject');
+              }}
+            >
               Reject proposal
             </Button>
-            <Button disabled={submit.pending} onClick={() => void submit.perform('accept')}>
+            <Button
+              disabled={pending}
+              onClick={() => {
+                onDecide('accept');
+              }}
+            >
               Accept and create pool
             </Button>
           </div>
-          {submit.pending && <p role="status">Recording decision…</p>}
+          {pending && <p role="status">Recording decision…</p>}
         </>
       )}
-      <ErrorBanner error={submit.error} title="Could not confirm the proposal decision" />
-    </Card>
+      <ErrorBanner error={error} title="Could not confirm the proposal decision" />
+    </div>
   );
 }
 
+/**
+ * The DVV's pool proposals that the ledger still lists. The list reads only while `active`, and reads again when it
+ * shows. Each
+ * proposal shows whether the DVV can decide it, and a local timer closes its review when the window ends, without a
+ * read. One decision runs at a time, and it keeps its state while the list is hidden or its details are closed. A
+ * decided proposal leaves the list at once. A read that the venue refused hides the list and ends the review in
+ * progress until a later read succeeds.
+ */
 export function PoolProposalReviews({
   governance,
+  active,
   onCreated,
 }: {
   governance: DexClient['governance'];
+  active: boolean;
   onCreated: (poolId: string) => void;
 }) {
-  const reviews = useAsync((signal) => governance.listPoolProposalReviews({ signal }), { pollWhile: () => true });
+  const reviews = usePermittedRead(
+    useAsync((signal) => governance.listPoolProposalReviews({ signal }), { pollWhile: () => true, enabled: active }),
+  );
   const [selected, setSelected] = useState<PoolProposalDecision>();
-  // A failed refresh keeps the last list and the review in progress.
-  const rows = reviews.data;
+  const [decided, setDecided] = useState<ReadonlySet<string>>(new Set());
+  const [lastDecided, setLastDecided] = useState<string>();
+  // A transient failure of a refresh keeps the last list and the review in progress.
+  const rows = reviews.data?.filter(({ proposalCid }) => !decided.has(proposalCid));
   const current =
     selected && rows?.find((row) => row.proposalCid === selected.proposalCid && row.reviewId === selected.reviewId);
-  if (selected && rows && !current) setSelected(undefined);
+  const refused = reviews.error !== undefined && isAccessRefused(reviews.error);
+  if (selected && (refused || (rows && !current))) setSelected(undefined);
+  const nowMs = Date.now();
+  useTimeReached(findNextReviewEndMs(rows, nowMs));
 
-  async function onDecide(decision: PoolProposalDecision, action: Decision) {
+  const decide = useAction(async (decision: PoolProposalDecision, action: Decision) => {
+    setLastDecided(decision.proposalCid);
     try {
       if (action === 'reject') await governance.rejectPoolProposal(decision);
       else {
         const { poolId } = await governance.acceptPoolProposal(decision);
         onCreated(poolId);
       }
+      setDecided((previous) => new Set(previous).add(decision.proposalCid));
     } finally {
-      setSelected((active) => (active === selected ? undefined : active));
+      setSelected((shown) => (shown === selected ? undefined : shown));
       reviews.reload();
     }
+  });
+
+  function onDecide(proposal: PoolProposalReview, action: Decision) {
+    const { proposalCid, reviewId } = proposal;
+    if (!reviewId || getReviewState(proposal, Date.now()) !== 'pending') return;
+    void decide.perform({ proposalCid, reviewId }, action);
+  }
+
+  function onReview(decision?: PoolProposalDecision) {
+    decide.clearError();
+    setSelected(decision);
   }
 
   return (
-    <section className="grid gap-4">
-      <h2>Pending pool proposals</h2>
-      <ErrorBanner error={reviews.error} title={proposalLoadError} onRetry={reviews.reload} />
-      {rows?.length === 0 && <p>No pending proposals.</p>}
-      {rows?.map((proposal) => (
+    <PoolProposalTable<PoolProposalReview>
+      proposals={rows}
+      error={reviews.error}
+      onRefresh={reviews.reload}
+      inactive={!active}
+      getRowKey={({ proposalCid }) => proposalCid}
+      getStatus={(proposal) => reviewStatuses[getReviewState(proposal, nowMs)]}
+      getSearchFields={({ proposalCid, provider }) => [proposalCid, provider]}
+      empty="No pending proposals."
+      renderDetails={(proposal) => (
         <ProposalReview
-          key={proposal.proposalCid}
           proposal={proposal}
+          state={getReviewState(proposal, nowMs)}
           reviewing={current === proposal}
-          onReview={setSelected}
-          onDecide={onDecide}
+          pending={decide.pending}
+          error={lastDecided === proposal.proposalCid ? decide.error : undefined}
+          onReview={onReview}
+          onDecide={(action) => {
+            onDecide(proposal, action);
+          }}
         />
-      ))}
-    </section>
+      )}
+    />
   );
 }

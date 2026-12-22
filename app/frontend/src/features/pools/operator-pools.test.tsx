@@ -109,6 +109,47 @@ describe('operator pool page', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Pools' }));
   });
 
+  it('shows All pools first, opens Pool proposals for a new pool and shows neither view on a pool page', async () => {
+    const client = createOperatorClient();
+    const { listPoolProposals, loadPoolProposalOptions } = client.admin;
+    loadPoolProposalOptions.mockResolvedValue({
+      operator: 'operator::venue',
+      dvv: 'dvv::venue',
+      factoryCid: 'factory',
+      registryCid: 'registry',
+      settlementDeadline: new Date(Date.now() + 900_000).toISOString(),
+      reviewUntilMs: Date.now() + 795_000,
+      tokens: [{ admin: 'dvv::venue', id: 'dCBTC', decimals: 6 }],
+    });
+    render(<VenuePools client={client} role="OPERATOR" />);
+    await screen.findByRole('group', { name: pool.name });
+    expect(screen.getAllByRole('tab').map(({ textContent }) => textContent)).toEqual(['All pools', 'Pool proposals']);
+    expect(screen.getByRole('tab', { name: 'All pools' }).getAttribute('aria-selected')).toBe('true');
+    expect(listPoolProposals).not.toHaveBeenCalled();
+
+    await clickButton('New pool');
+    expect(screen.getByRole('tab', { name: 'Pool proposals' }).getAttribute('aria-selected')).toBe('true');
+    const baseAmount = await screen.findByLabelText<HTMLInputElement>('Base amount for seed');
+    fireEvent.change(baseAmount, { target: { value: '0.5' } });
+    expect(screen.queryByRole('button', { name: 'New pool' })).toBeNull();
+    await screen.findByText('No pool proposals yet.');
+    expect(listPoolProposals).toHaveBeenCalledOnce();
+
+    await selectTab('All pools');
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent.click(screen.getByRole('group', { name: pool.name }));
+    await screen.findByRole('heading', { level: 1, name: pool.name });
+    expect(screen.queryByRole('tab', { name: /All pools|Pool proposals/ })).toBeNull();
+    expect(listPoolProposals).toHaveBeenCalledOnce();
+
+    await clickButton('All pools');
+    await selectTab('Pool proposals');
+    expect(screen.getByLabelText<HTMLInputElement>('Base amount for seed').value).toBe('0.5');
+    await waitFor(() => {
+      expect(listPoolProposals).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('shows every decimal place of each reserve, two of the value and spot price, and no token initials', async () => {
     const client = createOperatorClient();
     const bitcoinPool: PoolSummary = {

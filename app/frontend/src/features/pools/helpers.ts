@@ -4,6 +4,7 @@ import {
   type CancelReason,
   type LiquidityRequestState,
   type LiquidityRequestSummary,
+  type PoolProposalTerms,
   type PoolReserves,
   type PoolSummary,
   type Position,
@@ -12,10 +13,12 @@ import {
   type SwapSettlement,
 } from '@canton-dex/client';
 import {
+  calculateLiquidityRatio,
   DAML_DECIMAL_PLACES,
   decimalToUnits,
   isPositiveDecimal,
   isQuantized,
+  isSameAmount,
   MAX_SETTLEMENT_DEFERRALS,
   unitsToDecimal,
 } from '@canton-dex/shared';
@@ -460,6 +463,19 @@ export function formatGroupedAmount(amount: string) {
   const [whole = '0', fraction = ''] = amount.split('.');
   const shownFraction = fraction.replace(/0+$/, '');
   return `${groupThousands(BigInt(whole))}${shownFraction ? `.${shownFraction}` : ''}`;
+}
+
+/**
+ * The opening price of a pool proposal: quote tokens per base token at its seed, rounded down to the Daml decimal
+ * places, or `<0.0000000001` when it rounds down to zero. `grouped` groups the whole part in threes, as a table shows it.
+ */
+export function formatOpeningPrice(
+  { base, quote }: Pick<PoolProposalTerms, 'base' | 'quote'>,
+  { grouped = false }: { grouped?: boolean } = {},
+) {
+  const price = calculateLiquidityRatio(DAML_DECIMAL_PLACES, 'down', '1', quote.amount, base.amount);
+  if (isSameAmount(price, '0')) return `<${unitsToDecimal(1n)}`;
+  return grouped ? formatGroupedAmount(price) : price;
 }
 
 /** A pool reserve with every decimal place the venue reports and its token, or `Unavailable` while it is unknown. */
