@@ -68,7 +68,7 @@ function getSwapPricingPool({ poolContract, poolState, configuration }: Settleme
     quoteReserve: parseDecimal(poolState.value.quoteReserve),
     baseDecimals: parseTokenDecimals(poolContract.value.baseToken),
     quoteDecimals: parseTokenDecimals(poolContract.value.quoteToken),
-    feeBps: parseFeeBps(configuration),
+    feeBps: parseFeeBps(configuration.value),
   };
 }
 

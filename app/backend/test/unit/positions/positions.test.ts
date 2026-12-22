@@ -23,6 +23,7 @@ const lp = (poolId: string, available: string, locked = '0', admin = 'dvv'): Bal
   instrumentId: `lp:${poolId}`,
   available,
   locked,
+  largestUnlocked: available,
 });
 const bitcoinPosition: Position = {
   poolId: 'bitcoin-pool',
@@ -75,7 +76,7 @@ describe.skipIf(!hasDatabase)('positions', () => {
         },
       ],
     ],
-    ['no lp', [{ admin: 'dvv', instrumentId: 'dCBTC', available: '1000', locked: '0' }], []],
+    ['no lp', [{ admin: 'dvv', instrumentId: 'dCBTC', available: '1000', locked: '0', largestUnlocked: '1000' }], []],
     ['an empty holding', [lp('bitcoin-pool', '0')], []],
     ['no pool state', [lp('unavailable-pool', '3')], []],
     ['another registry', [lp('bitcoin-pool', '7.5055534994', '0', 'other-registry')], []],

@@ -10,6 +10,7 @@ import type { Db, DepositRequestsTable, StoredRequestPreparations } from '../pla
 import {
   createSettlementStore,
   loadRequestPage,
+  requestPartyId,
   saveRequestPreparation,
   requestStateColumns,
   toRequestState,
@@ -18,13 +19,15 @@ import {
 import { toIsoInstant } from '../platform/helpers.js';
 
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'base_amount', 'quote_amount', 'created_at'] as const;
-const summaryColumns = [...requestColumns, ...requestStateColumns] as const;
+const summaryColumns = [...requestColumns, requestPartyId.as('partyId'), ...requestStateColumns] as const;
 
-type DepositRow = Pick<Selectable<DepositRequestsTable>, (typeof requestColumns)[number]>;
+type DepositRow = Pick<Selectable<DepositRequestsTable>, (typeof requestColumns)[number]> &
+  Pick<DepositRequest, 'partyId'>;
 function toDepositRequest(row: DepositRow & RequestStateRow): DepositRequest {
   return {
     requestId: row.id,
     traderAccountId: row.trader_account_id,
+    partyId: row.partyId,
     poolId: row.pool_id,
     baseAmount: unitsToDecimal(decimalToUnits(row.base_amount)),
     quoteAmount: unitsToDecimal(decimalToUnits(row.quote_amount)),

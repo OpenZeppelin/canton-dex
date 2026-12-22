@@ -87,7 +87,7 @@ export async function prepareSwapRecovery(
     reportedAtMs: Date.now(),
   });
   if (preparation && !api.isPreparationExpired(preparation.expiresAt)) return toPreparation(preparation);
-  const exercise = api.createSwapRecoveryExercise(recovery.allocationInterfaceId, cid, partyId);
+  const exercise = api.createAllocationWithdrawalExercise(recovery.allocationInterfaceId, cid, partyId);
   const command = {
     partyId,
     synchronizerId: recovery.synchronizerId,

@@ -66,6 +66,7 @@ export function createStoredDepositPreparation(
 export function mockDepositReader() {
   vi.spyOn(packages, 'loadPackages').mockResolvedValue(venueTemplates);
   vi.spyOn(venue, 'loadVenueDvv').mockResolvedValue('dvv');
+  vi.spyOn(venue, 'loadSubmittingVenueDvv').mockResolvedValue('dvv');
   vi.spyOn(venue.operatorLedger, 'loadPrimaryParty').mockResolvedValue('operator');
 }
 

@@ -11,7 +11,11 @@ const POLL_MS = 60_000;
  */
 export function useAsync<T>(
   load: (signal: AbortSignal) => Promise<T>,
-  { pollWhile, enabled = true }: { pollWhile?: (data: T) => boolean; enabled?: boolean } = {},
+  {
+    pollWhile,
+    enabled = true,
+    reloadKey,
+  }: { pollWhile?: (data: T) => boolean; enabled?: boolean; reloadKey?: unknown } = {},
 ) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<Error>();
@@ -59,7 +63,7 @@ export function useAsync<T>(
       clearTimeout(pollTimer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [reloads, enabled]);
+  }, [reloads, enabled, reloadKey]);
 
   return {
     data,
@@ -69,6 +73,9 @@ export function useAsync<T>(
     }, []),
   };
 }
+
+/** What `useAsync` returns: the last data read, the error of the last read and a way to read again. */
+export type AsyncRead<T> = ReturnType<typeof useAsync<T>>;
 
 /** Runs one call at a time, so a double click cannot submit twice: a call made while another runs returns undefined. */
 export function useAction<A extends unknown[], T>(run: (...args: A) => Promise<T>) {

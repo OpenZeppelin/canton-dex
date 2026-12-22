@@ -104,15 +104,13 @@
   padding-block: 0.5rem;
   color: var(--workspace-accent-text);
 }
-.decision,
-.access-ready p {
+.decision {
   display: flex;
   align-items: center;
   gap: 0.55rem;
   font-weight: 600;
 }
-.decision::before,
-.access-ready p::before {
+.decision::before {
   content: '';
   width: 0.56rem;
   height: 0.56rem;
@@ -123,13 +121,9 @@
 .decision.rejected::before {
   background: var(--destructive);
 }
-.access-ready {
-  padding: clamp(1.25rem, 3vw, 2rem);
-  display: flex;
-  flex-flow: row wrap;
-  gap: 1rem;
-  align-items: center;
-  justify-content: space-between;
+/* The badge beside the applicant's name shows the decision, so the operator's review panel adds no dot. */
+.review-panel .decision::before {
+  content: none;
 }
 .onboarding-review-layout {
   display: grid;
@@ -141,10 +135,30 @@
   position: sticky;
   top: 1.5rem;
 }
-.operator-page [data-slot='data-table'] {
-  min-width: 0;
-  border-radius: 1.2rem;
-  background: var(--card);
+/* The onboarding table: the request table's style, with the widths of its own columns beside the details column. */
+.request-table-col-applicant {
+  width: 40%;
+}
+.request-table-col-country {
+  width: 14%;
+}
+.request-table-col-submitted {
+  width: 20%;
+}
+.request-table-col-review {
+  width: 20%;
+}
+.onboarding-table-applicant {
+  height: auto;
+  max-width: 100%;
+  padding: 0;
+  justify-content: flex-start;
+  color: var(--workspace-accent);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .venue-workspace input:not([type='checkbox']) {
   min-width: 0;

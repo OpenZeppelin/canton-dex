@@ -27,28 +27,29 @@ export interface AuthAdapter {
 /** A token that expires sooner than this is refreshed before it is used. */
 const MIN_TOKEN_VALIDITY_SECONDS = 30;
 
-/**
- * The session check leaves the page and returns to the bare redirect URI, so a reload of the Account activity loses its
- * fragment. Only this flag crosses the round trip: never a fragment, a code or a token.
- */
-const RESTORE_ACTIVITY_KEY = 'restore-account-activity';
+// The session check returns to the bare redirect URI. Only known pages may survive the round trip.
+const RESTORE_PAGE_KEY = 'restore-page';
+const pageHashes = [accountActivityHash, '#pools', '#faucet'];
 
-function rememberAccountActivity() {
+function rememberPage() {
   try {
-    if (window.location.hash === accountActivityHash) sessionStorage.setItem(RESTORE_ACTIVITY_KEY, 'true');
+    const { hash } = window.location;
+    if (pageHashes.includes(hash)) sessionStorage.setItem(RESTORE_PAGE_KEY, hash);
   } catch {
-    // Blocked storage only opens Account without its activity.
+    // Blocked storage opens Account.
   }
 }
 
-/** Opens the Account activity again once Keycloak has removed its callback parameters from the URL. */
-function restoreAccountActivity() {
+/** Opens the page again once Keycloak has removed its callback parameters from the URL. */
+function restorePage() {
   try {
-    if (sessionStorage.getItem(RESTORE_ACTIVITY_KEY) === null) return;
-    sessionStorage.removeItem(RESTORE_ACTIVITY_KEY);
-    if (window.location.hash === '') window.history.replaceState(window.history.state, '', accountActivityHash);
+    const hash = sessionStorage.getItem(RESTORE_PAGE_KEY);
+    if (hash === null) return;
+    sessionStorage.removeItem(RESTORE_PAGE_KEY);
+    if (window.location.hash === '' && pageHashes.includes(hash))
+      window.history.replaceState(window.history.state, '', hash);
   } catch {
-    // Blocked storage only opens Account without its activity.
+    // Blocked storage opens Account.
   }
 }
 
@@ -92,11 +93,11 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
       keycloak.onAuthLogout = publishSession;
       keycloak.onTokenExpired = refreshInBackground;
       window.addEventListener('online', refreshInBackground);
-      rememberAccountActivity();
+      rememberPage();
       // The app has no silent-check page, so the login iframe is off.
       keycloak.init({ onLoad: 'check-sso', pkceMethod: 'S256', checkLoginIframe: false, redirectUri }).then(
         () => {
-          restoreAccountActivity();
+          restorePage();
           publishSession();
         },
         (cause: unknown) => {
@@ -115,7 +116,7 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
     },
     getSnapshot: () => state,
     login() {
-      rememberAccountActivity();
+      if (window.location.hash === accountActivityHash) rememberPage();
       return keycloak.login({ redirectUri });
     },
     register: () => keycloak.register({ redirectUri }),

@@ -21,8 +21,15 @@ import {
   type Template,
 } from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
+import { parsePoolInstrument } from './helpers.js';
 import { loadPausedPoolIds } from './store.js';
-import { createCachedLoader, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
+import {
+  createCachedLoader,
+  requireObject,
+  requireText,
+  toDisclosedContract,
+  type JsonObject,
+} from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
@@ -31,11 +38,11 @@ type FactoryKind = 'allocationFactory' | 'settlementFactory';
 
 /** The configuration's factory contract IDs for these pool tokens and kinds, in token order. */
 export function getFactoryCids(
-  config: Contract,
+  settings: JsonObject,
   tokens: readonly ('base' | 'quote' | 'lp')[],
   factoryKinds: readonly FactoryKind[],
 ) {
-  const factories = requireObject(config.value.factories);
+  const factories = requireObject(settings.factories);
   return tokens.flatMap((token) => factoryKinds.map((kind) => requireText(requireObject(factories[token])[kind])));
 }
 
@@ -105,8 +112,8 @@ export function parseTokenDecimals(token: unknown): number {
   return decimals;
 }
 
-/** The pool fee in basis points of the configuration. The ledger writes a Daml `Int` as text. */
-export const parseFeeBps = (config: Contract) => Number(requireText(config.value.feeBps));
+/** The pool fee in basis points of a configuration or proposal. The ledger writes a Daml `Int` as text. */
+export const parseFeeBps = (settings: JsonObject) => Number(requireText(settings.feeBps));
 
 /** A pool's reserves, LP supplies and token precisions: what its settlement reads and changes. */
 export type PoolLiquidity = PoolReserves & TokenPrecisions;
@@ -127,22 +134,23 @@ function toPoolSummary(
   states: readonly Contract[] | undefined,
   pausedPoolIds: ReadonlySet<string>,
 ): PoolSummary {
-  const parseInstrument = (token: unknown) => requireObject(requireObject(token).instrument);
-  const baseSymbol = requireText(parseInstrument(pool.baseToken).id);
-  const quoteSymbol = requireText(parseInstrument(pool.quoteToken).id);
-  const lpInstrument = parseInstrument(pool.lpToken);
+  const { id: baseSymbol, admin: baseAdmin } = parsePoolInstrument(pool.baseToken);
+  const { id: quoteSymbol, admin: quoteAdmin } = parsePoolInstrument(pool.quoteToken);
+  const { id: lpSymbol, admin: lpAdmin } = parsePoolInstrument(pool.lpToken);
   const state = findPoolState(states);
   return {
     poolId,
     name: `${baseSymbol}/${quoteSymbol}`,
     baseSymbol,
     quoteSymbol,
+    baseAdmin,
+    quoteAdmin,
     baseDecimals: parseTokenDecimals(pool.baseToken),
     quoteDecimals: parseTokenDecimals(pool.quoteToken),
     hasPoolAccess,
     spotPrice: calculateSpotPrice(state),
-    lpSymbol: requireText(lpInstrument.id),
-    lpAdmin: requireText(lpInstrument.admin),
+    lpSymbol,
+    lpAdmin,
     reserves: state ? parsePoolReserves(pool, state) : null,
     paused: pausedPoolIds.has(poolId),
   };
@@ -158,8 +166,8 @@ export const loadSynchronizerId = createCachedLoader(async () => {
   return requireText(synchronizers[0]?.synchronizerId);
 });
 
-/** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
-export async function loadVenueDvv(operator: string, forSubmission = false): Promise<string | null> {
+/** The venue DVV the operator service reads as, with the service's rights, or null when it cannot act as the operator. */
+async function findVenueDvvRights(operator: string) {
   const rights = await listServiceUserRights(operatorLedger);
   if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === operator)) return null;
   const readers = rights
@@ -168,8 +176,23 @@ export async function loadVenueDvv(operator: string, forSubmission = false): Pro
   const [dvv] = readers;
   if (!dvv || readers.length !== 1)
     throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+  return { dvv, rights };
+}
+
+/** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
+export async function loadVenueDvv(operator: string): Promise<string | null> {
+  return (await findVenueDvvRights(operator))?.dvv ?? null;
+}
+
+/**
+ * The venue DVV for a command the operator service submits, or null as `loadVenueDvv`. A service that could also act
+ * as the DVV could accept its own proposal, so it is refused.
+ */
+export async function loadSubmittingVenueDvv(operator: string): Promise<string | null> {
+  const venue = await findVenueDvvRights(operator);
+  if (!venue) return null;
+  const { dvv, rights } = venue;
   if (
-    forSubmission &&
     rights.some(
       ({ kind }) => kind && ('CanActAsAnyParty' in kind || ('CanActAs' in kind && kind.CanActAs.value.party === dvv)),
     )

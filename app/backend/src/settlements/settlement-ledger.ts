@@ -59,7 +59,7 @@ export async function listSettlementDisclosures(
   const disclosures = await listTokenDisclosures(
     dvv,
     [
-      ...getFactoryCids(configuration, tokens, ['allocationFactory', 'settlementFactory']),
+      ...getFactoryCids(configuration.value, tokens, ['allocationFactory', 'settlementFactory']),
       requireText(poolState.value.baseHoldingCid),
       requireText(poolState.value.quoteHoldingCid),
     ],

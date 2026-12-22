@@ -12,11 +12,11 @@ import {
   authorizePoolProposal,
   listPoolProposalReviews,
   listPoolProposals,
-  listPoolSeeds,
   listPools,
   loadPoolProposalOptions,
   pausePool,
   recoverPoolSeed,
+  rejectPoolProposal,
   resumePool,
   reviewPoolProposal,
   withdrawPoolProposal,
@@ -32,7 +32,6 @@ export function registerVenueRoutes(app: FastifyInstance, services: VenueService
     loadPoolProposalOptions(services.db, requireCaller(request)),
   );
   app.get(proposals, { config: operator }, (request) => listPoolProposals(services.db, requireCaller(request)));
-  app.get(`${proposals}/seeds`, { config: operator }, (request) => listPoolSeeds(services.db, requireCaller(request)));
   app.post<{ Params: LiquidityRequestPath; Body: SeedRecovery }>(
     `${proposals}/:requestId/recovery`,
     { config: operator, schema: { params: LiquidityRequestPath, body: SeedRecovery } },
@@ -62,6 +61,11 @@ export function registerVenueRoutes(app: FastifyInstance, services: VenueService
     `${governance}/accept`,
     { config, schema: { body: PoolProposalDecision } },
     (request) => acceptPoolProposal(services.db, requireCaller(request), request.body),
+  );
+  app.post<{ Body: PoolProposalDecision }>(
+    `${governance}/reject`,
+    { config, schema: { body: PoolProposalDecision } },
+    (request) => rejectPoolProposal(services.db, requireCaller(request), request.body),
   );
 
   app.get('/v1/pools', { config: { access: 'authenticated' } }, (request) =>

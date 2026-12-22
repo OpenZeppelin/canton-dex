@@ -87,11 +87,11 @@ describe('pool proposals', () => {
       { ...options, tokens: [{ admin: dvv, id: 'silver', decimals: 11 }] },
     ],
     ['proposal list', 'listPoolProposals', {}],
-    ['seed list', 'listPoolSeeds', [{}]],
+    ['seed state', 'listPoolProposals', [{ ...terms, requestId, status: 'EXPIRED', seed: { base: 'spent' } }]],
     [
       'proposal deadline',
       'listPoolProposals',
-      [{ ...terms, requestId, status: 'PENDING', settlementDeadline: 'invalid' }],
+      [{ ...terms, requestId, status: 'PENDING', seed: null, settlementDeadline: 'invalid' }],
     ],
   ] as const)('rejects an invalid %s', async (_, method, body) => {
     const { client } = createClientWith(body);
@@ -99,7 +99,7 @@ describe('pool proposals', () => {
   });
 
   it('loads options, reviews and authorizes the same terms, then lists pending proposals', async () => {
-    const proposals = [{ ...terms, requestId, status: 'PENDING' }];
+    const proposals = [{ ...terms, requestId, status: 'PENDING', seed: null }];
     const { client, calls } = createClientAnswering(({ url }) =>
       createJsonResponse(200, url === route ? proposals : url.endsWith('/options') ? options : { requestId }),
     );
@@ -125,24 +125,22 @@ describe('pool proposals', () => {
     await expect(client.admin.authorizePoolProposal(requestId, terms)).rejects.toMatchObject({ kind });
   });
 
-  it('lists seed funds and requests withdrawals by request ID and side only', async () => {
+  it('lists proposals with their seeds and requests withdrawals by request ID and side only', async () => {
     const seed = {
-      requestId,
-      settlementDeadline,
-      base: { id: terms.base.id, amount: terms.base.amount, recovered: false },
-      quote: null,
-      canWithdrawProposal: false,
+      base: 'locked',
+      quote: 'unfunded',
       recoverAfterMs: Date.parse(settlementDeadline),
       canRecover: true,
     };
-    const { client, calls } = createClientAnswering(({ url }) =>
-      createJsonResponse(200, url.endsWith('/seeds') ? [seed] : { requestId }),
+    const proposal = { ...terms, requestId, status: 'UNPUBLISHED', seed };
+    const { client, calls } = createClientAnswering(({ method }) =>
+      createJsonResponse(200, method === 'GET' ? [proposal] : { requestId }),
     );
-    await expect(client.admin.listPoolSeeds()).resolves.toEqual([seed]);
+    await expect(client.admin.listPoolProposals()).resolves.toEqual([proposal]);
     await client.admin.recoverPoolSeed(requestId, { side: 'base' });
     await client.admin.withdrawPoolProposal(requestId);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
-      ['GET', route + '/seeds', undefined],
+      ['GET', route, undefined],
       ['POST', route + '/' + requestId + '/recovery', JSON.stringify({ side: 'base' })],
       ['POST', route + '/' + requestId + '/withdraw', undefined],
     ]);
@@ -152,18 +150,21 @@ describe('pool proposals', () => {
   const decision = { proposalCid: id, reviewId };
   const proposal = { ...terms, requestId, proposalCid: id, provider: operator, reviewUntilMs: 1, reviewId };
 
-  it('lists proposals for the DVV and sends only the proposal CID and review ID to accept', async () => {
+  it('lists proposals for the DVV and sends only the proposal CID and review ID for each decision', async () => {
     const reviews = [proposal, { ...proposal, proposalCid: 'external', reviewId: null }];
     const accepted = { proposalCid: id, poolId: 'pool' };
-    const { client, calls } = createClientAnswering(({ method }) =>
-      createJsonResponse(200, method === 'GET' ? reviews : accepted),
+    const rejected = { proposalCid: id };
+    const { client, calls } = createClientAnswering(({ method, url }) =>
+      createJsonResponse(200, method === 'GET' ? reviews : url.endsWith('/accept') ? accepted : rejected),
     );
     await expect(client.governance.listPoolProposalReviews()).resolves.toEqual(reviews);
-    await expect(client.governance.acceptPoolProposal(decision)).resolves.toEqual(accepted);
+    await expect(client.governance.acceptPoolProposal(proposal)).resolves.toEqual(accepted);
+    await expect(client.governance.rejectPoolProposal(proposal)).resolves.toEqual(rejected);
     const path = 'https://venue.example.com/v1/governance/pool-proposals';
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ['GET', path, undefined],
       ['POST', `${path}/accept`, JSON.stringify(decision)],
+      ['POST', `${path}/reject`, JSON.stringify(decision)],
     ]);
   });
 
@@ -175,9 +176,18 @@ describe('pool proposals', () => {
   it.each([
     ['another proposal', { proposalCid: 'other', poolId: 'pool' }, 200, 'response'],
     ['an outdated review', { detail: 'Review changed' }, 409, 'http'],
-  ] as const)('rejects acceptance with %s', async (_label, body, status, kind) => {
+  ] as const)('rejects a decision with %s', async (_label, body, status, kind) => {
     const { client } = createClientWith(body, status);
     await expect(client.governance.acceptPoolProposal(decision)).rejects.toMatchObject({ kind });
+    await expect(client.governance.rejectPoolProposal(decision)).rejects.toMatchObject({ kind });
+  });
+
+  it.each([
+    ['another proposal', { proposalCid: 'other' }],
+    ['a pool acceptance', { proposalCid: id, poolId: 'pool' }],
+  ] as const)('does not confirm a rejection when the venue returns %s', async (_label, body) => {
+    const { client } = createClientWith(body);
+    await expect(client.governance.rejectPoolProposal(decision)).rejects.toMatchObject({ kind: 'response' });
   });
 });
 
@@ -188,6 +198,8 @@ it('returns every reported pool and its access status from the authenticated cat
       name: 'dCBTC/cUSDC',
       baseSymbol: 'dCBTC',
       quoteSymbol: 'cUSDC',
+      baseAdmin: 'dvv',
+      quoteAdmin: 'dvv',
       baseDecimals: 8,
       quoteDecimals: 6,
       hasPoolAccess: true,
@@ -202,6 +214,8 @@ it('returns every reported pool and its access status from the authenticated cat
       name: 'deXAU/cUSDC',
       baseSymbol: 'deXAU',
       quoteSymbol: 'cUSDC',
+      baseAdmin: 'dvv',
+      quoteAdmin: 'dvv',
       baseDecimals: 3,
       quoteDecimals: 6,
       hasPoolAccess: false,
@@ -338,6 +352,7 @@ describe('withdrawal requests', () => {
       ...input,
       requestId,
       traderAccountId: 'trader',
+      partyId: 'trader::party',
       status: 'pending',
       createdAt: onboarding.createdAt,
     };
@@ -401,6 +416,7 @@ describe('deposit requests', () => {
     quoteAmount: '9007199254740993.1245',
     requestId,
     traderAccountId: 'trader',
+    partyId: 'trader::party',
     createdAt: onboarding.createdAt,
   };
 
@@ -522,6 +538,8 @@ describe('onboarding routes', () => {
         name: 'USDC/EURC',
         baseSymbol: 'USDC',
         quoteSymbol: 'EURC',
+        baseAdmin: 'dvv',
+        quoteAdmin: 'dvv',
         baseDecimals: 6,
         quoteDecimals: 6,
         hasPoolAccess: true,

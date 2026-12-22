@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDemoPoolSpecs, getSeededPoolCatalog } from '../pool-catalog.js';
+import { createDemoPoolSpecs, getSeededPoolCatalog, getOperatorFunds } from '../pool-catalog.js';
 
 const catalog = { pools: createDemoPoolSpecs('demo'), templateId: 'pool', dvv: 'venue', seedComplete: true };
 const contracts = catalog.pools.map(({ poolId, baseInstrumentId, quoteInstrumentId }) => ({
@@ -29,5 +29,15 @@ describe('demo pool catalog on restart', () => {
     ['unfunded', false],
   ] as const)('treats an empty catalog as %s', (outcome, seedComplete) => {
     expect(getSeededPoolCatalog([], { ...catalog, seedComplete })).toEqual({ outcome, poolIds: [] });
+  });
+});
+
+describe('demo operator funds', () => {
+  it('holds the largest demo reserve of each token', () => {
+    expect(getOperatorFunds()).toEqual([
+      { instrumentId: 'dCBTC', amount: '10' },
+      { instrumentId: 'cUSDC', amount: '1000000' },
+      { instrumentId: 'deXAU', amount: '250' },
+    ]);
   });
 });

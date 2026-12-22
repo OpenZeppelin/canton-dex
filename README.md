@@ -44,6 +44,9 @@ LocalNet ships with public development credentials, including the Keycloak realm
 client secrets under `app/docker/modules/keycloak/conf/data/`; they exist for LocalNet only and must
 never be reused anywhere else. Every port the stack publishes binds to `127.0.0.1`.
 
+In LocalNet, sign in as `operator` (`operator-local`) to propose a pool under **Pools → New pool**.
+The operator needs both reserve tokens. Sign in as `dvv` (`dvv-local`) to review the proposal.
+
 Pool proposals use the [demo reserve instruments](app/demo/reserve-instruments.json) by default.
 To use your DVV's list, set `DEX_RESERVE_INSTRUMENTS_FILE=./reserves.json` in `app/.env.local`.
 The backend reads the file relative to `app/` at startup. Restart it after editing the list.

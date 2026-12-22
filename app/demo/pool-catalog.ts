@@ -1,3 +1,4 @@
+import { decimalToUnits } from '@canton-dex/shared';
 import { requireObject } from '../backend/src/canton/helpers.js';
 import type { Contract } from '../backend/src/canton/ledger.js';
 import { toLpSymbol, toPoolAccountId } from '../backend/src/venue/helpers.js';
@@ -16,6 +17,21 @@ export { toLpSymbol };
 
 /** The registry account the pool factory opens for a pool's reserves. */
 export { toPoolAccountId };
+
+/** What the operator holds of each demo token to seed new pools: the token's largest demo reserve. */
+export function getOperatorFunds() {
+  const funds = new Map<string, string>();
+  for (const { baseInstrumentId, baseAmount, quoteAmount } of demoReserves) {
+    for (const [instrumentId, amount] of [
+      [baseInstrumentId, baseAmount],
+      [demoQuoteInstrumentId, quoteAmount],
+    ] as const) {
+      const held = funds.get(instrumentId);
+      if (!held || decimalToUnits(amount) > decimalToUnits(held)) funds.set(instrumentId, amount);
+    }
+  }
+  return Array.from(funds, ([instrumentId, amount]) => ({ instrumentId, amount }));
+}
 
 export function createDemoPoolSpecs(prefix: string) {
   return demoReserves.map((reserves) => ({

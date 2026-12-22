@@ -77,4 +77,4 @@ The faucet is demo tooling outside the user stories.
 - A party hosted on another participant: LocalNet exposes one participant.
 - A request that expires at settlement after the default ten-minute window: the expiry scenarios use a short deadline instead.
 - A fund return held by a pause: the gap between an attempt closing and its fund return is too short to pause in; `backend/test/unit/liquidity-requests/fund-return.test.ts` covers it.
-- Operator handover and pool creation: not built.
+- Operator handover and pool creation.

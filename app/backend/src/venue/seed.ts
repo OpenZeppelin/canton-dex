@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   ALLOCATION_CANCEL_CHOICE,
   ALLOCATION_WITHDRAW_CHOICE,
-  createSwapRecoveryExercise,
+  createAllocationWithdrawalExercise,
   EMPTY_EXTRA_ARGS,
   findHolding,
   isSameAmount,
@@ -17,12 +17,18 @@ import {
   AllocationV2,
   type AllocationInstructionResult_Output as Output,
 } from '@canton-network/core-token-standard-v2';
-import { parseEpochNanos } from '../canton/helpers.js';
+import { ledgerTimeToleranceMs, parseEpochNanos } from '../canton/helpers.js';
 import { listHoldingContracts } from '../canton/holdings.js';
-import { createExerciseCommand, getChoiceExercises, listActiveEvents, type Transaction } from '../canton/ledger.js';
+import {
+  createExerciseCommand,
+  findRecordTime,
+  getChoiceExercises,
+  listActiveEvents,
+  type Transaction,
+} from '../canton/ledger.js';
 import { HttpError } from '../platform/errors.js';
 import { loadPackages } from './packages.js';
-import { operatorLedger } from './pools.js';
+import { loadSynchronizerId, operatorLedger } from './pools.js';
 import type { DvvSnapshot } from './proposal-ledger.js';
 
 const { AllocationFactory } = AllocationInstructionV2;
@@ -31,7 +37,7 @@ export const allocationFactory = {
   query: AllocationFactory.templateId,
 };
 const allocate = AllocationFactory.AllocationFactory_Allocate;
-const allocationId = AllocationV2.Allocation.templateIdWithPackageId.replace(/^#/, '');
+const allocationInterfaceId = AllocationV2.Allocation.templateIdWithPackageId.replace(/^#/, '');
 const proposeChoice = 'PoolFactory_ProposePool';
 export const withdrawChoice = 'PoolProposal_Withdraw';
 type SeedAllocations = { baseAllocation: string; quoteAllocation: string };
@@ -176,6 +182,33 @@ async function verifySeedFunding(
   }
 }
 
+const NANOS_PER_MS = 1_000_000n;
+
+/**
+ * When the operator can recover each seed: once Canton's record time passes its deadline by the ledger time tolerance,
+ * after which no settlement can use it. Reads the record time once, and only when a deadline passed on this clock.
+ */
+export async function listSeedAvailability(settlementDeadlines: readonly string[]) {
+  const now = Date.now();
+  const recoverAfter = settlementDeadlines.map((deadline) => Date.parse(deadline) + ledgerTimeToleranceMs);
+  // Without a record time no seed is recoverable yet, but the list still loads.
+  const recordTime = recoverAfter.some((ms) => now > ms)
+    ? await loadSynchronizerId()
+        .then((synchronizerId) => findRecordTime(operatorLedger.api, synchronizerId))
+        .catch(() => undefined)
+    : undefined;
+  return recoverAfter.map((recoverAfterMs) => ({
+    recoverAfterMs,
+    canRecover: now > recoverAfterMs && recordTime !== undefined && recordTime > BigInt(recoverAfterMs) * NANOS_PER_MS,
+  }));
+}
+
+export async function loadSeedAvailability(settlementDeadline: string) {
+  const [availability] = await listSeedAvailability([settlementDeadline]);
+  if (!availability) throw new Error('Expected the availability of one seed');
+  return availability;
+}
+
 export async function prepareProposalWithdrawal(cid: string) {
   return createExerciseCommand((await loadPackages()).proposal, cid, withdrawChoice, {});
 }
@@ -187,14 +220,14 @@ export async function prepareSeedRecovery(
   cid: string,
 ) {
   await verifySeedFunding(requestId, terms, [[cid, terms[side]]]);
-  return createSwapRecoveryExercise(allocationId, cid, terms.operator);
+  return createAllocationWithdrawalExercise(allocationInterfaceId, cid, terms.operator);
 }
 
 export function hasSeedRecovery(tx: Transaction, { operator, dvv }: PoolProposalTerms, cid: string) {
   return tx.events.some((event) => {
     if (!('ExercisedEvent' in event)) return false;
     const exercise = event.ExercisedEvent;
-    if (exercise.contractId !== cid || exercise.interfaceId !== allocationId) return false;
+    if (exercise.contractId !== cid || exercise.interfaceId !== allocationInterfaceId) return false;
     const cancelled = exercise.choice === ALLOCATION_CANCEL_CHOICE;
     if (!cancelled && exercise.choice !== ALLOCATION_WITHDRAW_CHOICE) return false;
     if (!isDeepStrictEqual(exercise.actingParties, [cancelled ? dvv : operator])) return false;

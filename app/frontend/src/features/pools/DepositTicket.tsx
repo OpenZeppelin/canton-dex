@@ -7,7 +7,14 @@ import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner } from '../../app/async';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { parseSnapKeyIndex, toError } from '../../app/helpers';
-import { DEFAULT_TOLERANCE_BPS, focusShownElement, formatTolerance } from './helpers';
+import {
+  DEFAULT_TOLERANCE_BPS,
+  focusShownElement,
+  formatBasisPoints,
+  getBalance,
+  getBalanceError,
+  type PoolBalances,
+} from './helpers';
 import { LocalTime } from '../../app/LocalTime';
 import { RequestResult } from './RequestResult';
 import { TolerancePicker } from './TolerancePicker';
@@ -30,6 +37,7 @@ function createDepositFlow({ depositRequests }: DexClient): LiquidityRequestFlow
 
 export function DepositTicket({
   client,
+  balances,
   pool,
   spotPrice,
   canDeposit,
@@ -37,6 +45,7 @@ export function DepositTicket({
   onFinished,
 }: {
   client: DexClient;
+  balances: PoolBalances;
   pool: PoolSummary;
   spotPrice: string | null;
   canDeposit: boolean;
@@ -53,15 +62,24 @@ export function DepositTicket({
   const [reviewing, setReviewing] = useState(false);
   const [keyIndexText, setKeyIndexText] = useState('0');
   const keyIndex = parseSnapKeyIndex(keyIndexText);
-  const liquidityRequest = useLiquidityRequest(client, createDepositFlow(client), poolId, onFinished);
+  const liquidityRequest = useLiquidityRequest(client, createDepositFlow(client), pool, onFinished);
   const { pendingId, recorded } = liquidityRequest;
   const recordedId = recorded?.requestId;
   const amount = input.amount.trim();
   const validAmount =
     isPositiveDecimal(amount) && isQuantized(amount, input.side === 'base' ? baseDecimals : quoteDecimals);
   const needsQuote = canDeposit && validAmount && !pendingId && !recordedId && !reviewing;
+  const balanceError =
+    quote &&
+    (getBalanceError(getBalance(balances, pool.baseAdmin, baseSymbol), quote.baseAmount, baseSymbol) ??
+      getBalanceError(getBalance(balances, pool.quoteAdmin, quoteSymbol), quote.quoteAmount, quoteSymbol));
+  const covered = balances !== 'unavailable' && !balanceError;
+  const canReview = needsQuote && !!quote && covered;
   const canAuthorize =
-    canDeposit && liquidityRequest.canAuthorize && (!liquidityRequest.needsKeyIndex || keyIndex !== undefined);
+    covered &&
+    canDeposit &&
+    liquidityRequest.canAuthorize &&
+    (!liquidityRequest.needsKeyIndex || keyIndex !== undefined);
 
   useEffect(() => {
     if (!needsQuote) return;
@@ -162,8 +180,8 @@ export function DepositTicket({
           <dd>{quote.expectedLpAmount} LP</dd>
           <dt>Minimum LP</dt>
           <dd>{quote.minLpOut} LP</dd>
-          <dt>Tolerance</dt>
-          <dd>{formatTolerance(quote.input.slippageBps)}</dd>
+          <dt>Slippage tolerance</dt>
+          <dd>{formatBasisPoints(quote.input.slippageBps)}</dd>
           <dt>Price range</dt>
           <dd>{`${quote.minRatio}–${quote.maxRatio} ${quoteSymbol} per ${baseSymbol}`}</dd>
           <dt>Settlement deadline</dt>
@@ -193,7 +211,7 @@ export function DepositTicket({
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          if (needsQuote && quote) setReviewing(true);
+          if (canReview) setReviewing(true);
         }}
       >
         <div className="grid gap-3">
@@ -241,7 +259,7 @@ export function DepositTicket({
         <LoadingButton
           type="submit"
           loading={needsQuote && !quote && !quoteError}
-          disabled={!needsQuote || !quote}
+          disabled={!canReview}
           aria-describedby={canDeposit ? undefined : statusId}
         >
           Review deposit
@@ -255,6 +273,11 @@ export function DepositTicket({
         {title}
       </h2>
       {panel}
+      {!pendingId && !recorded && balanceError && (
+        <p role="alert" className="text-xs text-destructive">
+          {balanceError}
+        </p>
+      )}
       <ErrorBanner error={quoteError ?? liquidityRequest.error} title="Deposit request failed" size="compact" />
       <ErrorBanner error={liquidityRequest.followError} title="Could not check the request" size="compact" />
     </>

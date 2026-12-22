@@ -1,4 +1,5 @@
-import type { DexClient, PoolSummary } from '@canton-dex/client';
+import type { Balance, DexClient, PoolSummary } from '@canton-dex/client';
+import * as wallets from '@canton-dex/client/wallets';
 import { vi } from 'vitest';
 
 export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice: string | null = null): PoolSummary {
@@ -7,6 +8,8 @@ export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice:
     name: `${baseSymbol}/cUSDC`,
     baseSymbol,
     quoteSymbol: 'cUSDC',
+    baseAdmin: 'dvv',
+    quoteAdmin: 'dvv',
     baseDecimals: 8,
     quoteDecimals: 6,
     hasPoolAccess: true,
@@ -19,6 +22,15 @@ export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice:
 }
 
 export const reviewablePools = [createPoolForTest('p1', 'dCBTC'), createPoolForTest('p2', 'deXAU')];
+
+export function createBalanceForTest(instrumentId: string, available: string, largestUnlocked = available): Balance {
+  return { admin: 'dvv', instrumentId, available, largestUnlocked, locked: '0' };
+}
+
+export function mockPoolBalances(client: ReturnType<typeof createClientForTest>, balances: Balance[]) {
+  client.faucet.listBalances.mockResolvedValue(balances);
+  vi.spyOn(wallets, 'listCip103Balances').mockResolvedValue(balances);
+}
 
 export function createClientForTest() {
   const unexpected = new Error('Set a response for this DEX client method in the test');
@@ -82,13 +94,13 @@ export function createClientForTest() {
         .fn<DexClient['governance']['listPoolProposalReviews']>()
         .mockRejectedValue(unexpected),
       acceptPoolProposal: vi.fn<DexClient['governance']['acceptPoolProposal']>().mockRejectedValue(unexpected),
+      rejectPoolProposal: vi.fn<DexClient['governance']['rejectPoolProposal']>().mockRejectedValue(unexpected),
     },
     admin: {
       loadPoolProposalOptions: vi.fn<DexClient['admin']['loadPoolProposalOptions']>().mockRejectedValue(unexpected),
       reviewPoolProposal: vi.fn<DexClient['admin']['reviewPoolProposal']>().mockRejectedValue(unexpected),
       authorizePoolProposal: vi.fn<DexClient['admin']['authorizePoolProposal']>().mockRejectedValue(unexpected),
       listPoolProposals: vi.fn<DexClient['admin']['listPoolProposals']>().mockResolvedValue([]),
-      listPoolSeeds: vi.fn<DexClient['admin']['listPoolSeeds']>().mockResolvedValue([]),
       withdrawPoolProposal: vi.fn<DexClient['admin']['withdrawPoolProposal']>().mockRejectedValue(unexpected),
       recoverPoolSeed: vi.fn<DexClient['admin']['recoverPoolSeed']>().mockRejectedValue(unexpected),
       listOnboardings: vi.fn<DexClient['admin']['listOnboardings']>().mockRejectedValue(unexpected),

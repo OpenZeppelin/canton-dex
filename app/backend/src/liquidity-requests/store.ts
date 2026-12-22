@@ -42,6 +42,7 @@ export const requestTables = { deposit: 'deposit_requests', withdrawal: 'withdra
 type LiquidityRequestTable = (typeof requestTables)[LiquidityRequestKind];
 
 const recordedColumn = sql<boolean>`confirmation is not null`.as('recorded');
+export const requestPartyId = sql<string>`preparation #>> '{preparation,command,partyId}'`;
 
 /** Whose request a row is, what was prepared for it and whether Canton recorded it. */
 const selectPreparationColumns = <K extends LiquidityRequestKind>() =>
@@ -211,8 +212,8 @@ export async function loadRequestPage<T extends LiquidityRequestSummary>(
   if (term) {
     const matchingPoolIds = pools.filter(({ name }) => name.toLowerCase().includes(term)).map(({ poolId }) => poolId);
     requests = requests.where((eb) => {
-      const matches = (['id', 'trader_account_id', 'pool_id'] as const).map(
-        (column) => sql<boolean>`strpos(lower(${eb.ref(column)}::text), ${term}) > 0`,
+      const matches = [eb.ref('id'), eb.ref('trader_account_id'), eb.ref('pool_id'), requestPartyId].map(
+        (column) => sql<boolean>`strpos(lower((${column})::text), ${term}) > 0`,
       );
       return eb.or(matchingPoolIds.length ? [...matches, eb('pool_id', 'in', matchingPoolIds)] : matches);
     });
