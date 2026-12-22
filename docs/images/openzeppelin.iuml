@@ -1,0 +1,108 @@
+' OpenZeppelin brand theme for the repository's PlantUML diagrams.
+' Palette and type from the OpenZeppelin Brand Book (Notion: Brand / Brand Elements).
+' Primary: Black #000000, White #FFFFFF, Violet #475AFF, Medium Grey #969696, Light Grey #E2E2E2.
+' Secondary: Light Blue #2E99FF, Cyan #09C2FF, Orange #FF8425.
+' Type: Inter is the primary font; Helvetica, the brand's alternative, is used so that the
+' renderer measures text with the font the SVG names.
+
+!$OZ_BLACK = "#000000"
+!$OZ_WHITE = "#FFFFFF"
+!$OZ_VIOLET = "#475AFF"
+!$OZ_GREY = "#969696"
+!$OZ_LIGHT_GREY = "#E2E2E2"
+!$OZ_LIGHT_BLUE = "#2E99FF"
+!$OZ_CYAN = "#09C2FF"
+!$OZ_ORANGE = "#FF8425"
+' Tints of the brand colors for fills behind black text.
+!$OZ_VIOLET_TINT = "#E3E6FF"
+!$OZ_BLUE_TINT = "#E0F0FF"
+!$OZ_ORANGE_TINT = "#FFEBDB"
+!$OZ_GREY_TINT = "#F4F4F4"
+
+skinparam defaultFontName Helvetica
+skinparam defaultFontColor $OZ_BLACK
+skinparam defaultFontSize 13
+skinparam backgroundColor $OZ_WHITE
+skinparam shadowing false
+skinparam roundCorner 8
+skinparam ArrowColor $OZ_BLACK
+skinparam ArrowFontColor $OZ_BLACK
+skinparam ArrowFontSize 11
+skinparam TitleFontSize 18
+skinparam TitleFontStyle bold
+skinparam LegendBackgroundColor $OZ_GREY_TINT
+skinparam LegendBorderColor $OZ_LIGHT_GREY
+skinparam LegendFontSize 11
+skinparam NoteBackgroundColor $OZ_GREY_TINT
+skinparam NoteBorderColor $OZ_GREY
+
+skinparam activity {
+  BackgroundColor $OZ_WHITE
+  BorderColor $OZ_VIOLET
+  DiamondBackgroundColor $OZ_WHITE
+  DiamondBorderColor $OZ_VIOLET
+  StartColor $OZ_VIOLET
+  EndColor $OZ_VIOLET
+  BarColor $OZ_VIOLET
+}
+skinparam swimlane {
+  BorderColor $OZ_GREY
+  TitleFontStyle bold
+  TitleFontSize 13
+}
+skinparam partition {
+  BorderColor $OZ_VIOLET
+  BackgroundColor $OZ_GREY_TINT
+  FontStyle bold
+}
+skinparam sequence {
+  LifeLineBorderColor $OZ_GREY
+  ParticipantBackgroundColor $OZ_WHITE
+  ParticipantBorderColor $OZ_VIOLET
+  ParticipantFontStyle bold
+  ActorBackgroundColor $OZ_WHITE
+  ActorBorderColor $OZ_VIOLET
+  BoxBorderColor $OZ_LIGHT_GREY
+  GroupBorderColor $OZ_GREY
+  GroupBackgroundColor $OZ_GREY_TINT
+  DividerBackgroundColor $OZ_VIOLET_TINT
+  DividerBorderColor $OZ_VIOLET
+  ReferenceBackgroundColor $OZ_GREY_TINT
+  ReferenceBorderColor $OZ_GREY
+}
+skinparam participant {
+  BackgroundColor $OZ_WHITE
+  BorderColor $OZ_VIOLET
+}
+skinparam actor {
+  BackgroundColor $OZ_WHITE
+  BorderColor $OZ_VIOLET
+}
+skinparam database {
+  BackgroundColor $OZ_WHITE
+  BorderColor $OZ_VIOLET
+}
+skinparam state {
+  BackgroundColor $OZ_WHITE
+  BorderColor $OZ_VIOLET
+  StartColor $OZ_VIOLET
+  EndColor $OZ_VIOLET
+  FontStyle bold
+  AttributeFontStyle plain
+}
+skinparam component {
+  BackgroundColor $OZ_WHITE
+  BorderColor $OZ_VIOLET
+}
+skinparam rectangle {
+  BorderColor $OZ_GREY
+}
+
+' An activity that creates a contract: `:Create **X**; <<created>>`.
+<style>
+activityDiagram {
+  .created {
+    BackgroundColor $OZ_VIOLET_TINT
+  }
+}
+</style>
