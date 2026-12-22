@@ -52,6 +52,18 @@ Pool proposals use the [demo reserve instruments](app/demo/reserve-instruments.j
 To use your DVV's list, set `DEX_RESERVE_INSTRUMENTS_FILE=./reserves.json` in `app/.env.local`.
 The backend reads the file relative to `app/` at startup. Restart it after editing the list.
 
+## Demo videos
+
+Each video shows one flow on LocalNet, next to the contracts and the transactions that it creates on the ledger.
+The videos have captions and no sound.
+
+| Video | Length | Shows |
+|---|---|---|
+| [Create a pool](docs/videos/create-a-pool.mp4) | 31 s | The operator proposes and funds a pool; `dvv` accepts it, which creates the pool |
+| [Provide liquidity](docs/videos/provide-liquidity.mp4) | 28 s | A trader deposits both tokens and receives LP tokens in one transaction |
+| [Swap](docs/videos/swap.mp4) | 28 s | A trader swaps at the pool price; another trader cannot see the transaction |
+| [Fee collection](docs/videos/collect-fees.mp4) | 23 s | The swap fees stay in the pool and raise the value of each LP token |
+
 ## Develop locally
 
 From `app/`, install dependencies for the layers you use.
