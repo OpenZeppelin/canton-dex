@@ -297,6 +297,7 @@ describe.concurrent('Request to provide and withdraw liquidity', () => {
       const trader = await registerSnapPoolTrader(operator, pool);
       const { depositRequests, withdrawalRequests } = trader.client;
       const requestId = randomUUID();
+      await expectProblem(() => quoteDeposit(trader, pool, '0.000001'), 400, 'INVALID_REQUEST');
       const quote = await quoteDeposit(trader, pool, '0.01');
       const { signature } = await signDeposit(trader, requestId, quote);
       const otherHashSignature = trader.wallet.sign(Buffer.alloc(hashLengthBytes).toString('base64'));
