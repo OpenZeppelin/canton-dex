@@ -1,4 +1,4 @@
-import type { SnapWallet } from '@canton-dex/client/wallets';
+import { ApprovalFailure, type SnapWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { listActivityIds } from '../../app/activityReferences';
@@ -72,8 +72,7 @@ it.each([
   expect(findClaim).toHaveBeenCalledExactlyOnceWith('grant');
 });
 
-const claimOutcomes = ['recorded', 'recorded after closing', 'rejected', 'rejected after reconnecting'] as const;
-it.each(claimOutcomes)('resolves a wallet claim %s', async (outcome) => {
+async function prepareWalletClaim() {
   const client = clientForTest();
   const partyId = 'trader::funded';
   const account = { ...createOnboardingIn('COMPLETED'), party: null, verifiedPartyId: partyId };
@@ -101,7 +100,6 @@ it.each(claimOutcomes)('resolves a wallet claim %s', async (outcome) => {
     listAccounts: () => Promise.resolve([{ partyId, disabled: false, primary: true }]),
   });
   const { approveTransaction } = cip103Wallet;
-  if (outcome !== 'recorded') approveTransaction.mockRejectedValueOnce(new Error('Wallet window closed.'));
   const connection = createWalletConnectionForTest('trader');
   connection.setSnapshot({ cip103Wallet });
   render(
@@ -111,6 +109,95 @@ it.each(claimOutcomes)('resolves a wallet claim %s', async (outcome) => {
   );
   await screen.findByLabelText('BASE');
   await clickButton('Prepare claim');
+  return { client, grant, connection, approveTransaction, findClaim };
+}
+
+it('allows approval of the same grant after the wallet refused to prepare it', async () => {
+  const { client, approveTransaction, findClaim } = await prepareWalletClaim();
+  approveTransaction.mockRejectedValueOnce(new ApprovalFailure('not-submitted', 'Session expired'));
+  await clickButton('Approve in wallet');
+  await screen.findByText('Session expired');
+  expect(findClaim).not.toHaveBeenCalled();
+  expect(listActivityIds('trader', 'claim')).toEqual([]);
+  await clickButton('Approve in wallet');
+  await screen.findByText(/Waiting for claim confirmation/);
+  expect(client.faucet.prepareCip103Grant).toHaveBeenCalledOnce();
+  expect(approveTransaction.mock.calls.map(([tx]) => tx.commandId)).toEqual(['id', 'id']);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it.each(['immediately', 'after closing', 'after reconnecting'])(
+  'shows a failed approval %s until the receipt arrives',
+  async (when) => {
+    const { grant, connection, approveTransaction, findClaim } = await prepareWalletClaim();
+    const receipt = Promise.withResolvers<typeof grant>();
+    findClaim.mockReset().mockReturnValue(receipt.promise);
+    const failure = ApprovalFailure.fromTransaction({ code: -32003, message: 'Transaction failed' });
+    approveTransaction.mockRejectedValueOnce(when === 'immediately' ? failure : new Error('Wallet window closed.'));
+    await clickButton('Approve in wallet');
+    await vi.waitFor(() => {
+      expect(findClaim).toHaveBeenCalledOnce();
+    });
+    if (when === 'after closing') act(() => approveTransaction.mock.calls[0]?.[1]?.(failure));
+    if (when === 'after reconnecting') {
+      const wallet = createCip103WalletForTest();
+      act(() => {
+        connection.setSnapshot({ cip103Wallet: wallet });
+      });
+      act(() => wallet.watchRejection.mock.lastCall?.[2]?.(failure));
+    }
+    await screen.findByText('Transaction failed');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Approve in wallet' }).disabled).toBe(false);
+    expect(listActivityIds('trader', 'claim')).toEqual(['id']);
+    receipt.resolve(grant);
+    await screen.findByText(/Claim confirmed/);
+    expect(approveTransaction).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('alert')).toBeNull();
+  },
+);
+
+it('clears a late rejection from activity without disturbing the next claim', async () => {
+  const { client, grant, approveTransaction } = await prepareWalletClaim();
+  approveTransaction.mockRejectedValueOnce(new Error('Wallet window closed.'));
+  await clickButton('Approve in wallet');
+  await clickButton('Start another claim');
+  client.faucet.prepareCip103Grant.mockResolvedValue({ ...grant, grantId: 'next' });
+  await clickButton('Prepare claim');
+  const approve = await screen.findByRole<HTMLButtonElement>('button', { name: 'Approve in wallet' });
+  act(() => approveTransaction.mock.calls[0]?.[1]?.(createUserRejection()));
+  expect(listActivityIds('trader', 'claim')).toEqual([]);
+  expect(approve.disabled).toBe(false);
+});
+
+it('keeps checking the original claim after a declined retry', async () => {
+  const { approveTransaction } = await prepareWalletClaim();
+  approveTransaction
+    .mockRejectedValueOnce(ApprovalFailure.fromTransaction())
+    .mockRejectedValueOnce(createUserRejection());
+  await clickButton('Approve in wallet');
+  await screen.findByText('The wallet transaction failed.');
+  await clickButton('Approve in wallet');
+  await screen.findByText(/Claim confirmed/);
+  expect(listActivityIds('trader', 'claim')).toEqual(['id']);
+  expect(approveTransaction.mock.calls.map(([tx]) => tx.commandId)).toEqual(['id', 'id']);
+});
+
+it('reports a receipt lookup error and clears it on a successful check', async () => {
+  const { grant, findClaim, approveTransaction } = await prepareWalletClaim();
+  findClaim.mockReset().mockRejectedValueOnce(new Error('Receipt unavailable')).mockResolvedValue(grant);
+  await clickButton('Approve in wallet');
+  await screen.findByText('Receipt unavailable');
+  await clickButton('Check claim receipt');
+  await screen.findByText(/Claim confirmed/);
+  expect(approveTransaction).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+const claimOutcomes = ['recorded', 'recorded after closing', 'rejected', 'rejected after reconnecting'] as const;
+it.each(claimOutcomes)('resolves a wallet claim %s', async (outcome) => {
+  const { client, grant, connection, approveTransaction, findClaim } = await prepareWalletClaim();
+  const { partyId, registry } = grant;
+  if (outcome !== 'recorded') approveTransaction.mockRejectedValueOnce(new Error('Wallet window closed.'));
   if (outcome === 'recorded after closing') {
     const approve = await screen.findByRole('button', { name: 'Approve in wallet' });
     client.faucet.listBalances.mockResolvedValue([createBalanceForTest('BASE', '10')]);
@@ -162,7 +249,11 @@ it.each(claimOutcomes)('resolves a wallet claim %s', async (outcome) => {
       act(() => {
         connection.setSnapshot({ cip103Wallet: reconnected });
       });
-      expect(reconnected.watchRejection).toHaveBeenCalledWith(grant.grantId, expect.any(Function));
+      expect(reconnected.watchRejection).toHaveBeenCalledWith(
+        grant.grantId,
+        expect.any(Function),
+        expect.any(Function),
+      );
       act(() => reconnected.watchRejection.mock.lastCall?.[1]());
     }
     expect(listActivityIds('trader', 'claim')).toEqual([]);

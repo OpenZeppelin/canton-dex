@@ -4,15 +4,20 @@ import { useCallback, useEffect, useEffectEvent, useRef } from 'react';
 import { useWalletConnection } from './walletConnection';
 
 /** A restored request no longer has the callback that was waiting for wallet approval. */
-export function useWalletRejection(commandId: string | undefined, discard: (id: string) => void) {
+export function useWalletRejection(
+  commandId: string | undefined,
+  discard: (id: string) => void,
+  onFailed?: (error: Error) => void,
+) {
   const { cip103Wallet } = useWalletConnection();
   const onRejected = useEffectEvent(discard);
   useEffect(() => {
-    if (commandId)
-      return cip103Wallet?.watchRejection?.(commandId, () => {
-        onRejected(commandId);
-      });
-  }, [cip103Wallet, commandId]);
+    if (!commandId) return;
+    const reject = () => {
+      onRejected(commandId);
+    };
+    return cip103Wallet?.watchRejection?.(commandId, reject, ...(onFailed ? [onFailed] : []));
+  }, [cip103Wallet, commandId, onFailed]);
 }
 
 /** Tells whether the component is still mounted, so a result that arrives after it closed is not used. */

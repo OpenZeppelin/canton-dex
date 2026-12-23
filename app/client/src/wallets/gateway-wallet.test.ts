@@ -383,7 +383,7 @@ it('forgets a command the Gateway refused for an expired session so the next log
   wallet.subscribe(vi.fn(), disconnected);
   const command = createPing('expired-session-ping');
   fetchRpc.mockImplementationOnce(createUnauthorizedResponse);
-  await expect(wallet.approvePing(command)).rejects.toThrow(expired);
+  await expect(wallet.approvePing(command)).rejects.toMatchObject({ outcome: 'not-submitted', message: expired });
   expect(disconnected).toHaveBeenCalledExactlyOnceWith(expired);
   expect(stored.size).toBe(0);
   expect(popups.at(-1)?.closed).toBe(true);
@@ -394,6 +394,21 @@ it('forgets a command the Gateway refused for an expired session so the next log
   emit('txChanged', { commandId: command.preparationId, status: 'executed' });
   await approved;
   expect(prepareCount()).toBe(1);
+});
+
+it('reports a refused preparation even when the popup already closed', async () => {
+  const wallet = await createAuthenticatedGateway();
+  const response = Promise.withResolvers<Response>();
+  fetchRpc.mockReturnValueOnce(response.promise);
+  const lateFailure = vi.fn();
+  const approval = wallet.approvePing(createPing('late-refusal'), lateFailure);
+  popups.at(-1)?.close();
+  await expect(approval).rejects.toThrow('Wallet window closed');
+  response.resolve(createUnauthorizedResponse());
+  await vi.waitFor(() => {
+    expect(lateFailure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: 'not-submitted' }));
+  });
+  expect(stored.size).toBe(0);
 });
 
 it('keeps the session when the Gateway window renews the token for the same wallet user', async () => {
@@ -613,11 +628,36 @@ it.each([
   const { preparationId: commandId } = await leavePendingApproval();
   const restored = await createAuthenticatedGateway();
   const onRejected = vi.fn();
-  restored.watchRejection?.(commandId, onRejected);
+  const onFailed = vi.fn();
+  restored.watchRejection?.(commandId, onRejected, onFailed);
   emit('txChanged', { commandId, ...outcome });
   await expect.poll(() => [...stored.values()]).not.toContain('pending');
-  restored.watchRejection?.(commandId, onRejected);
+  restored.watchRejection?.(commandId, onRejected, onFailed);
   expect(onRejected).not.toHaveBeenCalled();
+  expect(onFailed).toHaveBeenCalledTimes(outcome.status === 'failed' ? 2 : 0);
+});
+
+it('does not discard the first attempt when a retry is declined after reconnecting', async () => {
+  const wallet = await createAuthenticatedGateway();
+  const command = createPing('retry');
+  const commandId = command.preparationId;
+  const approval = wallet.approvePing(command);
+  await waitForApproval();
+  emit('txChanged', { commandId, status: 'failed' });
+  await expect(approval).rejects.toMatchObject({ outcome: 'failed' });
+  const retry = wallet.approvePing(command);
+  await waitForApproval();
+  wallet.dispose();
+  await expect(retry).rejects.toThrow('disconnected');
+  const restored = await createAuthenticatedGateway();
+  const rejected = vi.fn();
+  const failed = vi.fn();
+  restored.watchRejection?.(commandId, rejected, failed);
+  emit('txChanged', { commandId, status: 'failed', error: { code: 4001, message: 'Rejected' } });
+  await vi.waitFor(() => {
+    expect(failed).toHaveBeenCalledOnce();
+  });
+  expect(rejected).not.toHaveBeenCalled();
 });
 
 it.each(['endpoint', 'user', 'network', 'command'])(

@@ -182,9 +182,24 @@ it('supports injected providers without assuming a creation UI or transaction no
   expect(failed).not.toHaveBeenCalled();
   events.get('txChanged')?.({ ...failure, commandId: 'generic' });
   events.get('txChanged')?.({ ...failure, commandId: 'generic' });
-  expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(failure.error));
+  expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...failure.error, outcome: 'failed' }));
   wallet.dispose();
   expect(events.size).toBe(0);
+});
+
+it('lets the user retry the same command when the extension refused to prepare it', async () => {
+  const { request, wallet } = createInjectedWallet((method) => (method === 'connect' ? connection : initialStatus));
+  await wallet.connect();
+  const command = createPing('expired');
+  request.mockRejectedValueOnce({ code: 4100, message: 'Unauthorized' });
+  await expect(wallet.approvePing(command)).rejects.toMatchObject({
+    outcome: 'not-submitted',
+    code: 4100,
+    message: 'Unauthorized',
+  });
+  await wallet.approvePing(command);
+  expect(request.mock.calls.filter(([{ method }]) => method === 'prepareExecute')).toHaveLength(2);
+  wallet.dispose();
 });
 
 it('keeps following the same Ping after an uncertain approval and only resubmits after a failure', async () => {
