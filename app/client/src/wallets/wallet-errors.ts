@@ -1,4 +1,5 @@
 import { errorCodes } from '@canton-network/core-rpc-errors';
+import type { FailureError } from '@canton-network/core-wallet-dapp-rpc-client';
 
 export type WalletErrorKind = 'missing' | 'rejected' | 'snap' | 'response';
 
@@ -16,6 +17,25 @@ export class WalletError extends Error {
 
 function getRpcErrorCode(cause: unknown): unknown {
   return typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
+}
+
+/** The wallet ended this approval. A failed transaction can still have a ledger receipt. */
+export class ApprovalFailure extends Error {
+  readonly code: unknown;
+
+  constructor(
+    readonly outcome: 'not-submitted' | 'failed',
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.code = getRpcErrorCode(options?.cause);
+  }
+
+  static fromTransaction(error?: FailureError) {
+    const message = (error?.message ?? '').trim() || 'The wallet transaction failed.';
+    return new ApprovalFailure('failed', message, { cause: error });
+  }
 }
 
 export function isUserRejection(cause: unknown): boolean {
