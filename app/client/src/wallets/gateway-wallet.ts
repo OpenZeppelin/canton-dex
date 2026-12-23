@@ -20,7 +20,7 @@ import {
   type WalletReply,
 } from './cip103-wallet.js';
 
-import { isUnauthorized, isUserRejection } from './wallet-errors.js';
+import { ApprovalFailure, isUnauthorized, isUserRejection } from './wallet-errors.js';
 import { loadWalletSession, saveWalletSession } from './helpers.js';
 
 const activityHelpMessage = 'Check this transaction in your wallet’s activity. If it is pending, approve it there.';
@@ -96,7 +96,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
     endpoint.port === configured.port;
   const lifetime = new AbortController();
   const notifications = new WalletNotifications(dispose);
-  const rejectionListeners = new Set<(commandId: string) => void>();
+  const rejectionListeners = new Set<(commandId: string, failure: ApprovalFailure) => void>();
   let popup: Window | null = pickerWindow ?? null;
   let login: URL | undefined;
   let stream: EventSource | undefined;
@@ -127,9 +127,11 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
     approval = undefined;
   }
 
-  function recordOutcome(commandId: string, status: 'executed' | 'failed') {
-    lastOutcome = { commandId, status };
-    saveWalletSession(formatApprovalKey(commandId), status === 'executed' ? 'executed' : null);
+  function recordOutcome(commandId: string, status: 'executed' | 'failed' | 'rejected') {
+    lastOutcome = { commandId, status: status === 'rejected' ? 'failed' : status };
+    const key = formatApprovalKey(commandId);
+    // A refusal of a retry cannot rule out a receipt from the original transaction.
+    saveWalletSession(key, status === 'rejected' ? (loadWalletSession(key) === 'retry' ? 'failed' : null) : status);
   }
 
   function onTransactionChanged(value: unknown) {
@@ -142,22 +144,26 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
     if (status !== 'executed' && status !== 'failed') return;
     if (approval?.commandId !== commandId) {
       const key = formatApprovalKey(commandId);
-      if (loadWalletSession(key) !== 'pending') return;
+      const marker = loadWalletSession(key);
+      if (marker !== 'pending' && marker !== 'retry') return;
       // After reconnecting there is no original approval callback. Keep the refusal for the restored ticket.
-      if (status === 'failed' && isUserRejection(transaction.error)) {
-        saveWalletSession(key, 'rejected');
-        for (const listener of rejectionListeners) listener(commandId);
+      if (status === 'failed') {
+        const failure = ApprovalFailure.fromTransaction(
+          marker === 'retry' && isUserRejection(transaction.error) ? undefined : transaction.error,
+        );
+        saveWalletSession(key, isUserRejection(failure) ? 'rejected' : 'failed');
+        for (const listener of rejectionListeners) listener(commandId, failure);
         return;
       }
     }
-    recordOutcome(commandId, status);
+    recordOutcome(commandId, status === 'failed' && isUserRejection(transaction.error) ? 'rejected' : status);
     approval?.receive(transaction);
   }
 
   function reserve() {
     lifetime.signal.throwIfAborted();
     if (!popup || popup.closed) popup = window.open('', '_blank', 'popup,width=520,height=760');
-    if (!popup) throw new Error('Allow pop-ups for this site to open your wallet.');
+    if (!popup) throw new ApprovalFailure('not-submitted', 'Allow pop-ups for this site to open your wallet.');
     popup.focus();
     return popup;
   }
@@ -260,7 +266,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
     start: (win: Window, signal: AbortSignal, reply: WalletReply<T>) => Promise<void>,
     timeoutMessage?: string,
   ) {
-    if (active) throw new Error('Finish the current wallet request first.');
+    if (active) throw new ApprovalFailure('not-submitted', 'Finish the current wallet request first.');
     const win = reserve();
     const operation = new AbortController();
     active = operation;
@@ -426,9 +432,9 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
             missedEvents: stream?.readyState !== EventSource.OPEN,
           };
           const marker = loadWalletSession(key);
-          if (!marker || marker === 'rejected') {
+          if (!marker || marker === 'rejected' || marker === 'failed') {
             // Only the command marker survives reload; the approval URL and credentials stay in this session.
-            const saved = saveWalletSession(key, 'pending');
+            const saved = saveWalletSession(key, marker === 'failed' ? 'retry' : 'pending');
             if (saved || (!marker && (!resuming || priorOutcome === 'failed'))) {
               lastOutcome = undefined;
               approval.url = createRpc()
@@ -447,7 +453,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
         const target = await pending.url.catch((error: unknown) => {
           if (isUserRejection(error)) {
             if (approval === pending) {
-              recordOutcome(commandId, 'failed');
+              recordOutcome(commandId, 'rejected');
               pending.fail(toJsonRpcError(error));
             }
             throw error;
@@ -455,8 +461,9 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
           if (isUnauthorized(error)) {
             // The Gateway refused the request, so the next login has no approval of this command to look for.
             if (approval === pending) {
-              clearApproval();
-              saveWalletSession(key, null);
+              recordOutcome(commandId, 'rejected');
+              // Expiring the session aborts the prompt, so report the refusal first.
+              pending.fail(new ApprovalFailure('not-submitted', sessionExpiredMessage, { cause: error }));
             }
             throw expire(error);
           }
@@ -467,12 +474,16 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
         if (approval === pending) navigate(win, target);
       });
     },
-    watchRejection(commandId, onRejected) {
-      const listener = (id: string) => {
-        if (id === commandId) onRejected();
+    watchRejection(commandId, onRejected, onFailed) {
+      const listener = (id: string, failure: ApprovalFailure) => {
+        if (id !== commandId) return;
+        if (isUserRejection(failure)) onRejected();
+        else onFailed?.(failure);
       };
       rejectionListeners.add(listener);
-      if (loadWalletSession(formatApprovalKey(commandId)) === 'rejected') onRejected();
+      const marker = loadWalletSession(formatApprovalKey(commandId));
+      if (marker === 'rejected') onRejected();
+      if (marker === 'failed') onFailed?.(ApprovalFailure.fromTransaction());
       return () => rejectionListeners.delete(listener);
     },
     subscribe: notifications.subscribe,
