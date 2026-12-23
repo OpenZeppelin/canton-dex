@@ -24,8 +24,7 @@ export function calculateWithdrawalQuote(
   { lpAmount, toleranceBps }: Pick<WithdrawalQuoteInput, 'lpAmount' | 'toleranceBps'>,
   pool: QuotablePool,
 ):
-  | { outcome: 'quoted'; amounts: QuotedPayouts }
-  | { outcome: 'invalid-pool' | 'invalid-amount' | 'invalid-tolerance' } {
+  { outcome: 'quoted'; amounts: QuotedPayouts } | { outcome: 'invalid-pool' | 'invalid-amount' | 'invalid-tolerance' } {
   if (!isLiquidityBps(toleranceBps)) return { outcome: 'invalid-tolerance' };
   if (!isQuotablePool(pool)) return { outcome: 'invalid-pool' };
   if (!isPositiveDecimal(lpAmount) || decimalToUnits(lpAmount) > decimalToUnits(pool.lpTokenSupply))

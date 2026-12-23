@@ -117,7 +117,7 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
         notifications.status?.network?.networkId,
       );
     },
-    ...createLedgerReader(lifetime.signal, (params) => client.ledgerApi(params)),
+    ...createLedgerReader(lifetime.signal, (params) => client.getProvider().request({ method: 'ledgerApi', params })),
     approvePing(challenge, onLateFailure) {
       return this.approveTransaction(createPingCommands(challenge), onLateFailure);
     },

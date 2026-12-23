@@ -59,8 +59,7 @@ export async function requirePoolAccess(
  */
 export function getSubmissionDeadline(
   preparation: { quote: { settlementDeadline: string } } & (
-    | { wallet: 'snap'; snap: SnapPreparation }
-    | { wallet: 'cip103' }
+    { wallet: 'snap'; snap: SnapPreparation } | { wallet: 'cip103' }
   ),
 ): string {
   if (preparation.wallet === 'snap') return preparation.snap.expiresAt;

@@ -294,6 +294,8 @@ it('offers withdrawal only after the deadline passes, also when the deadline is 
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('dialog')).toBeDefined();
 
+  // jsdom schedules one 60 Hz frame when the dialog takes the focus.
+  await act(() => vi.advanceTimersByTimeAsync(20));
   await act(() => vi.advanceTimersToNextTimerAsync());
   expect(Date.now()).toBe(now + longestTimerMs);
   await act(() => vi.advanceTimersByTimeAsync(deadline - Date.now()));
@@ -403,10 +405,10 @@ it('checks a submitted leg again until the list shows the withdrawal of its own 
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(target.getByText(submittedNote)).toBeDefined();
-  await act(() => vi.advanceTimersToNextTimerAsync());
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
   expect(target.getByText('Locked')).toBeDefined();
   expect(withdraw.disabled).toBe(true);
-  await act(() => vi.advanceTimersToNextTimerAsync());
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
   expect(target.getByText('Returned')).toBeDefined();
 
   // The rows keep the withdrawal once its details close.

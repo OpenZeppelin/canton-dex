@@ -15,8 +15,7 @@ export type PoolSkipReason = Extract<
 
 /** What the pool would do with one request at a pool state: settle it and leave the next state, or skip it. */
 export type DryRunOutcome<State> =
-  | { outcome: 'settled'; state: State }
-  | { outcome: 'skipped'; reason: PoolSkipReason };
+  { outcome: 'settled'; state: State } | { outcome: 'skipped'; reason: PoolSkipReason };
 
 /**
  * A request that the settlement dry run leaves out of an attempt: the pool would skip it for the reason, or, for
