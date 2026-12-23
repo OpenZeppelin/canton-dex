@@ -16,7 +16,7 @@ import {
   WalletNotifications,
   type Cip103Wallet,
 } from './cip103-wallet.js';
-import { isUserRejection } from './wallet-errors.js';
+import { ApprovalFailure, isUnauthorized, isUserRejection } from './wallet-errors.js';
 
 /** The provider ID the official Canton wallet extension reports in its status. */
 const officialProviderId = 'browser:ext:canton-wallet';
@@ -123,7 +123,7 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
     },
     async approveTransaction(transaction, onLateFailure) {
       lifetime.signal.throwIfAborted();
-      if (submitting) throw new Error('A wallet approval is already pending.');
+      if (submitting) throw new ApprovalFailure('not-submitted', 'A wallet approval is already pending.');
       const commandId = transaction.commandId;
       if (executedApprovalId === commandId) return;
       if (pendingApproval?.commandId === commandId) {
@@ -147,7 +147,11 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
           try {
             await client.prepareExecute(transaction);
           } catch (cause) {
-            if (pendingApproval === current && isUserRejection(cause)) current.fail(toJsonRpcError(cause));
+            if (pendingApproval === current) {
+              if (isUserRejection(cause)) current.fail(toJsonRpcError(cause));
+              else if (isUnauthorized(cause))
+                current.fail(new ApprovalFailure('not-submitted', toJsonRpcError(cause).message, { cause }));
+            }
             throw cause;
           }
           if (!isOfficial()) reply.resolve(undefined);

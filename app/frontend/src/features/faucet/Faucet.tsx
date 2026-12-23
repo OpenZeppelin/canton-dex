@@ -6,14 +6,14 @@ import {
   type FaucetSubmission,
 } from '@canton-dex/client';
 import { FAUCET_CLAIM_CHOICE, formatAmounts, isGrantable, isPreparationExpired } from '@canton-dex/shared';
-import { isUserRejection } from '@canton-dex/client/wallets';
+import { ApprovalFailure, isUserRejection } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { RotateCw } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
 import { ActionNotice } from '../../app/ActionNotice';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { parseSnapKeyIndex } from '../../app/helpers';
+import { parseSnapKeyIndex, toError } from '../../app/helpers';
 import { SnapKeyIndexField } from '../../app/SnapKeyIndexField';
 import { formatGroupedAmount } from '../pools/helpers';
 import { balanceLabels } from './AccountBalances';
@@ -22,6 +22,9 @@ import './faucet.css';
 import { useNamedBalances } from './namedBalances';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useWalletAttempt, useWalletRejection } from '../../app/walletAttempt';
+
+const FIRST_RECEIPT_RETRY_MS = 2_000;
+const MAX_RECEIPT_RETRY_MS = 30_000;
 
 /** Where the claim stands: prepared and signed for the Snap wallet, or granted and requested from the CIP-0103 wallet. */
 type ClaimStep = 'idle' | 'prepared' | 'signed' | 'granted' | 'requested';
@@ -40,8 +43,8 @@ const claimStepWallets = {
   prepared: 'snap',
   signed: 'snap',
   granted: 'cip103',
-  requested: 'cip103',
-} satisfies Record<ClaimStep, 'any' | 'snap' | 'cip103'>;
+  requested: 'none',
+} satisfies Record<ClaimStep, 'any' | 'snap' | 'cip103' | 'none'>;
 
 /**
  * The trader's faucet page: requests test tokens for the verified party and shows its balances. A
@@ -61,11 +64,28 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const [prep, setPrep] = useState<FaucetPreparation>();
   const [grant, setGrant] = useState<WalletFaucetGrant>();
   const [requestedGrantId, setRequestedGrantId] = useState<string>();
-  function discardClaim(id: string) {
+  const [approvalError, setApprovalError] = useState<Error>();
+  const [receiptError, setReceiptError] = useState<Error>();
+  const attempt = useRef<{ retry: boolean; finished: boolean } | null>(null);
+  const [receiptRefreshes, setReceiptRefreshes] = useState(0);
+  function resetClaim() {
+    attempt.current = null;
+    setGrant(undefined);
+    setRequestedGrantId(undefined);
+    setApprovalError(undefined);
+    action.clearError();
+  }
+  function rejectClaim(id: string, source = attempt.current) {
+    // Refusing a retry says nothing about a previous attempt at the same grant.
+    if (source?.retry) {
+      if (source === attempt.current)
+        setApprovalError(new Error('You declined the retry. Checking the original claim.'));
+      return;
+    }
     clearActivityReference(identity, { kind: 'claim', id });
     if (isMounted()) setRequestedGrantId((current) => (current === id ? undefined : current));
   }
-  const requestedApproval = grant !== undefined && grant.grantId === requestedGrantId;
+  const requestedApproval = grant !== undefined && grant.grantId === requestedGrantId && !approvalError;
   const review = grant ?? prep;
   const [signed, setSigned] = useState<FaucetSubmission>();
   const step: ClaimStep = requestedApproval
@@ -106,17 +126,26 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       }
       if (grant.partyId !== partyId) throw new Error('The claim belongs to another party.');
       if (!requestedApproval) {
-        const discardRejectedClaim = (cause: unknown) => {
-          if (isUserRejection(cause)) discardClaim(grant.grantId);
+        if (attempt.current) attempt.current.finished = true;
+        const current = { retry: !!requestedGrantId, finished: false };
+        attempt.current = current;
+        const onFailure = (cause: unknown) => {
+          if (current.finished) return;
+          if (isUserRejection(cause)) rejectClaim(grant.grantId, current);
+          else if (cause instanceof ApprovalFailure) {
+            if (!current.retry && cause.outcome === 'not-submitted') rejectClaim(grant.grantId, current);
+            if (current === attempt.current && isMounted()) setApprovalError(cause);
+          }
         };
-        const approved = await withReservation(async () => {
+        await withReservation(async () => {
           const accounts = await wallet.listAccounts();
-          if (!isCurrent()) return false;
+          if (!isCurrent()) return;
           if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
             throw new Error('Select your verified party in the wallet. Set it as primary in the Wallet Gateway.');
+          setApprovalError(undefined);
           setRequestedGrantId(grant.grantId);
           saveActivityReference(identity, { kind: 'claim', id: grant.grantId });
-          await wallet.approveTransaction(
+          const approval = wallet.approveTransaction(
             {
               commandId: grant.grantId,
               actAs: [partyId],
@@ -133,24 +162,14 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
                 },
               ],
             },
-            discardRejectedClaim,
+            onFailure,
           );
-          return true;
-        }).catch((cause: unknown) => {
-          discardRejectedClaim(cause);
-          throw cause;
+          await approval.catch((cause: unknown) => {
+            onFailure(cause);
+            if (!current.retry && isUserRejection(cause)) throw cause;
+          });
         });
-        if (!approved) return;
       }
-      if (!isCurrent()) return;
-      const receipt = await client.faucet.findClaim(grant.grantId);
-      if (!isCurrent()) return;
-      if (!receipt)
-        throw new Error('Canton has not recorded the claim. Check your wallet activity and check the receipt again.');
-      setNotice('Claim confirmed: ' + formatAmounts(receipt.amounts));
-      setGrant(undefined);
-      setRequestedGrantId(undefined);
-      balances.reload();
       return;
     }
     if (!party || !session) return;
@@ -195,10 +214,43 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     setSigned(undefined);
     balances.reload();
   });
-  useWalletRejection(requestedGrantId, (id) => {
-    discardClaim(id);
-    action.clearError();
-  });
+  useWalletRejection(requestedGrantId, rejectClaim, setApprovalError);
+  // The wallet can close after submitting. Only the receipt confirms the claim.
+  const pendingId = action.pending ? undefined : requestedGrantId;
+  useEffect(() => {
+    if (!pendingId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let delayMs = FIRST_RECEIPT_RETRY_MS;
+    let timer: ReturnType<typeof setTimeout>;
+    const checkReceipt = async () => {
+      let receipt;
+      if (!document.hidden) {
+        try {
+          receipt = await client.faucet.findClaim(pendingId, { signal });
+          if (!signal.aborted) setReceiptError(undefined);
+        } catch (cause) {
+          if (!signal.aborted) setReceiptError(toError(cause));
+        }
+      }
+      if (signal.aborted) return;
+      if (!receipt) {
+        timer = setTimeout(() => void checkReceipt(), delayMs);
+        delayMs = Math.min(delayMs * 2, MAX_RECEIPT_RETRY_MS);
+        return;
+      }
+      setNotice('Claim confirmed: ' + formatAmounts(receipt.amounts));
+      if (attempt.current) attempt.current.finished = true;
+      resetClaim();
+      balances.reload();
+    };
+    void checkReceipt();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      setReceiptError(undefined);
+    };
+  }, [client, pendingId, receiptRefreshes]);
   useEffect(() => {
     onClaimActive(action.pending || !!review);
   }, [action.pending, review, onClaimActive]);
@@ -239,7 +291,9 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               Register your party in <a href="#account">Account</a> to claim tokens.
             </ActionNotice>
           )}
-          {partyId && !session && !wallet && <ActionNotice>Connect your wallet in the navigation bar.</ActionNotice>}
+          {partyId && !session && !wallet && !requestedApproval && (
+            <ActionNotice>Connect your wallet in the navigation bar.</ActionNotice>
+          )}
           {partyId && !party && session && (
             <ActionNotice>Disconnect MetaMask and connect the CIP-0103 wallet for your verified party.</ActionNotice>
           )}
@@ -261,17 +315,26 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               )}
             </div>
           )}
-          <ErrorBanner error={action.error} />
+          <ErrorBanner error={action.error ?? approvalError} />
+          <ErrorBanner error={receiptError} title="Could not check the claim receipt" />
+          {pendingId && requestedApproval && (
+            <p role="status">Waiting for claim confirmation… Check your wallet activity.</p>
+          )}
           <Button
             className="workspace-primary"
             disabled={
-              !{ any: !!wallet || !!(session && party), snap: !!session, cip103: !!wallet }[claimStepWallets[step]] ||
+              !{ any: !!wallet || !!(session && party), snap: !!session, cip103: !!wallet, none: true }[
+                claimStepWallets[step]
+              ] ||
               !partyId ||
               !valid ||
               action.pending ||
               (!!prep && keyIndex === undefined)
             }
-            onClick={() => void action.perform()}
+            onClick={() => {
+              if (requestedApproval) setReceiptRefreshes((count) => count + 1);
+              else void action.perform();
+            }}
           >
             {action.pending ? 'Processing…' : claimStepLabels[step]}
           </Button>
@@ -281,9 +344,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               disabled={action.pending}
               onClick={() => {
                 setPrep(undefined);
-                setGrant(undefined);
-                setRequestedGrantId(undefined);
-                action.clearError();
+                resetClaim();
               }}
             >
               {requestedApproval ? 'Start another claim' : 'Edit claim'}

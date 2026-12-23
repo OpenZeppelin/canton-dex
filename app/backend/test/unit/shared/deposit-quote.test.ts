@@ -49,9 +49,10 @@ it.each([
   [
     'a budget that buys one LP quantum',
     { side: 'base', amount: tinyBudget },
-    { quoteReserve: '1', lpTokenSupply: '10', baseDecimals: 10, quoteDecimals: 10 },
+    { quoteReserve: '10', lpTokenSupply: '10', baseDecimals: 10, quoteDecimals: 10 },
     { baseAmount: tinyBudget, quoteAmount: quantum, ...createShareAmounts(quantum) },
   ],
+  ['one step per token', { amount: '0.000001' }, createReserves('1', '1', '1'), { expectedLpAmount: '0.000001' }],
   [
     'a product beyond the Daml decimal range',
     { amount: large },
@@ -70,6 +71,8 @@ it.each([
   ['a nonpositive budget', { amount: '0' }, {}, 'invalid-amount'],
   ['an amount below the token precision', { amount: '0.0000001' }, {}, 'invalid-amount'],
   ['a budget below one LP quantum', { amount: '0.000001' }, { lpTokenSupply: quantum }, 'invalid-amount'],
+  ['shares that redeem for zero base', { amount: '0.000002' }, {}, 'invalid-amount'],
+  ['shares that redeem for zero quote', { side: 'base', amount: '0.000002' }, { quoteDecimals: 5 }, 'invalid-amount'],
   ['a budget whose LP shares overflow', { amount: large }, createReserves('1', '1', large), 'invalid-amount'],
   [
     'a deposit that takes a reserve above the largest Decimal',
