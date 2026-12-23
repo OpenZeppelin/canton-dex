@@ -1,6 +1,6 @@
 # Default owners for everything in the repo
-* @0xNeshi @ericnordelo @pepebndc @igingu @haseebrabbani
+* @0xNeshi @ericnordelo @pepebndc @igingu @haseebrabbani @km631 @kosedogus
 
 # Security-sensitive paths also require product-security review
-/SECURITY.md @0xNeshi @ericnordelo @pepebndc @igingu @haseebrabbani @OpenZeppelin/product-security
-/.github/ @0xNeshi @ericnordelo @pepebndc @igingu @haseebrabbani @OpenZeppelin/product-security
+/SECURITY.md @0xNeshi @ericnordelo @pepebndc @igingu @haseebrabbani @km631 @kosedogus @OpenZeppelin/product-security
+/.github/ @0xNeshi @ericnordelo @pepebndc @igingu @haseebrabbani @km631 @kosedogus @OpenZeppelin/product-security
