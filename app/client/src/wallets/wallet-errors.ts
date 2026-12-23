@@ -33,7 +33,8 @@ export class ApprovalFailure extends Error {
   }
 
   static fromTransaction(error?: FailureError) {
-    return new ApprovalFailure('failed', error?.message ?? 'The wallet transaction failed.', { cause: error });
+    const message = (error?.message ?? '').trim() || 'The wallet transaction failed.';
+    return new ApprovalFailure('failed', message, { cause: error });
   }
 }
 

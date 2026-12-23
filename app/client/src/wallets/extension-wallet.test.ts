@@ -101,6 +101,14 @@ it('routes calls and events to the selected extension and retains the identity f
   expect(changed).toHaveBeenCalledOnce();
 });
 
+it.each(['', '   '])('shows a fallback when the wallet failure message is %j', async (message) => {
+  const { wallet, notify } = createExtensionBrowser();
+  await wallet.connect();
+  const approval = wallet.approvePing(createPing('ping'));
+  notify('second', 'txChanged', { commandId: 'ping', status: 'failed', error: { code: -32003, message } });
+  await expect(approval).rejects.toMatchObject({ code: -32003, message: 'The wallet transaction failed.' });
+});
+
 it('receives a late rejection after an official wallet timeout until the command or connection changes', async () => {
   vi.useFakeTimers();
   const { wallet, notify } = createExtensionBrowser();
