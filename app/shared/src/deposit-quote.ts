@@ -115,5 +115,8 @@ export function calculateDepositQuote(input: DepositQuoteInput, state: QuotableP
   // Share rounding can move the budgets' ratio further than one token step only when one LP share is worth more
   // than 10^10 steps of the paired token. The trader's client would reject such a quote.
   if (!isWithinDepositLimits({ input, ...amounts })) return { outcome: 'invalid-pool' };
+  // Withdrawals round down, so the new shares must redeem for at least one step of each token.
+  if (shares * baseReserve < supply * baseStep || shares * quoteReserve < supply * quoteStep)
+    return { outcome: 'invalid-amount' };
   return { outcome: 'quoted', amounts };
 }
